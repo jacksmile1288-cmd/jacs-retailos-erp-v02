@@ -195,6 +195,9 @@ import {
   pushSyncData,
   pullSyncData,
   testCloudConnections,
+  applyMagicAutoConnectFromCurrentUrl,
+  getDefaultEnvGasWebhookUrl,
+  isValidGasWebhookUrl,
   CloudSyncResult,
   CloudPullResult,
   CloudConnectionPingResult,
@@ -11695,8 +11698,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (resolvedSupabase.supabaseAnonKey ? DEFAULT_FALLBACK_SUPABASE_URL : '');
       const hasRuntimeSupabaseConfig = Boolean(safeSupabaseUrl && resolvedSupabase.supabaseAnonKey);
       const hasGasConfig = Boolean(effectiveConfig.gasWebhookUrl);
+      const isHybridStorageMode = storageOperationalMode === 'HYBRID_MIGRATION';
+      const isGasOnlySelected = activeProvider === 'GAS' && !isHybridStorageMode;
       const shouldUseSupabaseSdk =
-        hasRuntimeSupabaseConfig || isSupabaseConfigured || activeProvider === 'SUPABASE';
+        !isGasOnlySelected &&
+        (hasRuntimeSupabaseConfig || isSupabaseConfigured || activeProvider === 'SUPABASE');
 
       try {
         (dualBackendSync as any).isSyncing = true;
@@ -11785,7 +11791,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
           }
         } else {
-          const pushRes = await pushSyncData(snapshot, effectiveConfig);
+          const pushRes = await pushSyncData(
+            snapshot,
+            isGasOnlySelected
+              ? {
+                  ...effectiveConfig,
+                  supabaseUrl: '',
+                  supabaseAnonKey: '',
+                }
+              : effectiveConfig
+          );
           supabaseStatus = pushRes.endpoints.supabase;
           gasStatus = pushRes.endpoints.gas;
           if (Array.isArray(pushRes.errors) && pushRes.errors.length > 0) {
@@ -11794,10 +11809,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         const hasConfiguredEndpoint = supabaseStatus.configured || gasStatus.configured;
-        const supabaseFailed = supabaseStatus.configured && !supabaseStatus.success;
+        const requireSupabaseSuccess =
+          activeProvider === 'SUPABASE' && !isHybridStorageMode && supabaseStatus.configured;
+        const supabaseBlocked = requireSupabaseSuccess && !supabaseStatus.success;
         const isSuccess =
           hasConfiguredEndpoint &&
-          !supabaseFailed &&
+          !supabaseBlocked &&
           (supabaseStatus.success || gasStatus.success);
 
         const successfulEndpoints: string[] = [];
@@ -11918,10 +11935,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const pullCloudSyncDataHandler = useCallback(
-    async (customConfig?: DualBackendConfig): Promise<CloudPullResult> => {
+    async (
+      customConfig?: DualBackendConfig,
+      options?: { silent?: boolean }
+    ): Promise<CloudPullResult> => {
+      const silent = Boolean(options?.silent);
       if (IS_DEMO_SANDBOX) {
         const sandboxMsg = 'DEMO SANDBOX aktif (?demo=1): Tarik data dari cloud produksi dinonaktifkan agar data simulasi tetap terisolasi.';
-        showToast(sandboxMsg, 'info');
+        if (!silent) showToast(sandboxMsg, 'info');
         return {
           success: false,
           message: sandboxMsg,
@@ -11933,9 +11954,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (dualBackendSync as any).isSyncing = true;
         (dualBackendSync as any).notify?.();
 
-        const result = await pullSyncData(customConfig);
+        const storedPullCfg = dualBackendSync.getConfig();
+        const effectivePullCfg: DualBackendConfig = {
+          ...storedPullCfg,
+          ...(customConfig || {}),
+          provider: customConfig?.provider || activeBackendProvider || storedPullCfg.provider,
+        };
+        const result = await pullSyncData(effectivePullCfg);
         if (!result.success || !result.data || typeof result.data !== 'object') {
-          showToast(result.message, result.error === 'NO_CONFIG' ? 'info' : 'error');
+          if (!silent) {
+            showToast(result.message, result.error === 'NO_CONFIG' ? 'info' : 'error');
+          }
           return result;
         }
 
@@ -12182,7 +12211,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const summaryMsg = `Tarik Data dari Cloud berhasil (${transportLabel}): +${productsAdded} SKU baru, ${productsUpdated} SKU diperbarui, +${transactionsAdded} Transaksi POS, +${journalEntriesAdded} Jurnal akuntansi${
           profileUpdated ? ', profil usaha diperbarui' : ''
         }.`;
-        showToast(summaryMsg, 'success');
+        if (!silent) {
+          showToast(summaryMsg, 'success');
+        }
 
         appendAudit('CLOUD_PULL_SUCCESS', 'INTEGRATION', summaryMsg, {
           division: currentUser?.division || 'IT & Systems',
@@ -12205,7 +12236,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return mergedResult;
       } catch (err: any) {
         const errorMsg = `Gagal menarik data dari cloud: ${err?.message || 'Error tidak diketahui'}`;
-        showToast(errorMsg, 'error');
+        if (!silent) {
+          showToast(errorMsg, 'error');
+        }
         return {
           success: false,
           message: errorMsg,
@@ -12217,7 +12250,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (dualBackendSync as any).notify?.();
       }
     },
-    [showToast, appendAudit, currentUser, updateBusinessProfile]
+    [showToast, appendAudit, currentUser, updateBusinessProfile, activeBackendProvider]
   );
   executeCloudSyncRef.current = executeCloudSync;
 
@@ -12228,16 +12261,128 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
-  useEffect(() => {
-    const autoPullCloud = async () => {
+  // =========================================================================
+  // AUTO-CONNECT & MAGIC ONBOARDING LINK (?jacs_autoconnect=...) + AUTO-SYNC
+  // =========================================================================
+  const magicAutoConnectRanRef = useRef(false);
+  const lastAutoSessionSyncTsRef = useRef(0);
+  const prevSessionUserKeyRef = useRef<string | null>(null);
+
+  const runBackgroundCloudHealthAndPull = useCallback(
+    async (overrideCfg?: DualBackendConfig, opts?: { force?: boolean; isMagicOnboarding?: boolean }) => {
+      if (IS_DEMO_SANDBOX) return;
+      const mode = dualBackendSync.getStorageMode();
+      if (mode === 'LOCAL_ONLY' && !opts?.isMagicOnboarding) return;
+
+      const now = Date.now();
+      if (!opts?.force && now - lastAutoSessionSyncTsRef.current < 15000) {
+        return;
+      }
+
+      const cfg = overrideCfg || dualBackendSync.getConfig();
+      const hasSb = Boolean(
+        isSupabaseConfigured || (cfg.supabaseUrl?.trim() && cfg.supabaseAnonKey?.trim())
+      );
+      const effectiveGas = (cfg.gasWebhookUrl || '').trim() || getDefaultEnvGasWebhookUrl();
+      const hasGas = isValidGasWebhookUrl(effectiveGas);
+      if (!hasSb && !hasGas) return;
+
+      lastAutoSessionSyncTsRef.current = now;
+      const effectiveCfg: DualBackendConfig = {
+        ...cfg,
+        gasWebhookUrl: effectiveGas,
+        provider:
+          cfg.provider && cfg.provider !== 'LOCAL'
+            ? cfg.provider
+            : hasGas && !hasSb
+            ? 'GAS'
+            : 'SUPABASE',
+      };
+
       try {
-        if (isSupabaseConfigured || dualBackendSync.getConfig().supabaseUrl) {
-          await pullCloudSyncDataHandler();
+        // 1. Ping kesehatan koneksi cloud di latar belakang agar indikator status langsung akurat
+        await testCloudConnections(effectiveCfg).catch(() => null);
+
+        // 2. Tarik snapshot terbaru dari backend aktif (GAS atau Supabase) secara non-destruktif
+        const pullRes = await pullCloudSyncDataHandler(effectiveCfg, { silent: true });
+
+        if (opts?.isMagicOnboarding) {
+          if (pullRes.success) {
+            showToast('Auto-Connect berhasil! Data toko telah disinkronkan dari cloud.', 'success');
+          } else {
+            showToast(
+              'Auto-Connect berhasil! Konfigurasi cloud toko telah terpasang otomatis.',
+              'success'
+            );
+          }
         }
       } catch {}
-    };
-    autoPullCloud();
-  }, [pullCloudSyncDataHandler]);
+    },
+    [pullCloudSyncDataHandler, showToast]
+  );
+
+  // 1. Bootstrap Magic Onboarding Link (?jacs_autoconnect=...) + Initial Auto-Connect pada tab baru
+  useEffect(() => {
+    if (IS_DEMO_SANDBOX || magicAutoConnectRanRef.current) return;
+    magicAutoConnectRanRef.current = true;
+
+    const magicResult = applyMagicAutoConnectFromCurrentUrl();
+    if (magicResult.applied && magicResult.effectiveConfig) {
+      const nextMode = magicResult.payload?.storageMode || 'ONLINE_CLOUD';
+      const nextProvider = magicResult.effectiveConfig.provider || 'SUPABASE';
+      setStorageOperationalModeState(nextMode);
+      setActiveBackendProviderState(nextProvider);
+      if (magicResult.effectiveConfig.gasWebhookUrl !== undefined) {
+        setGasWebhookUrlState(magicResult.effectiveConfig.gasWebhookUrl);
+      }
+
+      const currentProducts = Array.isArray(productsRef.current) ? productsRef.current : [];
+      const currentSales = Array.isArray(salesRef.current) ? salesRef.current : [];
+      const isDefaultOrEmptyLocal =
+        currentSales.length === 0 ||
+        currentProducts.length === 0 ||
+        currentProducts.every((p) => Boolean((p as any)?.isDemoSeed));
+
+      if (magicResult.payload?.businessName?.trim() && isDefaultOrEmptyLocal) {
+        updateBusinessProfile(
+          {
+            name: magicResult.payload.businessName.trim(),
+            businessName: magicResult.payload.businessName.trim(),
+          },
+          { silent: true }
+        );
+      }
+
+      window.dispatchEvent(new Event('jacs_cloud_config_updated'));
+
+      void runBackgroundCloudHealthAndPull(magicResult.effectiveConfig, {
+        force: true,
+        isMagicOnboarding: true,
+      });
+      return;
+    }
+
+    // Tidak ada Magic Link -> tetap jalankan auto-connect & pull jika kredensial cloud / env var sudah terpasang
+    void runBackgroundCloudHealthAndPull(undefined, { force: true });
+  }, [runBackgroundCloudHealthAndPull, updateBusinessProfile]);
+
+  // 2. Auto-Connect & Auto-Sync otomatis saat user berganti akun, logout -> login ulang, atau sesi baru
+  useEffect(() => {
+    if (IS_DEMO_SANDBOX) return;
+    const nextUserKey = currentUser
+      ? `${currentUser.id || currentUser.user_id || currentUser.name || 'user'}:${currentUser.role || ''}`
+      : 'GUEST';
+
+    if (prevSessionUserKeyRef.current === null) {
+      prevSessionUserKeyRef.current = nextUserKey;
+      return;
+    }
+
+    if (prevSessionUserKeyRef.current !== nextUserKey) {
+      prevSessionUserKeyRef.current = nextUserKey;
+      void runBackgroundCloudHealthAndPull(undefined, { force: true });
+    }
+  }, [currentUser, runBackgroundCloudHealthAndPull]);
 
   const syncOfflineTransactions = useCallback(async () => {
     try {

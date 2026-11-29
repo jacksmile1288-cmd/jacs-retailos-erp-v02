@@ -211,13 +211,64 @@ class DualBackendSyncEngine {
     } catch {}
   }
 
+  private getDeploymentEnvDefaults(): {
+    supabaseUrl: string;
+    supabaseAnonKey: string;
+    gasWebhookUrl: string;
+  } {
+    const env = (import.meta as any)?.env || {};
+    const rawSbUrl = typeof env.VITE_SUPABASE_URL === 'string' ? env.VITE_SUPABASE_URL.trim() : '';
+    const rawSbKey =
+      typeof env.VITE_SUPABASE_ANON_KEY === 'string' ? env.VITE_SUPABASE_ANON_KEY.trim() : '';
+    const rawGasUrl =
+      typeof env.VITE_GAS_WEBHOOK_URL === 'string' ? env.VITE_GAS_WEBHOOK_URL.trim() : '';
+
+    const safeSbUrl = /^https?:\/\//i.test(rawSbUrl) ? rawSbUrl : '';
+    const safeGasUrl = /^https?:\/\//i.test(rawGasUrl) ? rawGasUrl : '';
+    return {
+      supabaseUrl: safeSbUrl,
+      supabaseAnonKey: rawSbKey,
+      gasWebhookUrl: safeGasUrl,
+    };
+  }
+
   private loadConfig() {
+    const envDefaults = this.getDeploymentEnvDefaults();
+    let parsedSaved: Partial<DualBackendConfig> | null = null;
     try {
       const saved = localStorage.getItem('jacs_dual_backend_config');
       if (saved) {
-        this.config = JSON.parse(saved);
+        parsedSaved = JSON.parse(saved);
       }
     } catch {}
+
+    const effectiveSupabaseUrl = (parsedSaved?.supabaseUrl || '').trim() || envDefaults.supabaseUrl;
+    const effectiveSupabaseAnonKey =
+      (parsedSaved?.supabaseAnonKey || '').trim() || envDefaults.supabaseAnonKey;
+    const effectiveGasWebhookUrl =
+      (parsedSaved?.gasWebhookUrl || '').trim() || envDefaults.gasWebhookUrl;
+
+    const savedProvider = parsedSaved?.provider;
+    let resolvedProvider: BackendProvider =
+      savedProvider === 'SUPABASE' || savedProvider === 'GAS' || savedProvider === 'LOCAL'
+        ? savedProvider
+        : 'LOCAL';
+
+    if (!parsedSaved || (resolvedProvider === 'LOCAL' && !parsedSaved.provider)) {
+      if (effectiveSupabaseUrl && effectiveSupabaseAnonKey) {
+        resolvedProvider = 'SUPABASE';
+      } else if (effectiveGasWebhookUrl) {
+        resolvedProvider = 'GAS';
+      }
+    }
+
+    this.config = {
+      supabaseUrl: effectiveSupabaseUrl,
+      supabaseAnonKey: effectiveSupabaseAnonKey,
+      gasWebhookUrl: effectiveGasWebhookUrl,
+      provider: resolvedProvider,
+    };
+
     try {
       const savedMode = localStorage.getItem(STORAGE_MODE_KEY);
       if (
@@ -227,10 +278,7 @@ class DualBackendSyncEngine {
       ) {
         this.storageMode = savedMode;
       } else {
-        const hasCloud = Boolean(
-          (this.config.supabaseUrl && this.config.supabaseAnonKey) || this.config.gasWebhookUrl
-        );
-        this.storageMode = hasCloud ? 'ONLINE_CLOUD' : 'ONLINE_CLOUD';
+        this.storageMode = 'ONLINE_CLOUD';
       }
     } catch {}
     try {
@@ -313,7 +361,28 @@ class DualBackendSyncEngine {
   }
 
   public getConfig(): DualBackendConfig {
-    return { ...this.config };
+    const envDefaults = this.getDeploymentEnvDefaults();
+    const supabaseUrl = (this.config.supabaseUrl || '').trim() || envDefaults.supabaseUrl;
+    const supabaseAnonKey =
+      (this.config.supabaseAnonKey || '').trim() || envDefaults.supabaseAnonKey;
+    const gasWebhookUrl = (this.config.gasWebhookUrl || '').trim() || envDefaults.gasWebhookUrl;
+
+    let provider = this.config.provider;
+    if (!provider || (provider === 'LOCAL' && this.storageMode !== 'LOCAL_ONLY')) {
+      if (supabaseUrl && supabaseAnonKey) {
+        provider = 'SUPABASE';
+      } else if (gasWebhookUrl) {
+        provider = 'GAS';
+      }
+    }
+
+    return {
+      ...this.config,
+      supabaseUrl,
+      supabaseAnonKey,
+      gasWebhookUrl,
+      provider,
+    };
   }
 
   public getStorageMode(): StorageOperationalMode {

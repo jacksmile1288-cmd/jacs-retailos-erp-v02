@@ -8,7 +8,15 @@ import {
   StorageOperationalMode,
 } from '../../services/dualBackendSync';
 import { CloverSyncResult } from '../../services/cloverSyncService';
-import { CloudSyncResult, CloudConnectionPingResult, CloudPullResult } from '../../services/cloudSyncService';
+import {
+  CloudSyncResult,
+  CloudConnectionPingResult,
+  CloudPullResult,
+  JACS_GOOGLE_APPS_SCRIPT_CODE_GS,
+  buildMagicAutoConnectUrl,
+  getDefaultEnvGasWebhookUrl,
+  isValidGasWebhookUrl,
+} from '../../services/cloudSyncService';
 import {
   AI_PROVIDER_CATALOG,
   AI_PROVIDER_ORDER,
@@ -65,6 +73,7 @@ import {
   Sliders,
   Wrench,
   ExternalLink,
+  Link2,
   ChevronRight,
   Eye,
   EyeOff,
@@ -203,139 +212,7 @@ WITH CHECK (true);
 GRANT ALL ON TABLE jacs_erp_snapshots TO anon, authenticated;
 GRANT ALL ON TABLE cloud_sync TO anon, authenticated;`;
 
-const GOOGLE_APPS_SCRIPT_SNIPPET = `/**
- * =========================================================================
- * JACS RETAILOS ERP: GOOGLE APPS SCRIPT CLOUD BACKEND BRIDGE
- * =========================================================================
- * 1. Buka https://script.google.com atau Google Sheets: Extensions -> Apps Script
- * 2. Tempelkan seluruh kode ini ke file 'Code.gs'
- * 3. Klik tombol 'Deploy' -> 'New deployment'
- * 4. Pilih tipe: 'Web app'
- *    - Execute as: 'Me' (email Anda)
- *    - Who has access: 'Anyone' (siapapun)
- * 5. Salin Web App URL (akhiran /exec) dan tempel ke Form Integrasi Cloud di JacS ERP
- */
-
-// 1. Tangani PUSH SNAPSHOT dari JacS RetailOS POS (HTTP POST)
-function doPost(e) {
-  try {
-    var raw = e && e.postData && e.postData.contents ? e.postData.contents : "";
-    if (!raw) {
-      return jsonResponse({ success: false, status: "error", message: "Payload kosong" });
-    }
-
-    var data = JSON.parse(raw);
-    var snapshot = data.payload || data;
-    var txUuid = data.tx_uuid || data.txUuid || Utilities.getUuid();
-    var timestamp = data.timestamp || new Date().toISOString();
-    var businessName = data.business_name || (snapshot.businessProfile ? snapshot.businessProfile.name : "JACS ERP");
-
-    // Simpan snapshot JSON lengkap ke Script Properties
-    var props = PropertiesService.getScriptProperties();
-    props.setProperty("LATEST_SNAPSHOT", JSON.stringify(snapshot));
-    props.setProperty("LATEST_SYNC_INFO", JSON.stringify({
-      txUuid: txUuid,
-      timestamp: timestamp,
-      businessName: businessName,
-      counts: data.counts || {}
-    }));
-
-    // Simpan ringkasan log ke Tab Spreadsheet Aktif (Opsional / Auto-Create)
-    logToSpreadsheet(txUuid, timestamp, businessName, data.counts, snapshot);
-
-    return jsonResponse({
-      success: true,
-      status: "success",
-      message: "Snapshot berhasil disimpan ke Google Cloud (" + (data.counts ? data.counts.products + " SKU, " + data.counts.transactions + " Transaksi" : "OK") + ")",
-      timestamp: timestamp,
-      tx_uuid: txUuid
-    });
-  } catch (err) {
-    return jsonResponse({
-      success: false,
-      status: "error",
-      message: "Gagal memproses snapshot: " + err.toString()
-    });
-  }
-}
-
-// 2. Tangani PULL SNAPSHOT & Ping Status (HTTP GET)
-function doGet(e) {
-  try {
-    var action = (e && e.parameter && e.parameter.action) ? e.parameter.action : "PULL_SNAPSHOT";
-
-    if (action === "PING") {
-      return jsonResponse({
-        success: true,
-        status: "OK",
-        message: "Google Apps Script Webhook Aktif & Siap Menerima Data"
-      });
-    }
-
-    // Default: Tarik Snapshot Terbaru
-    var props = PropertiesService.getScriptProperties();
-    var rawSnapshot = props.getProperty("LATEST_SNAPSHOT");
-    var rawInfo = props.getProperty("LATEST_SYNC_INFO");
-
-    if (!rawSnapshot) {
-      return jsonResponse({
-        success: false,
-        status: "empty",
-        message: "Belum ada snapshot yang tersimpan di Google Apps Script."
-      });
-    }
-
-    var snapshotObj = JSON.parse(rawSnapshot);
-    var infoObj = rawInfo ? JSON.parse(rawInfo) : {};
-
-    return jsonResponse({
-      success: true,
-      status: "success",
-      message: "Snapshot cloud berhasil diambil",
-      syncInfo: infoObj,
-      snapshot: snapshotObj
-    });
-  } catch (err) {
-    return jsonResponse({
-      success: false,
-      status: "error",
-      message: "Gagal mengambil snapshot: " + err.toString()
-    });
-  }
-}
-
-// Helper: Catat riwayat sinkronisasi ke Sheet "Cloud_Sync_Logs"
-function logToSpreadsheet(txUuid, timestamp, businessName, counts, snapshot) {
-  try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
-    if (!ss) return;
-
-    var sheetName = "Cloud_Sync_Logs";
-    var sheet = ss.getSheetByName(sheetName);
-    if (!sheet) {
-      sheet = ss.insertSheet(sheetName);
-      sheet.appendRow(["Timestamp", "Tx UUID", "Nama Usaha", "Jumlah SKU", "Jumlah Transaksi", "Jumlah Keuangan", "Jumlah Jurnal"]);
-      sheet.getRange(1, 1, 1, 7).setFontWeight("bold").setBackground("#e0f2fe");
-    }
-
-    var c = counts || {};
-    var skuCount = c.products !== undefined ? c.products : (snapshot.products ? snapshot.products.length : 0);
-    var txCount = c.transactions !== undefined ? c.transactions : (snapshot.transactions ? snapshot.transactions.length : 0);
-    var finCount = c.financeEntries !== undefined ? c.financeEntries : (snapshot.financeEntries ? snapshot.financeEntries.length : 0);
-    var jvCount = c.journalEntries !== undefined ? c.journalEntries : (snapshot.journalEntries ? snapshot.journalEntries.length : 0);
-
-    sheet.appendRow([timestamp, txUuid, businessName, skuCount, txCount, finCount, jvCount]);
-  } catch (e) {
-    // Abaikan jika bukan bound-script Spreadsheet
-  }
-}
-
-// Helper: Response JSON Standard dengan Header MimeType
-function jsonResponse(data) {
-  return ContentService.createTextOutput(JSON.stringify(data))
-    .setMimeType(ContentService.MimeType.JSON);
-}
-`;
+const GOOGLE_APPS_SCRIPT_SNIPPET = JACS_GOOGLE_APPS_SCRIPT_CODE_GS;
 
 export const SuperAdminModule: React.FC = () => {
   const {
@@ -692,8 +569,22 @@ export const SuperAdminModule: React.FC = () => {
   const [cloudPinError, setCloudPinError] = useState<string | null>(null);
   const [showSopPinGateCard, setShowSopPinGateCard] = useState(false);
   const [pendingCloudPinAction, setPendingCloudPinAction] = useState<
-    'EXPORT_CONFIG' | 'COPY_CREDS' | 'REVEAL_KEYS' | null
+    'EXPORT_CONFIG' | 'COPY_CREDS' | 'REVEAL_KEYS' | 'COPY_MAGIC_LINK' | null
   >(null);
+
+  // Sinkronkan form kredensial Cloud secara live bila Auto-Connect Magic Link berjalan
+  useEffect(() => {
+    const syncCloudFormFromStore = () => {
+      const latest = dualBackendSync.getConfig();
+      setCloudSupabaseUrl(latest.supabaseUrl || '');
+      setCloudSupabaseAnonKey(latest.supabaseAnonKey || '');
+      setCloudGasWebhookUrl(latest.gasWebhookUrl || '');
+    };
+    window.addEventListener('jacs_cloud_config_updated', syncCloudFormFromStore);
+    return () => {
+      window.removeEventListener('jacs_cloud_config_updated', syncCloudFormFromStore);
+    };
+  }, []);
 
   // Hierarki Kontrol PIN & Sandi (MODE OTORITAS: SUPERADMIN vs MODE OTORITAS: EXECUTIVE MANAGER)
   const [credentialAuthorityOverride, setCredentialAuthorityOverride] = useState<
@@ -857,6 +748,7 @@ export const SuperAdminModule: React.FC = () => {
         cloudSupabaseAnonKey.trim() || (notify ? '' : (existingCfg.supabaseAnonKey || '').trim()),
       gasWebhookUrl:
         cloudGasWebhookUrl.trim() || (notify ? '' : (existingCfg.gasWebhookUrl || '').trim()),
+      provider: activeBackendProvider,
     };
     dualBackendSync.saveConfig(newCfg);
     if (notify) {
@@ -871,6 +763,7 @@ export const SuperAdminModule: React.FC = () => {
         severity: 'INFO',
         payloadAfter: {
           action: 'UPDATE_CLOUD_CONFIG',
+          provider: activeBackendProvider,
           details: 'Memperbarui konfigurasi endpoint Supabase REST API & Google Apps Script',
         },
       });
@@ -888,23 +781,39 @@ export const SuperAdminModule: React.FC = () => {
 
       const res = await executeCloudSync(cfg);
       setLastCloudSyncResult(res);
-      if (res.success && res.endpoints.supabase.success) {
+      if (res.success && (res.endpoints.supabase.success || res.endpoints.gas.success)) {
         setCloudPingResult((prev) =>
           prev
             ? {
                 ...prev,
-                supabase: {
-                  ...prev.supabase,
-                  configured: true,
-                  connected: true,
-                  statusText: prev.supabase.connected
-                    ? prev.supabase.statusText
-                    : `Terhubung (jacs_erp_snapshots • 200 OK${
-                        res.endpoints.supabase.durationMs !== undefined
-                          ? ` • ${res.endpoints.supabase.durationMs}ms`
-                          : ''
-                      })`,
-                },
+                supabase: res.endpoints.supabase.success
+                  ? {
+                      ...prev.supabase,
+                      configured: true,
+                      connected: true,
+                      statusText: prev.supabase.connected
+                        ? prev.supabase.statusText
+                        : `Terhubung (jacs_erp_snapshots • 200 OK${
+                            res.endpoints.supabase.durationMs !== undefined
+                              ? ` • ${res.endpoints.supabase.durationMs}ms`
+                              : ''
+                          })`,
+                    }
+                  : prev.supabase,
+                gas: res.endpoints.gas.success
+                  ? {
+                      ...prev.gas,
+                      configured: true,
+                      connected: true,
+                      statusText: prev.gas.connected
+                        ? prev.gas.statusText
+                        : `Terhubung (JacS RetailOS GAS Bridge${
+                            res.endpoints.gas.durationMs !== undefined
+                              ? ` • ${res.endpoints.gas.durationMs}ms`
+                              : ''
+                          })`,
+                    }
+                  : prev.gas,
               }
             : prev
         );
@@ -924,12 +833,26 @@ export const SuperAdminModule: React.FC = () => {
       if (ping.supabase.connected || ping.gas.connected) {
         setLastCloudSyncResult((prev) => (prev && !prev.success ? null : prev));
       }
-      showToast(
-        ping.supabase.connected
-          ? `Supabase REST terhubung: ${ping.supabase.statusText}`
-          : 'Pengujian konektivitas endpoint cloud selesai.',
-        ping.supabase.connected ? 'success' : 'info'
-      );
+      const gasPrimary = activeBackendProvider === 'GAS';
+      if (gasPrimary) {
+        showToast(
+          ping.gas.connected
+            ? `Google Apps Script terhubung: ${ping.gas.statusText}`
+            : `Ping GAS: ${ping.gas.statusText}`,
+          ping.gas.connected ? 'success' : 'error'
+        );
+      } else if (ping.supabase.connected && ping.gas.connected) {
+        showToast(
+          `Supabase & Google Apps Script terhubung (${ping.supabase.statusText} • ${ping.gas.statusText})`,
+          'success'
+        );
+      } else if (ping.supabase.connected) {
+        showToast(`Supabase REST terhubung: ${ping.supabase.statusText}`, 'success');
+      } else if (ping.gas.connected) {
+        showToast(`Google Apps Script terhubung: ${ping.gas.statusText}`, 'success');
+      } else {
+        showToast('Pengujian konektivitas endpoint cloud selesai — belum ada endpoint yang merespons OK.', 'info');
+      }
       addSyncLog(`🌐 Ping Supabase: ${ping.supabase.statusText} • GAS: ${ping.gas.statusText}`);
     } finally {
       setIsCloudTestingAndSyncing(false);
@@ -984,6 +907,24 @@ export const SuperAdminModule: React.FC = () => {
       setTimeout(() => setCopiedSnippetId(null), 2500);
     } catch {
       showToast('Gagal menyalin kode secara otomatis.', 'error');
+    }
+  };
+
+  const handleDownloadGasScript = () => {
+    try {
+      const blob = new Blob([GOOGLE_APPS_SCRIPT_SNIPPET], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Code.gs';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('File Code.gs berhasil diunduh! Tempelkan isinya ke Apps Script Google Sheets.', 'success');
+      addSyncLog('⬇️ File Code.gs (Google Apps Script Bridge) berhasil diunduh.');
+    } catch {
+      showToast('Gagal mengunduh file Code.gs.', 'error');
     }
   };
 
@@ -1142,6 +1083,97 @@ export const SuperAdminModule: React.FC = () => {
     executeCopyActiveCloudCredentials();
   };
 
+  const executeCopyMagicAutoConnectLink = async () => {
+    const liveConfig = dualBackendSync.getConfig();
+    const resolvedGasUrl = (
+      cloudGasWebhookUrl ||
+      gasWebhookUrl ||
+      liveConfig.gasWebhookUrl ||
+      getDefaultEnvGasWebhookUrl() ||
+      ''
+    ).trim();
+    const resolvedSupabaseUrl = (cloudSupabaseUrl || liveConfig.supabaseUrl || '').trim();
+    const resolvedSupabaseAnonKey = (cloudSupabaseAnonKey || liveConfig.supabaseAnonKey || '').trim();
+
+    const hasGas = isValidGasWebhookUrl(resolvedGasUrl);
+    const hasSupabase = Boolean(resolvedSupabaseUrl && resolvedSupabaseAnonKey);
+
+    if (!hasGas && !hasSupabase) {
+      showToast(
+        'Isi dan simpan minimal satu endpoint aktif (Google Apps Script URL atau Supabase URL + Anon Key) sebelum membuat Magic Link Auto-Connect.',
+        'warning'
+      );
+      return;
+    }
+
+    const effectiveStorageMode: StorageOperationalMode =
+      storageOperationalMode === 'LOCAL_ONLY'
+        ? hasSupabase && hasGas
+          ? 'HYBRID_MIGRATION'
+          : 'ONLINE_CLOUD'
+        : storageOperationalMode;
+    const effectiveProvider =
+      activeBackendProvider === 'GAS' && hasGas
+        ? 'GAS'
+        : hasSupabase
+          ? 'SUPABASE'
+          : 'GAS';
+
+    const magicUrl = buildMagicAutoConnectUrl({
+      businessName: businessProfile?.name || 'JacS RetailOS Store',
+      storageMode: effectiveStorageMode,
+      activeProvider: effectiveProvider,
+      gasWebhookUrl: hasGas ? resolvedGasUrl : undefined,
+      supabaseUrl: hasSupabase ? resolvedSupabaseUrl : undefined,
+      supabaseAnonKey: hasSupabase ? resolvedSupabaseAnonKey : undefined,
+    });
+
+    try {
+      await navigator.clipboard.writeText(magicUrl);
+      setCopiedSnippetId('magic-autoconnect');
+      setTimeout(() => setCopiedSnippetId(null), 2600);
+      showToast(
+        'Magic Link Auto-Connect Toko berhasil disalin! Buka link tersebut di perangkat baru atau akun lain untuk langsung terhubung & Pull Sync otomatis.',
+        'success'
+      );
+      addSyncLog(
+        `🔗 Magic Link Auto-Connect Toko dibuat & disalin (Mode: ${effectiveStorageMode}, Provider: ${effectiveProvider}).`
+      );
+      recordAudit({
+        traceId: `CLOUD-MAGIC-LINK-${Date.now()}`,
+        userId: effectiveUser?.id || 'super-admin',
+        userName: effectiveUser?.name || 'Super Admin',
+        userRole: effectiveUser?.role || 'Super Admin',
+        module: 'SUPER_ADMIN',
+        action: 'CONFIG_CHANGE',
+        severity: 'INFO',
+        payloadAfter: {
+          action: 'COPY_MAGIC_AUTOCONNECT_LINK',
+          storageMode: effectiveStorageMode,
+          activeProvider: effectiveProvider,
+          hasGas,
+          hasSupabase,
+        },
+      });
+    } catch {
+      showToast('Gagal menyalin Magic Link Auto-Connect ke clipboard.', 'error');
+    }
+  };
+
+  const handleCopyMagicAutoConnectLink = () => {
+    if (!isCloudPinUnlocked) {
+      setPendingCloudPinAction('COPY_MAGIC_LINK');
+      setShowSopPinGateCard(true);
+      setCloudPinError(null);
+      showToast(
+        'Verifikasi PIN Owner diperlukan sebelum membuat & menyalin Magic Link Auto-Connect Toko.',
+        'info'
+      );
+      return;
+    }
+    executeCopyMagicAutoConnectLink();
+  };
+
   const handleUnlockCloudPinSession = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!verifyOwnerCloudPinInput(cloudPinInput)) {
@@ -1196,6 +1228,8 @@ export const SuperAdminModule: React.FC = () => {
       executeExportCloudCredentialsBackup();
     } else if (nextAction === 'COPY_CREDS') {
       executeCopyActiveCloudCredentials();
+    } else if (nextAction === 'COPY_MAGIC_LINK') {
+      executeCopyMagicAutoConnectLink();
     } else if (nextAction === 'REVEAL_KEYS') {
       setShowCloudAnonKey(true);
     }
@@ -6829,6 +6863,71 @@ export const SuperAdminModule: React.FC = () => {
               </button>
             </div>
 
+            {/* Magic Onboarding Link & Deployment Auto-Connect Panel */}
+            <div
+              className={`mt-4 p-4 rounded-xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                isLight
+                  ? 'bg-gradient-to-r from-cyan-50 via-indigo-50/70 to-emerald-50 border-cyan-200'
+                  : 'bg-gradient-to-r from-cyan-950/30 via-indigo-950/25 to-emerald-950/25 border-cyan-500/30'
+              }`}
+            >
+              <div className="space-y-1.5 max-w-2xl">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link2 className="w-4 h-4 text-cyan-500 shrink-0" />
+                  <span className={`text-xs font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                    Auto-Connect &amp; Magic Onboarding Link Toko
+                  </span>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-500 dark:text-cyan-300 border border-cyan-500/30">
+                    ?jacs_autoconnect=…
+                  </span>
+                </div>
+                <p className={`text-[11px] leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                  Bagikan tautan ini ke perangkat kasir baru, HP owner, atau saat berganti akun. Begitu dibuka, konfigurasi cloud aktif otomatis tersimpan, parameter URL dibersihkan, dan aplikasi langsung menjalankan <strong>Pull Sync</strong> dari server tanpa input manual.
+                </p>
+                <div className={`text-[10px] font-mono flex flex-wrap items-center gap-x-3 gap-y-1 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                  <span>
+                    Env Default: <code className="text-cyan-500">VITE_GAS_WEBHOOK_URL</code> ·{' '}
+                    <code className="text-emerald-500">VITE_SUPABASE_URL</code> ·{' '}
+                    <code className="text-emerald-500">VITE_SUPABASE_ANON_KEY</code>
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                id="btn-copy-magic-autoconnect-link"
+                onClick={handleCopyMagicAutoConnectLink}
+                className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer active:scale-95 shrink-0 border shadow-sm ${
+                  copiedSnippetId === 'magic-autoconnect'
+                    ? 'bg-emerald-600 border-emerald-500 text-white'
+                    : isLight
+                      ? 'bg-cyan-600 hover:bg-cyan-700 border-cyan-600 text-white'
+                      : 'bg-cyan-500/20 hover:bg-cyan-500/30 border-cyan-400/50 text-cyan-200'
+                }`}
+                title={
+                  isCloudPinUnlocked
+                    ? 'Salin Magic Link Auto-Connect Toko ke clipboard'
+                    : 'Memerlukan verifikasi PIN Owner sebelum menyalin Magic Link'
+                }
+              >
+                {copiedSnippetId === 'magic-autoconnect' ? (
+                  <>
+                    <Check className="w-4 h-4 text-white" />
+                    <span>Magic Link Tersalin!</span>
+                  </>
+                ) : (
+                  <>
+                    {isCloudPinUnlocked ? (
+                      <Link2 className="w-4 h-4" />
+                    ) : (
+                      <Lock className="w-4 h-4" />
+                    )}
+                    <span>Salin Magic Link Auto-Connect Toko</span>
+                  </>
+                )}
+              </button>
+            </div>
+
             {/* Hasil Eksekusi Pull Sync (Tarik Data dari Cloud) */}
             {lastPullResult && (
               <div
@@ -7073,61 +7172,150 @@ export const SuperAdminModule: React.FC = () => {
             {/* TAB CONTENT: GOOGLE APPS SCRIPT */}
             {cloudGuideTab === 'gas' && (
               <div className="space-y-4 pt-4 animate-in fade-in">
-                {/* Langkah Panduan Google Apps Script */}
-                <div className={`p-3.5 rounded-xl border text-xs leading-relaxed space-y-1.5 ${
-                  isLight ? 'bg-amber-50/60 border-amber-200 text-amber-950' : 'bg-amber-950/20 border-amber-500/30 text-amber-300'
+                {/* Ringkasan 5 Tab Otomatis Google Sheets */}
+                <div className={`p-3.5 rounded-xl border text-xs ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-200 text-slate-700'
+                    : 'bg-[#0d1117] border-slate-800 text-slate-300'
                 }`}>
-                  <div className="font-bold flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
-                    <Sparkles className="w-4 h-4" />
-                    <span>Langkah Mudah Deploy Google Apps Script Web App:</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div className="font-bold flex items-center gap-1.5 text-amber-500">
+                      <FileCode className="w-4 h-4" />
+                      <span>Skrip Plug-and-Play 100% Siap Tempel — Otomatis Membuat 5 Tab Spreadsheet:</span>
+                    </div>
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                      v4.1 · getTargetSpreadsheet() · Auto-Chunk 45K · CORS-SAFE
+                    </span>
                   </div>
-                  <ol className="list-decimal pl-5 space-y-1 text-slate-700 dark:text-slate-300">
-                    <li>Buka <a href="https://script.google.com" target="_blank" rel="noreferrer" className="underline font-semibold hover:text-amber-500">script.google.com</a> atau buka Google Sheets lalu pilih menu <strong>Extensions → Apps Script</strong>.</li>
-                    <li>Ganti seluruh isi file <code>Code.gs</code> dengan kode di bawah ini.</li>
-                    <li>Klik <strong>Deploy → New deployment</strong> (di pojok kanan atas).</li>
-                    <li>Klik ikon gerigi lalu pilih <strong>Web app</strong>, konfigurasikan:
-                      <ul className="list-disc pl-5 mt-0.5 space-y-0.5">
-                        <li><strong>Execute as:</strong> <code>Me (akun Anda)</code></li>
-                        <li><strong>Who has access:</strong> <code>Anyone (Siapa saja)</code></li>
-                      </ul>
-                    </li>
-                    <li>Klik <strong>Deploy</strong>, berikan otorisasi izin jika diminta, lalu salin <strong>Web App URL</strong> (akhiran <code>/exec</code>) ke form di atas.</li>
-                  </ol>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                    {[
+                      { name: 'SNAPSHOT_SYSTEM', desc: 'Metadata sync & JSON utuh untuk Pull Sync / Restore' },
+                      { name: 'MASTER_PRODUK', desc: '14 kolom standar katalog produk & stok aktif' },
+                      { name: 'TRANSAKSI_POS', desc: 'Riwayat nota kasir & pantauan omzet live' },
+                      { name: 'ARUS_KEUANGAN', desc: 'Pemasukan & pengeluaran operasional' },
+                      { name: 'JURNAL_AKUNTANSI', desc: 'Buku besar Debit / Kredit terstruktur' },
+                    ].map((sheet) => (
+                      <div
+                        key={sheet.name}
+                        className={`p-2 rounded-lg border ${
+                          isLight
+                            ? 'bg-white border-slate-200'
+                            : 'bg-slate-900/70 border-slate-800'
+                        }`}
+                      >
+                        <div className="font-mono font-bold text-[11px] text-amber-500 truncate">
+                          {sheet.name}
+                        </div>
+                        <div className="text-[10px] opacity-80 leading-snug mt-0.5">
+                          {sheet.desc}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
-                {/* Editor Kode Apps Script dengan Tombol Salin */}
+                {/* Editor Kode Apps Script (Code.gs) dengan Tombol Salin & Unduh */}
                 <div className="relative rounded-xl border border-slate-700 overflow-hidden bg-[#0d1117]">
-                  <div className="flex items-center justify-between px-4 py-2.5 bg-[#161b22] border-b border-slate-700/80 text-xs text-slate-300 font-mono">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#161b22] border-b border-slate-700/80 text-xs text-slate-300 font-mono">
                     <span className="flex items-center gap-2">
                       <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                      Code.gs (Google Apps Script Web App)
+                      <span>Code.gs — JacS RetailOS GAS Bridge (v4.1 Plug-and-Play · Auto-Chunk 45K)</span>
                     </span>
-                    <button
-                      type="button"
-                      id="btn-copy-gas-script"
-                      onClick={() => handleCopySnippet(GOOGLE_APPS_SCRIPT_SNIPPET, 'gas')}
-                      className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer active:scale-95 border ${
-                        copiedSnippetId === 'gas'
-                          ? 'bg-amber-500/20 border-amber-500 text-amber-300'
-                          : 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-200'
-                      }`}
-                    >
-                      {copiedSnippetId === 'gas' ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-amber-400" />
-                          <span>Tersalin!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Salin Kode GAS</span>
-                        </>
-                      )}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        id="btn-copy-gas-script"
+                        onClick={() => handleCopySnippet(GOOGLE_APPS_SCRIPT_SNIPPET, 'gas')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold font-sans flex items-center gap-1.5 transition cursor-pointer active:scale-95 border ${
+                          copiedSnippetId === 'gas'
+                            ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
+                            : 'bg-amber-600 hover:bg-amber-500 border-amber-500 text-white shadow-sm'
+                        }`}
+                      >
+                        {copiedSnippetId === 'gas' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>Skrip Code.gs Tersalin!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Salin Skrip GAS Lengkap (Code.gs)</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        id="btn-download-gas-script"
+                        onClick={handleDownloadGasScript}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold font-sans flex items-center gap-1.5 transition cursor-pointer active:scale-95 border bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-200"
+                      >
+                        <Download className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Unduh File Code.gs</span>
+                      </button>
+                    </div>
                   </div>
-                  <pre className="p-4 text-xs font-mono text-amber-400 overflow-x-auto max-h-96 leading-relaxed select-all">
+                  <pre className="p-4 text-xs font-mono text-amber-300 overflow-x-auto max-h-96 leading-relaxed select-all">
                     {GOOGLE_APPS_SCRIPT_SNIPPET}
                   </pre>
+                </div>
+
+                {/* Panduan Pemasangan 4 Langkah Singkat (Di Bawah Skrip) */}
+                <div className={`p-4 rounded-xl border text-xs leading-relaxed space-y-3 ${
+                  isLight
+                    ? 'bg-amber-50/70 border-amber-200 text-amber-950'
+                    : 'bg-amber-950/20 border-amber-500/30 text-amber-200'
+                }`}>
+                  <div className="font-bold flex items-center gap-1.5 text-amber-600 dark:text-amber-400 text-sm">
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>Panduan Pemasangan 4 Langkah Singkat (Zero Config):</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-slate-700 dark:text-slate-200">
+                    <div className={`p-3 rounded-lg border flex items-start gap-2.5 ${
+                      isLight ? 'bg-white border-amber-200/80' : 'bg-[#0d1117]/80 border-amber-500/20'
+                    }`}>
+                      <span className="w-6 h-6 rounded-full bg-amber-500 text-slate-950 font-bold text-xs flex items-center justify-center shrink-0">
+                        1
+                      </span>
+                      <div>
+                        Buka <a href="https://sheets.new" target="_blank" rel="noreferrer" className="underline font-bold text-amber-600 dark:text-amber-400 hover:opacity-80">Google Sheets baru</a> → klik menu <strong>Ekstensi (Extensions) → Apps Script</strong>.
+                      </div>
+                    </div>
+
+                    <div className={`p-3 rounded-lg border flex items-start gap-2.5 ${
+                      isLight ? 'bg-white border-amber-200/80' : 'bg-[#0d1117]/80 border-amber-500/20'
+                    }`}>
+                      <span className="w-6 h-6 rounded-full bg-amber-500 text-slate-950 font-bold text-xs flex items-center justify-center shrink-0">
+                        2
+                      </span>
+                      <div>
+                        Hapus kode bawaan, tempel (<strong>Ctrl+V</strong>) skrip dari tombol <strong>Salin Skrip GAS Lengkap (Code.gs)</strong> di atas, lalu tekan <strong>Simpan (Ctrl+S)</strong>.
+                      </div>
+                    </div>
+
+                    <div className={`p-3 rounded-lg border flex items-start gap-2.5 ${
+                      isLight ? 'bg-white border-amber-200/80' : 'bg-[#0d1117]/80 border-amber-500/20'
+                    }`}>
+                      <span className="w-6 h-6 rounded-full bg-amber-500 text-slate-950 font-bold text-xs flex items-center justify-center shrink-0">
+                        3
+                      </span>
+                      <div>
+                        Klik <strong>Terapkan (Deploy) → Deployment Baru → Jenis: Aplikasi Web (Web App)</strong> → set <em>Yang memiliki akses (Who has access)</em> menjadi <strong>Siapa saja (Anyone)</strong> → klik <strong>Terapkan</strong>.
+                      </div>
+                    </div>
+
+                    <div className={`p-3 rounded-lg border flex items-start gap-2.5 ${
+                      isLight ? 'bg-white border-amber-200/80' : 'bg-[#0d1117]/80 border-amber-500/20'
+                    }`}>
+                      <span className="w-6 h-6 rounded-full bg-amber-500 text-slate-950 font-bold text-xs flex items-center justify-center shrink-0">
+                        4
+                      </span>
+                      <div>
+                        Salin <strong>URL Aplikasi Web (<code className="font-mono text-[11px]">https://script.google.com/macros/s/.../exec</code>)</strong>, tempel ke kolom <strong>GAS Webhook URL</strong> di atas, lalu klik <strong>Uji Koneksi &amp; Sync Sekarang</strong>.
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
@@ -7348,6 +7536,8 @@ export const SuperAdminModule: React.FC = () => {
                         ? 'Konfirmasi PIN Owner untuk Mengekspor Backup Kredensial (.json)'
                         : pendingCloudPinAction === 'COPY_CREDS'
                         ? 'Konfirmasi PIN Owner untuk Menyalin Kredensial Aktif'
+                        : pendingCloudPinAction === 'COPY_MAGIC_LINK'
+                        ? 'Konfirmasi PIN Owner untuk Membuat & Menyalin Magic Link Auto-Connect Toko'
                         : 'Masukkan PIN Owner untuk Membuka Akses Salin & Ekspor Kredensial Cloud'}
                     </span>
                   </div>
