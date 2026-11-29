@@ -3,6 +3,13 @@ import { useAudit } from '../audit';
 import { createSignedBackupEnvelope, sanitizeTextValue } from '../utils/securityShield';
 import { getTranslatedText } from '../utils/translations';
 import {
+  DEFAULT_CASH_SHORTAGE_TOLERANCE_LIMIT,
+  enqueueLivePayrollAdjustment,
+  evaluateCashShortageClosingRule,
+  evaluateShortDeliveryQcRule,
+  recordLiveSupplierDebitNote,
+} from '../utils/fieldChaosEngine';
+import {
   Product,
   Sale,
   User,
@@ -779,6 +786,7 @@ export interface AppContextType {
   toggleProductionMode: () => void;
   cleanSlateTransactions: () => { success: boolean; message: string };
   resetLedgerToActiveEntity: () => { success: boolean; message: string };
+  initializeCleanClientData: () => { success: boolean; message: string };
   isLedgerReset: boolean;
   isMasterCatalogWiped: boolean;
   isIntegratedDemoMode: boolean;
@@ -3806,6 +3814,108 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
 
     const msg = `Buku Besar & Hutang Usaha (AP) direset bersih ke Rp 0 untuk entitas aktif "${activeBiz}" (${activeSec}).`;
+    showToast(msg, 'success');
+    return { success: true, message: msg };
+  }, [currentUser, showToast]);
+
+  const initializeCleanClientData = useCallback(() => {
+    const nowIso = new Date().toISOString();
+    const activeSec = resolveCanonicalSector(businessProfileRef.current);
+    const activeBiz = businessProfileRef.current?.name || 'Entitas Aktif';
+
+    // Kunci agar produk dummy & transaksi demo tidak ter-seed ulang saat reload
+    isMasterCatalogWipedRef.current = true;
+    setIsMasterCatalogWiped(true);
+    setIsLedgerReset(true);
+    setIsIntegratedDemoMode(false);
+
+    // Kosongkan transaksi, jurnal, operasional & produk dummy — Profil Toko, COA & Akun/Terminal DIPERTAHANKAN
+    setSales([]);
+    setCashierShifts([]);
+    setFinanceEntries([]);
+    setJournalEntries([]);
+    setPurchaseOrders([]);
+    setPurchaseRequests([]);
+    setGoodsReceipts([]);
+    setSalesReturns([]);
+    setPurchaseReturns([]);
+    setVoidLogs([]);
+    setStockMutations([]);
+    setBadStocks([]);
+    setBulkShrinkageLogs([]);
+    setInvoicesDue([]);
+    setSupplierRebateClaims([]);
+    setLaundryOrders([]);
+    setBuildingDeliveryOrders([]);
+    setBuildingAuthRequests([]);
+    setMigrationBatches([]);
+
+    productsRef.current = [];
+    setProducts([]);
+    fnbToppingsRef.current = [];
+    setFnbToppings([]);
+    serviceStylistsRef.current = [];
+    setServiceStylists([]);
+
+    try {
+      localStorage.removeItem(INTEGRATED_DEMO_MODE_KEY);
+      localStorage.setItem(LEDGER_RESET_ACTIVE_ENTITY_KEY, 'true');
+      localStorage.setItem(MASTER_CATALOG_WIPED_KEY, 'true');
+      localStorage.setItem(`${STORAGE_PREFIX}products`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}fnb_toppings`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}service_stylists`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}sales`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}shifts`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}finance`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}journals`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}purchasing`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}purchase_requests`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}goods_receipts`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}stock_mutations`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}bulk_shrinkage`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}invoices_due`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}vendor_invoices`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}ap_invoices`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}supplier_payables`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}supplier_rebates`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}laundry_orders`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}building_do`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}building_delivery_orders`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}building_auth`, '[]');
+      localStorage.setItem(
+        IS_DEMO_SANDBOX
+          ? 'jacs_demo_sandbox_tenant_rent_contracts_v1'
+          : 'jacs_tenant_rent_contracts_v1',
+        '[]'
+      );
+      localStorage.removeItem(OFFLINE_TX_QUEUE_KEY);
+      localStorage.removeItem('jacs_dual_backend_queue');
+      localStorage.removeItem('jacs_dual_backend_failed_queue_v1');
+      localStorage.removeItem('jacs_supabase_offline_queue_v1');
+      localStorage.removeItem('jacs_supabase_failed_queue_v1');
+      localStorage.removeItem('jacs_gas_offline_queue_v1');
+      localStorage.removeItem('jacs_gas_failed_queue_v1');
+      window.dispatchEvent(new Event('jacs_tenant_rent_updated'));
+    } catch {}
+
+    dualBackendSync.clearQueue();
+    clearSupabaseOfflineQueue();
+    clearGasOfflineQueue();
+    setGasOfflineQueueCount(0);
+    setSupabaseOfflineQueueCount(0);
+
+    const auditEntry: AuditLog = {
+      id: `AUD-${Date.now()}-CLEAN-CLIENT-INIT`,
+      timestamp: nowIso,
+      user: currentUser?.name || 'Super Admin',
+      action: 'CLIENT_ONBOARDING_CLEAN_INIT',
+      module: 'SUPER_ADMIN',
+      level: 'WARN',
+      details: `Inisialisasi Data Bersih Klien Baru pada "${activeBiz}" (${activeSec}): seluruh transaksi POS, jurnal/buku besar, PO, mutasi stok, kontrak sewa, antrean offline, dan produk dummy dihapus (0 item). Profil Toko, struktur Akun Akuntansi (COA), dan konfigurasi akun/terminal dipertahankan.`,
+    };
+    setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
+
+    const msg = `Inisialisasi Data Bersih selesai untuk "${activeBiz}". Transaksi & produk dummy telah dikosongkan; Profil Toko & struktur Akun Akuntansi (COA) tetap terjaga.`;
     showToast(msg, 'success');
     return { success: true, message: msg };
   }, [currentUser, showToast]);
@@ -8228,7 +8338,122 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (ret: any) => {
       setSalesReturns((prev) => [ret, ...prev]);
       const retAmount = Number(ret?.total_refund ?? ret?.refundAmount ?? ret?.total ?? ret?.amount ?? 0);
-      const refNo = ret?.original_receipt_number || ret?.receiptNumber || ret?.transaction_id || ret?.id || '-';
+      const refNo = ret?.original_receipt_number || ret?.receiptNumber || ret?.transaction_id || ret?.orderId || ret?.id || '-';
+      const refundMethod = String(ret?.refundMethod || 'CASH').toUpperCase();
+
+      // SCN-02-RETUR: Pisahkan item GOOD (kembali ke stok aktif) vs DAMAGED (masuk karantina retur supplier)
+      const returnItems =
+        Array.isArray(ret?.items) && ret.items.length > 0
+          ? ret.items
+          : ret?.productId || ret?.itemSku
+          ? [
+              {
+                productId: ret.productId,
+                sku: ret.itemSku,
+                productName: ret.productName || ret.itemSku || 'Item Retur',
+                returnQty: Number(ret.qtyReturn) || 0,
+                condition: String(ret.condition || 'GOOD').toUpperCase(),
+                refund: retAmount,
+              },
+            ]
+          : [];
+
+      const nowIso = new Date().toISOString();
+      returnItems.forEach((it: any, idx: number) => {
+        const qty = Math.max(0, Number(it.returnQty ?? it.qty) || 0);
+        if (qty <= 0) return;
+        const cond = String(it.condition || ret?.condition || 'GOOD').toUpperCase();
+        const targetProd = products.find(
+          (p) =>
+            p.id === it.productId ||
+            p.sku === it.sku ||
+            p.barcode === it.sku ||
+            p.id === it.sku
+        );
+
+        if (cond === 'DAMAGED' || cond === 'RUSAK') {
+          // Masuk stok karantina retur supplier (TIDAK menambah stok aktif jual)
+          const quarantineItem: BadStockItem = {
+            id: `BS-RET-${Date.now()}-${idx}`,
+            productId: targetProd?.id || it.productId || it.sku || `SKU-${idx}`,
+            productName: targetProd?.name || it.productName || it.sku || 'Item Retur Rusak',
+            sku: targetProd?.sku || it.sku || it.productId || '-',
+            qty,
+            reason: `Retur Pembeli Rusak (Ref #${refNo}) — Karantina Retur Supplier`,
+            reportedAt: nowIso,
+            reportedBy: currentUser?.name || 'Kasir POS',
+            status: 'QUARANTINE',
+          } as any;
+          setBadStocks((prev) => [quarantineItem, ...prev]);
+
+          setStockMutations((prev) => [
+            {
+              id: `MUT-RET-DMG-${Date.now()}-${idx}`,
+              timestamp: nowIso,
+              product_id: targetProd?.id || it.productId || it.sku || '-',
+              sku: targetProd?.sku || it.sku || '-',
+              product_name: targetProd?.name || it.productName || it.sku || 'Item Retur',
+              type: 'KARANTINA / RETUR_SUPPLIER',
+              qty,
+              previous_stock: Number(targetProd?.stock) || 0,
+              final_stock: Number(targetProd?.stock) || 0,
+              reference_no: String(refNo),
+              notes: `Retur kondisi DAMAGED (+${qty} unit ke Karantina Retur Supplier)`,
+              operator: currentUser?.name || 'Kasir POS',
+            },
+            ...prev,
+          ]);
+        } else if (targetProd) {
+          // Kondisi GOOD: kembalikan ke stok aktif jual
+          const oldStock = Number(targetProd.stock) || 0;
+          const nextStock = oldStock + qty;
+          setProducts((prev) =>
+            prev.map((p) => (p.id === targetProd.id ? { ...p, stock: nextStock } : p))
+          );
+          setStockMutations((prev) => [
+            {
+              id: `MUT-RET-GOOD-${Date.now()}-${idx}`,
+              timestamp: nowIso,
+              product_id: targetProd.id,
+              sku: targetProd.sku || targetProd.id,
+              product_name: targetProd.name,
+              type: 'IN / RETUR_LAYAK_JUAL',
+              qty,
+              previous_stock: oldStock,
+              final_stock: nextStock,
+              reference_no: String(refNo),
+              notes: `Retur kondisi GOOD (+${qty} unit kembali ke Stok Aktif)`,
+              operator: currentUser?.name || 'Kasir POS',
+            },
+            ...prev,
+          ]);
+        }
+      });
+
+      // Kurangi saldo kas laci shift kasir yang sedang aktif bila refund tunai
+      if (refundMethod === 'CASH' && retAmount > 0) {
+        const activeStationKey = normalizeStationCode(
+          activeTerminal?.stationCode || activeTerminal?.id || boundStation?.stationCode || activeTerminalId
+        );
+        setCashierShifts((prev) =>
+          prev.map((s) => {
+            if (
+              s.status === 'OPEN' &&
+              normalizeStationCode(s.stationCode || s.terminalId || s.terminalName) === activeStationKey
+            ) {
+              const nextExpected = Math.max(0, (Number(s.expectedCashInDrawer) || 0) - retAmount);
+              return {
+                ...s,
+                totalSalesReturnCash: (Number(s.totalSalesReturnCash) || 0) + retAmount,
+                expectedCashInDrawer: nextExpected,
+                expectedCash: nextExpected,
+              };
+            }
+            return s;
+          })
+        );
+      }
+
       appendAudit(
         'POS_SALES_RETURN',
         'POS / Kasir',
@@ -8240,9 +8465,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           level: 'WARN',
         }
       );
-      showToast('Retur penjualan berhasil diproses', 'success');
+      showToast('Retur penjualan berhasil diproses (Stok & Kas Laci disinkronkan)', 'success');
     },
-    [currentUser, appendAudit, showToast]
+    [currentUser, products, activeTerminal, boundStation, activeTerminalId, appendAudit, showToast]
   );
 
   const getOpenShiftForStation = useCallback(
@@ -8528,71 +8753,135 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return nextShifts;
       });
 
-      // Jika ada selisih kas fisik vs sistem, catat otomatis ke akun "7-10002 · Selisih Kas Operasional" di Finance & Buku Besar
+      // Jika ada selisih kas fisik vs sistem, evaluasi aturan SCN-06-CASH-SHORTAGE
       if (variance !== 0) {
         const absVariance = Math.abs(variance);
         const isOver = variance > 0;
-        const varianceLabel = isOver ? 'Over (Lebih)' : 'Short (Kurang)';
+        const shortageEval = !isOver
+          ? evaluateCashShortageClosingRule({
+              systemCashTotal: expectedCash,
+              physicalCashCounted: actualCash,
+              toleranceLimit: DEFAULT_CASH_SHORTAGE_TOLERANCE_LIMIT,
+            })
+          : null;
+        const isOverToleranceShortage = Boolean(shortageEval?.exceedsTolerance);
+        const varianceLabel = isOver
+          ? 'Over (Lebih)'
+          : isOverToleranceShortage
+          ? 'Shortage > Toleransi (Piutang Karyawan & Potongan Gaji)'
+          : 'Short (Kurang Dalam Toleransi)';
         const varianceDesc = `Z-Report Shift ${shiftRecord.id} [${shiftRecord.stationCode || currentStationCode}] (${cashierName}): ${varianceLabel} Rp ${absVariance.toLocaleString('id-ID')}`;
 
-        const varianceEntry: FinanceEntry = {
-          id: `FIN-VAR-${Date.now()}`,
-          date: dateYmd,
-          type: isOver ? 'INCOME' : 'EXPENSE',
-          category: 'Selisih Kas Operasional',
-          account_target: '7-10002 · Selisih Kas Operasional',
-          description: varianceDesc,
-          amount: absVariance,
-          payment_method: 'CASH',
-          reference: shiftRecord.id,
-          ...( { paymentMethod: 'CASH', referenceId: shiftRecord.id, cashDelta: variance } as any )
-        };
-        setFinanceEntries((prev) => [varianceEntry, ...prev]);
+        // SCN-06-CASH-SHORTAGE: Jika kurang kas melebihi batas toleransi, omzet penjualan tetap utuh,
+        // buat Piutang Karyawan (1-10305) dan antrean potongan gaji ke HR Payroll!
+        if (isOverToleranceShortage && shortageEval) {
+          const employeeReceivableInvoice: InvoiceDue = {
+            id: `AR-EMP-${Date.now()}`,
+            type: 'RECEIVABLE',
+            party_name: cashierName,
+            invoice_number: `PK-${shiftRecord.id.slice(-8)}`,
+            due_date: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+            amount: shortageEval.employee_receivable_created,
+            status: 'Unpaid',
+            vendor: cashierName,
+            terms: 'Potongan Payroll Berikutnya',
+            created_at: endTime,
+          };
+          setInvoicesDue((prev) => [employeeReceivableInvoice, ...prev]);
 
-        const varianceJournal: JournalEntry = {
-          id: `JV-ZREP-${Date.now()}`,
-          date: dateYmd,
-          created_at: endTime,
-          reference: shiftRecord.id,
-          description: varianceDesc,
-          type: 'Z_REPORT_VARIANCE',
-          amount: absVariance,
-          lines: isOver
-            ? [
-                {
-                  accountCode: '1-10001',
-                  accountName: 'Kas Kasir',
-                  debit: absVariance,
-                  credit: 0,
-                },
-                {
-                  accountCode: '7-10002',
-                  accountName: 'Selisih Kas Operasional',
-                  debit: 0,
-                  credit: absVariance,
-                },
-              ]
-            : [
-                {
-                  accountCode: '7-10002',
-                  accountName: 'Selisih Kas Operasional',
-                  debit: absVariance,
-                  credit: 0,
-                },
-                {
-                  accountCode: '1-10001',
-                  accountName: 'Kas Kasir',
-                  debit: 0,
-                  credit: absVariance,
-                },
-              ],
-        };
-        setJournalEntries((prev) => [varianceJournal, ...prev]);
+          const shortageJournal: JournalEntry = {
+            id: `JV-SHORTAGE-${Date.now()}`,
+            date: dateYmd,
+            created_at: endTime,
+            reference: shiftRecord.id,
+            description: `Piutang Karyawan Selisih Laci ${cashierName} (Omzet Penjualan Tetap Utuh)`,
+            type: 'Z_REPORT_VARIANCE',
+            amount: shortageEval.employee_receivable_created,
+            lines: [
+              {
+                accountCode: '1-10305',
+                accountName: 'Piutang Karyawan',
+                debit: shortageEval.employee_receivable_created,
+                credit: 0,
+              },
+              {
+                accountCode: '1-10001',
+                accountName: 'Kas Kasir',
+                debit: 0,
+                credit: shortageEval.employee_receivable_created,
+              },
+            ],
+          };
+          setJournalEntries((prev) => [shortageJournal, ...prev]);
 
-        dualBackendSync.enqueue('FINANCE_JOURNAL', 'INSERT', {
-          ...varianceEntry,
-          tx_uuid: generateTxUuid()
-        });
+          enqueueLivePayrollAdjustment({
+            employeeId: cashierId,
+            employeeName: cashierName,
+            type: 'CASH_SHORTAGE_DEDUCTION',
+            amount: shortageEval.payroll_deduction_queued,
+            referenceId: shiftRecord.id,
+            reason: `Selisih kurang kas laci ${shiftRecord.id} melebihi batas toleransi Rp ${DEFAULT_CASH_SHORTAGE_TOLERANCE_LIMIT.toLocaleString('id-ID')}`,
+          });
+        } else {
+          const varianceEntry: FinanceEntry = {
+            id: `FIN-VAR-${Date.now()}`,
+            date: dateYmd,
+            type: isOver ? 'INCOME' : 'EXPENSE',
+            category: 'Selisih Kas Operasional',
+            account_target: '7-10002 · Selisih Kas Operasional',
+            description: varianceDesc,
+            amount: absVariance,
+            payment_method: 'CASH',
+            reference: shiftRecord.id,
+            ...( { paymentMethod: 'CASH', referenceId: shiftRecord.id, cashDelta: variance } as any )
+          };
+          setFinanceEntries((prev) => [varianceEntry, ...prev]);
+
+          const varianceJournal: JournalEntry = {
+            id: `JV-ZREP-${Date.now()}`,
+            date: dateYmd,
+            created_at: endTime,
+            reference: shiftRecord.id,
+            description: varianceDesc,
+            type: 'Z_REPORT_VARIANCE',
+            amount: absVariance,
+            lines: isOver
+              ? [
+                  {
+                    accountCode: '1-10001',
+                    accountName: 'Kas Kasir',
+                    debit: absVariance,
+                    credit: 0,
+                  },
+                  {
+                    accountCode: '7-10002',
+                    accountName: 'Selisih Kas Operasional',
+                    debit: 0,
+                    credit: absVariance,
+                  },
+                ]
+              : [
+                  {
+                    accountCode: '7-10002',
+                    accountName: 'Selisih Kas Operasional',
+                    debit: absVariance,
+                    credit: 0,
+                  },
+                  {
+                    accountCode: '1-10001',
+                    accountName: 'Kas Kasir',
+                    debit: 0,
+                    credit: absVariance,
+                  },
+                ],
+          };
+          setJournalEntries((prev) => [varianceJournal, ...prev]);
+
+          dualBackendSync.enqueue('FINANCE_JOURNAL', 'INSERT', {
+            ...varianceEntry,
+            tx_uuid: generateTxUuid()
+          });
+        }
       }
 
       appendAudit(
@@ -9157,8 +9446,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setInvoicesDue((prev) => [newInvoiceDue, ...prev]);
         }
 
-        showToast(`Goods Receipt ${newGr.id} berhasil diproses, stok & AP vendor diperbarui`, 'success');
-        return { success: true, message: 'Goods receipt processed with stock & AP automation' };
+        // 4. SCN-04-SHORT-DELIVERY: Terbitkan otomatis Nota Debit jika ada selisih barang rusak / hilang saat QC
+        let totalDebitNoteAmount = 0;
+        let totalDiscrepancyQty = 0;
+        let totalDamagedQty = 0;
+        let totalMissingQty = 0;
+        newGr.items.forEach((it) => {
+          const qcEval = evaluateShortDeliveryQcRule({
+            orderedQty: Number(it.orderedQty) || 0,
+            receivedGoodQty: Number(it.acceptedQty) || 0,
+            receivedDamagedQty: Number(it.rejectedQty) || 0,
+            unitHpp: Number(it.unitCost) || 0,
+          });
+          if (qcEval.debit_note_generated > 0) {
+            totalDebitNoteAmount += qcEval.debit_note_generated;
+            totalDiscrepancyQty += qcEval.discrepancyQty;
+            totalDamagedQty += qcEval.receivedDamagedQty;
+            totalMissingQty += qcEval.missingQty;
+          }
+        });
+
+        if (totalDebitNoteAmount > 0) {
+          const debitNote = recordLiveSupplierDebitNote({
+            poNumber: poNumber || newGr.poNumber,
+            grNumber: newGr.id,
+            supplierName: vendorName,
+            discrepancyQty: totalDiscrepancyQty,
+            damagedQty: totalDamagedQty,
+            missingQty: totalMissingQty,
+            amount: totalDebitNoteAmount,
+            notes: `Nota Debit otomatis atas QC penerimaan ${newGr.id} (Rusak: ${totalDamagedQty}, Hilang/Kurang: ${totalMissingQty})`,
+          });
+          appendAudit(
+            'SUPPLIER_DEBIT_NOTE_ISSUED',
+            'WAREHOUSE_QC',
+            `Nota Debit ${debitNote.id} diterbitkan untuk ${vendorName} (${poNumber}): Rp ${totalDebitNoteAmount.toLocaleString('id-ID')} (${totalDiscrepancyQty} unit selisih QC).`
+          );
+          showToast(
+            `Goods Receipt ${newGr.id} diproses: AP Rp ${totalGrAmount.toLocaleString('id-ID')} & Nota Debit otomatis Rp ${totalDebitNoteAmount.toLocaleString('id-ID')}`,
+            'warning'
+          );
+        } else {
+          showToast(`Goods Receipt ${newGr.id} berhasil diproses, stok & AP vendor diperbarui`, 'success');
+        }
+        return { success: true, message: 'Goods receipt processed with stock, AP & Debit Note automation' };
       }
 
       setGoodsReceipts((prev) => [grOrPayload, ...prev]);
@@ -12862,6 +13193,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     toggleProductionMode,
     cleanSlateTransactions,
     resetLedgerToActiveEntity,
+    initializeCleanClientData,
     isLedgerReset,
     isMasterCatalogWiped,
     isIntegratedDemoMode,

@@ -7,6 +7,8 @@ import { ServiceStylistMasterTab } from './ServiceStylistMasterTab';
 import { BuildingMaterialsMasterModule } from './BuildingMaterialsMasterModule';
 import { QuickBarcodeModal } from './QuickBarcodeModal';
 import { BarcodeLabelStudioModal } from './BarcodeLabelStudioModal';
+import { PromoPosterStudioModal } from '../executive/PromoPosterStudioModal';
+import { PromoCampaign } from '../../utils/promoEngine';
 import { SmartMigrationPanel, EvaluatedMigrationRow } from './SmartMigrationPanel';
 import { upsertProductToSupabase } from '../../services/supabaseSyncService';
 import { ShieldAlert, CheckCircle2, AlertTriangle, Trash2 } from 'lucide-react';
@@ -121,7 +123,36 @@ export const MasterDataModule: React.FC = () => {
     fnbToppings,
     serviceStylists,
     isMasterCatalogWiped,
+    customers,
   } = useApp();
+
+  const [posterStudioCampaign, setPosterStudioCampaign] = useState<PromoCampaign | null>(null);
+
+  const openPosterStudioForProduct = (product: Product) => {
+    const today = new Date();
+    const nextWeek = new Date();
+    nextWeek.setDate(today.getDate() + 7);
+    const skuCode = (product.sku || product.barcode || product.id).toUpperCase().slice(0, 18);
+    const instantCampaign: PromoCampaign = {
+      id: `PRM-MASTER-${product.id}-${Date.now().toString().slice(-4)}`,
+      code: `PROMO-${skuCode}`,
+      name: `Promo Spesial ${product.name}`,
+      sourceType: 'STORE_DISC',
+      mechanic: 'STANDARD',
+      startDate: today.toISOString().slice(0, 10),
+      endDate: nextWeek.toISOString().slice(0, 10),
+      targetType: 'SKU',
+      targetValue: `${product.id} ${product.sku || ''} ${product.name}`,
+      discountType: 'PERCENT',
+      discountValue: 15,
+      status: 'AKTIF',
+      generatedBarcode: product.barcode || product.sku || `200-${skuCode}`,
+      maxQtyPerReceipt: 3,
+      domainFamily: isFnb ? 'FNB_CULINARY' : isBuilding ? 'BUILDING_BULK' : 'RETAIL_GENERAL',
+      createdAt: today.toISOString(),
+    };
+    setPosterStudioCampaign(instantCampaign);
+  };
 
   const effectiveDomainConfig = useMemo(
     () => (businessProfile ? getEffectiveBusinessDomainConfig(businessProfile) : businessDomainConfig),
@@ -1465,6 +1496,18 @@ export const MasterDataModule: React.FC = () => {
                                 >
                                   Label Rak
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openPosterStudioForProduct(p)}
+                                  title="Buat Poster Promo (.PNG Cetak/IG/TikTok/FB/Threads) & Broadcast WhatsApp"
+                                  className={`px-2 py-1 font-medium rounded text-[10px] border cursor-pointer ${
+                                    isLight
+                                      ? 'bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border-emerald-400/70'
+                                      : 'bg-emerald-950 hover:bg-emerald-500 text-emerald-300 hover:text-slate-950 border-emerald-700/60'
+                                  }`}
+                                >
+                                  Poster &amp; WA
+                                </button>
                                 {deleteProduct && (
                                   <button
                                     type="button"
@@ -1911,6 +1954,18 @@ export const MasterDataModule: React.FC = () => {
                                   className="px-2 py-1 rounded text-[10px] font-medium bg-amber-500/20 hover:bg-amber-500/30 text-amber-600 dark:text-amber-300 border border-amber-500/30 cursor-pointer"
                                 >
                                   Resep BOM
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openPosterStudioForProduct(m)}
+                                  title="Buat Poster Menu Promo (.PNG) & Broadcast WhatsApp"
+                                  className={`px-2 py-1 font-medium rounded text-[10px] border cursor-pointer ${
+                                    isLight
+                                      ? 'bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border-emerald-400/70'
+                                      : 'bg-emerald-950 hover:bg-emerald-500 text-emerald-300 hover:text-slate-950 border-emerald-700/60'
+                                  }`}
+                                >
+                                  Poster &amp; WA
                                 </button>
                               </>
                             )}
@@ -3449,6 +3504,17 @@ export const MasterDataModule: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+      {posterStudioCampaign && (
+        <PromoPosterStudioModal
+          campaign={posterStudioCampaign}
+          products={products}
+          customers={customers || []}
+          storeName={businessProfile?.name || businessProfile?.companyName || 'RETAILOS ERP'}
+          isDark={!isLight}
+          onClose={() => setPosterStudioCampaign(null)}
+          showToast={showToast}
+        />
       )}
     </div>
   );

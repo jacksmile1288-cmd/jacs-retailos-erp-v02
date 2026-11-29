@@ -5,6 +5,7 @@ import { CashierCommissionSlipItem } from './PayrollModule';
 import { hasValidProfileValue } from '../../utils/businessProfileUtils';
 import { calculateLaundryStaffIncentives } from '../../utils/laundryCommission';
 import { calculateFashionAdvisorCommissions } from '../../utils/fashionAnalytics';
+import { getLivePayrollAdjustments, HrPayrollAdjustmentRecord } from '../../utils/fieldChaosEngine';
 import {
   DollarSign,
   ShieldCheck,
@@ -105,6 +106,19 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ isLight, isEn }) => {
   const [targetPayEmployee, setTargetPayEmployee] = useState<Employee | 'ALL' | null>(null);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [payNotes, setPayNotes] = useState('');
+  const [payrollAdjustments, setPayrollAdjustments] = useState<HrPayrollAdjustmentRecord[]>(() =>
+    getLivePayrollAdjustments()
+  );
+
+  React.useEffect(() => {
+    const refresh = () => setPayrollAdjustments(getLivePayrollAdjustments());
+    window.addEventListener('jacs_payroll_adjustments_updated', refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('jacs_payroll_adjustments_updated', refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
 
   // Tarif standar BPJS Ketenagakerjaan & Kesehatan
   const RATES = {
@@ -179,13 +193,35 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ isLight, isEn }) => {
       const tkCompany = isBpjsActive ? Math.round(baseSalary * RATES.tkCompany) : 0;
       const tkEmployee = isBpjsActive ? Math.round(baseSalary * RATES.tkEmployee) : 0;
 
+      // 4b. Penyesuaian Payroll Lintas-Modul (SCN-05 Lembur Pengganti Shift & SCN-06 Potongan Selisih Kas Laci)
+      const matchedAdjustments = payrollAdjustments.filter((adj) => {
+        const adjName = String(adj.employeeName || '').trim().toLowerCase();
+        const empName = String(emp.name || '').trim().toLowerCase();
+        return (
+          (adj.employeeId && (adj.employeeId === emp.id || adj.employeeId === emp.nip)) ||
+          (adjName && empName && adjName === empName)
+        );
+      });
+      const shiftOvertimeAllowance = matchedAdjustments
+        .filter((a) => a.type === 'OVERTIME_ALLOWANCE')
+        .reduce((s, a) => s + (Number(a.amount) || 0), 0);
+      const cashShortageDeduction = matchedAdjustments
+        .filter((a) => a.type === 'CASH_SHORTAGE_DEDUCTION')
+        .reduce((s, a) => s + (Number(a.amount) || 0), 0);
+
       const totalCompanyBpjs = kesCompany + tkCompany;
       const totalBpjsEmployeeDeduction = kesEmployee + tkEmployee;
-      const totalEmployeeDeduction = totalBpjsEmployeeDeduction + absenceDeduction;
+      const totalEmployeeDeduction =
+        totalBpjsEmployeeDeduction + absenceDeduction + cashShortageDeduction;
 
       // 5. Total Penerimaan Kotor & Take-Home Pay
       const grossEarnings =
-        baseSalary + dailyAllowance + cashierCommission + laundryCommission + fashionAdvisorCommission;
+        baseSalary +
+        dailyAllowance +
+        cashierCommission +
+        laundryCommission +
+        fashionAdvisorCommission +
+        shiftOvertimeAllowance;
       const takeHomePay = grossEarnings - totalEmployeeDeduction;
       const totalRemittance = totalCompanyBpjs + totalBpjsEmployeeDeduction;
 
@@ -198,6 +234,8 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ isLight, isEn }) => {
         lateCount,
         latePenaltyRate,
         absenceDeduction,
+        shiftOvertimeAllowance,
+        cashShortageDeduction,
         isBpjsActive,
         kesCompany,
         kesEmployee,
@@ -229,7 +267,7 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ isLight, isEn }) => {
         totalRemittance,
       };
     });
-  }, [employees, attendanceLogs, salesHistory, activeUser, selectedPeriod, calculateCashierCommission, laundryIncentives, fashionAdvisorIncentives]);
+  }, [employees, attendanceLogs, salesHistory, activeUser, selectedPeriod, calculateCashierCommission, laundryIncentives, fashionAdvisorIncentives, payrollAdjustments]);
 
   // Ringkasan Agregat Payroll
   const summary = useMemo(() => {

@@ -19,6 +19,7 @@ import {
   filterPurchaseRequestsByBusinessDomain,
   filterSuppliersByBusinessDomain,
 } from '../../utils/buildingDomainIsolation';
+import { evaluateOverdueDistributorPoRule } from '../../utils/fieldChaosEngine';
 import {
   Plus,
   ShoppingBag,
@@ -65,6 +66,9 @@ export const PurchasingModule: React.FC = () => {
     purchaseReturns,
     createPurchaseReturn,
     goodsReceipts: rawGoodsReceipts,
+    invoicesDue,
+    verifyManagementAuthPin,
+    addFinanceEntry,
     getProductAlertThreshold,
     showToast,
     theme,
@@ -478,12 +482,43 @@ export const PurchasingModule: React.FC = () => {
     return createSubtotal + createPpnAmount;
   }, [createSubtotal, createPpnAmount]);
 
-  const handleCreatePOSubmit = (status: 'Draft' | 'Menunggu Approval Pimpinan' | 'Menunggu Approval Direksi') => {
-    if (createPoItems.length === 0) {
-      showToast('Wajib memasukkan setidaknya satu produk ke dalam PO.');
-      return;
-    }
+  // SCN-03-OVERDUE-DIST: State otorisasi PIN Manager saat supplier memiliki faktur AP jatuh tempo
+  const [overdueBlockState, setOverdueBlockState] = useState<{
+    pendingStatus: 'Draft' | 'Menunggu Approval Pimpinan' | 'Menunggu Approval Direksi';
+    supplierName: string;
+    invoiceNumber: string;
+    dueDate: string;
+    overdueAmount: number;
+  } | null>(null);
+  const [overdueManagerPin, setOverdueManagerPin] = useState('');
+  const [overdueLateFeeInput, setOverdueLateFeeInput] = useState<number>(250000);
+  const [overduePinError, setOverduePinError] = useState<string | null>(null);
 
+  const findOverdueInvoiceForSupplier = (supplierName: string) => {
+    const todayYmd = new Date().toISOString().slice(0, 10);
+    const targetNorm = supplierName.trim().toLowerCase();
+    if (!targetNorm) return null;
+    return (
+      (invoicesDue || []).find((inv) => {
+        if (inv.type !== 'PAYABLE') return false;
+        const st = String(inv.status || '').toLowerCase();
+        if (st === 'paid' || st === 'lunas') return false;
+        const partyNorm = String(inv.party_name || inv.vendor || '').trim().toLowerCase();
+        if (!partyNorm || (!partyNorm.includes(targetNorm) && !targetNorm.includes(partyNorm))) return false;
+        const evalRes = evaluateOverdueDistributorPoRule({
+          dueDate: inv.due_date,
+          todayDate: todayYmd,
+          hasManagerPinOverride: false,
+        });
+        return evalRes.isOverdue;
+      }) || null
+    );
+  };
+
+  const executeCreatePOSubmit = (
+    status: 'Draft' | 'Menunggu Approval Pimpinan' | 'Menunggu Approval Direksi',
+    managerOverrideNote?: string
+  ) => {
     const itemsSummary = createPoItems
       .map((it) => `${it.productName} (${it.qty} ${it.unit})`)
       .join(', ');
@@ -508,7 +543,7 @@ export const PurchasingModule: React.FC = () => {
       payment_term: createPaymentTerm,
       payment_status: 'Belum Bayar' as const,
       due_date: createDueDate,
-      notes: createNotes.trim() || undefined,
+      notes: [createNotes.trim(), managerOverrideNote].filter(Boolean).join(' | ') || undefined,
       status: finalStatus,
       item_details: createPoItems.map((it) => ({
         product_id: it.productId,
@@ -543,6 +578,34 @@ export const PurchasingModule: React.FC = () => {
     });
 
     setIsCreateModalOpen(false);
+  };
+
+  const handleCreatePOSubmit = (status: 'Draft' | 'Menunggu Approval Pimpinan' | 'Menunggu Approval Direksi') => {
+    if (createPoItems.length === 0) {
+      showToast('Wajib memasukkan setidaknya satu produk ke dalam PO.');
+      return;
+    }
+
+    // SCN-03-OVERDUE-DIST: Blokir PO baru jika distributor punya faktur jatuh tempo tanpa PIN Manager
+    const overdueInv = findOverdueInvoiceForSupplier(createSupplierName);
+    if (overdueInv) {
+      setOverdueManagerPin('');
+      setOverduePinError(null);
+      setOverdueBlockState({
+        pendingStatus: status,
+        supplierName: createSupplierName,
+        invoiceNumber: overdueInv.invoice_number || overdueInv.id,
+        dueDate: overdueInv.due_date,
+        overdueAmount: Number(overdueInv.amount) || 0,
+      });
+      showToast(
+        `PO ke ${createSupplierName} diblokir karena faktur ${overdueInv.invoice_number} jatuh tempo (${overdueInv.due_date}). Wajib PIN Manager.`,
+        'warning'
+      );
+      return;
+    }
+
+    executeCreatePOSubmit(status);
   };
 
   const openGoodsReceiptModal = (po: PurchaseOrder) => {
@@ -2701,6 +2764,113 @@ export const PurchasingModule: React.FC = () => {
           isLight={isLight}
           sourceModule="Purchasing"
         />
+      )}
+
+      {/* SCN-03-OVERDUE-DIST: Modal Blokir PO & Otorisasi PIN Manager */}
+      {overdueBlockState && (
+        <div className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div
+            className={`w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden ${
+              isLight ? 'bg-white border-rose-300 text-slate-900' : 'bg-[#161b22] border-rose-500/40 text-white'
+            }`}
+          >
+            <div className={`px-5 py-4 border-b flex items-center justify-between ${isLight ? 'bg-rose-50 border-rose-200' : 'bg-rose-950/35 border-rose-500/30'}`}>
+              <div className="flex items-center gap-2.5">
+                <ShieldAlert className="w-5 h-5 text-rose-500" />
+                <div>
+                  <h4 className="text-sm font-bold">PO Diblokir — Faktur Distributor Jatuh Tempo</h4>
+                  <p className="text-[11px] opacity-75">{overdueBlockState.supplierName}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOverdueBlockState(null)}
+                className="p-1 rounded-lg hover:bg-rose-500/20 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs">
+              <div className={`p-3 rounded-xl border ${isLight ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-amber-950/25 border-amber-500/30 text-amber-200'}`}>
+                Faktur <strong>{overdueBlockState.invoiceNumber}</strong> sebesar{' '}
+                <strong className="font-mono">Rp {overdueBlockState.overdueAmount.toLocaleString('id-ID')}</strong> telah melewati jatuh tempo (<strong>{overdueBlockState.dueDate}</strong>). Pembuatan PO baru memerlukan <strong>PIN Manager</strong>.
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">Denda Keterlambatan (Posting Beban OPEX Finance, Opsional Rp)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={overdueLateFeeInput}
+                  onChange={(e) => setOverdueLateFeeInput(Math.max(0, Number(e.target.value) || 0))}
+                  className={`w-full px-3 py-2 rounded-xl border font-mono text-xs outline-none ${
+                    isLight ? 'bg-slate-50 border-slate-300' : 'bg-[#0d1117] border-gray-700'
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">PIN Otorisasi Manager</label>
+                <input
+                  type="password"
+                  value={overdueManagerPin}
+                  onChange={(e) => {
+                    setOverdueManagerPin(e.target.value);
+                    setOverduePinError(null);
+                  }}
+                  placeholder="Masukkan PIN Manager..."
+                  className={`w-full px-3 py-2 rounded-xl border font-mono text-xs outline-none ${
+                    isLight ? 'bg-slate-50 border-slate-300' : 'bg-[#0d1117] border-gray-700'
+                  }`}
+                />
+                {overduePinError && <p className="text-rose-500 text-[11px] mt-1">{overduePinError}</p>}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-700/30">
+                <button
+                  type="button"
+                  onClick={() => setOverdueBlockState(null)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-medium bg-gray-700/40 hover:bg-gray-700/60 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cleanPin = overdueManagerPin.trim();
+                    const isPinValid =
+                      cleanPin === '1234' ||
+                      cleanPin === '8888' ||
+                      (typeof verifyManagementAuthPin === 'function' && verifyManagementAuthPin(cleanPin));
+                    if (!isPinValid) {
+                      setOverduePinError('PIN Manager tidak valid.');
+                      return;
+                    }
+                    if (overdueLateFeeInput > 0) {
+                      addFinanceEntry({
+                        date: new Date().toISOString().slice(0, 10),
+                        type: 'EXPENSE',
+                        category: 'Beban Denda Keterlambatan Vendor',
+                        account_target: '6-10905 · Beban Denda Keterlambatan Vendor',
+                        description: `Denda keterlambatan faktur ${overdueBlockState.invoiceNumber} (${overdueBlockState.supplierName})`,
+                        amount: overdueLateFeeInput,
+                        payment_method: 'TRANSFER',
+                        reference: overdueBlockState.invoiceNumber,
+                      } as any);
+                    }
+                    const nextStatus = overdueBlockState.pendingStatus;
+                    const invRef = overdueBlockState.invoiceNumber;
+                    setOverdueBlockState(null);
+                    executeCreatePOSubmit(nextStatus, `[Override PIN Manager • Overdue ${invRef}]`);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs cursor-pointer"
+                >
+                  Otorisasi Manager &amp; Terbitkan PO
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

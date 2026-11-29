@@ -675,6 +675,20 @@ function buildStoreWaBroadcast(
       : 'Berlaku untuk seluruh member terdaftar.';
 
   const barcodeCode = camp.generatedBarcode || camp.code;
+  const firstImageUrl = items.find((it) => it.imageUrl && /^https?:\/\//i.test(it.imageUrl))?.imageUrl;
+  const storePromoLink =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}/?promo=${encodeURIComponent(barcodeCode)}`
+      : '';
+
+  const mediaLines: string[] = [];
+  if (firstImageUrl) {
+    mediaLines.push(`Foto Produk: ${firstImageUrl}`);
+  }
+  if (storePromoLink) {
+    mediaLines.push(`Tautan Promo: ${storePromoLink}`);
+  }
+  const mediaSection = mediaLines.length > 0 ? `\n${mediaLines.join('\n')}\n` : '\n';
 
   return (
     `${greeting}*${headline}*\n` +
@@ -682,7 +696,8 @@ function buildStoreWaBroadcast(
     `${lines}\n\n` +
     `Periode Promo: ${camp.startDate} s.d. ${camp.endDate}\n` +
     `Kode / Barcode Kasir: *${barcodeCode}*\n` +
-    `Ketentuan: ${quotaNote}\n\n` +
+    `Ketentuan: ${quotaNote}` +
+    `${mediaSection}\n` +
     `Kunjungi ${storeTitle} & tunjukkan pesan ini di kasir sebelum periode berakhir!`
   );
 }
@@ -1272,14 +1287,19 @@ export const PromoPosterStudioModal: React.FC<PromoPosterStudioModalProps> = ({
   };
 
   const handleDownloadPosterPng = async () => {
+    const W = effectiveSizeMeta.canvasW;
+    const H = effectiveSizeMeta.canvasH;
+    // Render beresolusi tinggi (HD 2x untuk format sosial & cetak standar) agar hasil PNG sangat tajam
+    const exportScale = Math.max(W, H) <= 1440 ? 2 : 1.5;
     const canvas = document.createElement('canvas');
-    canvas.width = effectiveSizeMeta.canvasW;
-    canvas.height = effectiveSizeMeta.canvasH;
+    canvas.width = Math.round(W * exportScale);
+    canvas.height = Math.round(H * exportScale);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.scale(exportScale, exportScale);
 
-    const W = canvas.width;
-    const H = canvas.height;
     const pad = Math.round(Math.min(W, H) * 0.055);
     const quotaText =
       activeCampaign.sourceType === 'FEFO_EXP'
@@ -1778,13 +1798,57 @@ export const PromoPosterStudioModal: React.FC<PromoPosterStudioModalProps> = ({
       drawFooterBoxIfEnabled(H - pad - 180, 180);
     }
 
-    const link = document.createElement('a');
-    link.download = `poster-${activeCampaign.code}-${format.toLowerCase()}.png`;
-    link.href = canvas.toDataURL('image/png');
-    link.click();
+    const fileName = `poster-${activeCampaign.code}-${format.toLowerCase()}.png`;
+    const triggerBlobDownload = async (): Promise<boolean> => {
+      return new Promise((resolve) => {
+        try {
+          canvas.toBlob(
+            (blob) => {
+              if (!blob) {
+                resolve(false);
+                return;
+              }
+              const objectUrl = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.download = fileName;
+              link.href = objectUrl;
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+              setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+              resolve(true);
+            },
+            'image/png',
+            1.0
+          );
+        } catch {
+          resolve(false);
+        }
+      });
+    };
+
+    const blobOk = await triggerBlobDownload();
+    if (!blobOk) {
+      try {
+        const link = document.createElement('a');
+        link.download = fileName;
+        link.href = canvas.toDataURL('image/png', 1.0);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      } catch {
+        if (showToast) {
+          showToast('Gagal mengekspor gambar PNG karena kebijakan CORS gambar eksternal. Coba unggah foto lokal.', 'error');
+        }
+        return;
+      }
+    }
 
     if (showToast) {
-      showToast(`Gambar ${effectiveSizeMeta.label} (${effectiveSizeMeta.dimensionLabel} · ${W}×${H}px) berhasil diunduh.`);
+      showToast(
+        `Gambar HD ${effectiveSizeMeta.label} (${effectiveSizeMeta.dimensionLabel} · ${canvas.width}×${canvas.height}px) berhasil diunduh (.png).`,
+        'success'
+      );
     }
   };
 

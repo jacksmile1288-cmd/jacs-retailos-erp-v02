@@ -20,6 +20,7 @@ import {
   isServiceProductActive,
 } from '../../data/serviceData';
 import { calculateServiceCommissionBreakdown } from '../../utils/sectorCoaMap';
+import { evaluateExpiryPosRule } from '../../utils/fieldChaosEngine';
 import { FnbModifierModal } from './FnbModifierModal';
 import { FnbQuickToppingModal, FnbQuickToppingResult } from './FnbQuickToppingModal';
 import { KotTicketModal } from './KotTicketModal';
@@ -2005,6 +2006,29 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
     if (isRaw) {
       showToast(`❌ Item [${product.name}] adalah BAHAN BAKU mentah dan TIDAK DAPAT dijual di kasir!`);
       return;
+    }
+
+    // SCN-01-EXPIRY: Blokir scan POS jika produk sudah melewati tanggal kedaluwarsa (tanpa mengganggu mode stok 0)
+    const productExpiryDate =
+      (product as any).expired_date ||
+      (product as any).expiredDate ||
+      (product as any).expiryDate ||
+      (product as any).expiry_date ||
+      null;
+    if (productExpiryDate) {
+      const expiryCheck = evaluateExpiryPosRule({
+        expiredDate: String(productExpiryDate),
+        todayDate: new Date().toISOString().slice(0, 10),
+        qtyExpired: Math.max(0, Number(product.stock) || 0),
+        hpp: Number(product.cost_price ?? product.buy_price ?? product.costPrice ?? 0),
+      });
+      if (expiryCheck.pos_scan_blocked) {
+        showToast(
+          `❌ BLOKIR POS (KEDALUWARSA): Item [${product.name}] kedaluwarsa pada ${expiryCheck.expiredDate} dan tidak diizinkan untuk dijual!`,
+          'error'
+        );
+        return;
+      }
     }
 
     if (product.laundryUnitType === 'LUAS' && !laundryAreaMeta) {

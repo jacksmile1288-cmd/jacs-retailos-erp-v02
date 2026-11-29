@@ -20,6 +20,7 @@ export const SalesReturnModal: React.FC<SalesReturnModalProps> = ({
   const isLight = theme === 'light';
   const [selectedItem, setSelectedItem] = useState<CartItem | null>(null);
   const [qtyReturn, setQtyReturn] = useState(1);
+  const [itemCondition, setItemCondition] = useState<'GOOD' | 'DAMAGED'>('GOOD');
   const [refundMethod, setRefundMethod] = useState<'CASH' | 'BANK'>('CASH');
   const [reason, setReason] = useState('');
 
@@ -65,12 +66,31 @@ export const SalesReturnModal: React.FC<SalesReturnModalProps> = ({
     const targetOrderId = order.id || order.orderId || order.invoiceNo || order.receipt_number || order.transaction_id;
     const targetSku = (selectedItem.product as any).sku || (selectedItem.product as any).barcode || selectedItem.product.id || selectedItem.product.name;
 
+    const unitPrice = Number(selectedItem.product?.sell_price ?? selectedItem.product?.price ?? 0);
+    const refundAmount = unitPrice * Number(qtyReturn);
+
     handleSalesReturn({
       orderId: targetOrderId,
+      transactionId: targetOrderId,
       itemSku: targetSku,
+      productId: selectedItem.product.id,
+      productName: selectedItem.product.name,
       qtyReturn: Number(qtyReturn),
+      condition: itemCondition,
+      refundAmount,
+      total_refund: refundAmount,
       refundMethod: refundMethod || 'CASH',
-      reason: reason || 'Retur Barang',
+      reason: reason || (itemCondition === 'DAMAGED' ? 'Retur Barang Rusak (Karantina Supplier)' : 'Retur Barang Layak Jual'),
+      items: [
+        {
+          productId: selectedItem.product.id,
+          sku: targetSku,
+          productName: selectedItem.product.name,
+          returnQty: Number(qtyReturn),
+          condition: itemCondition,
+          refund: refundAmount,
+        },
+      ],
     });
 
     onClose();
@@ -134,11 +154,27 @@ export const SalesReturnModal: React.FC<SalesReturnModalProps> = ({
                   </div>
                   
                   <div>
+                    <label className="block text-[11px] font-mono font-normal text-gray-400 uppercase tracking-wider mb-1">
+                      {language === 'ID' ? 'Kondisi Barang Retur' : 'Return Item Condition'}
+                    </label>
+                    <select
+                      value={itemCondition}
+                      onChange={(e) => setItemCondition(e.target.value as 'GOOD' | 'DAMAGED')}
+                      className={`w-full text-xs p-2.5 rounded-lg border outline-none font-normal ${
+                        isLight ? 'bg-slate-50 border-slate-300 text-slate-800' : 'bg-[#0d1117] text-white border-[#30363d]'
+                      }`}
+                    >
+                      <option value="GOOD">GOOD — Layak Jual (Kembali ke Stok Aktif +Qty)</option>
+                      <option value="DAMAGED">DAMAGED — Rusak/Cacat (Masuk Karantina Retur Supplier)</option>
+                    </select>
+                  </div>
+
+                  <div>
                     <label className="block text-[11px] font-mono font-normal text-gray-400 uppercase tracking-wider mb-1">{language === 'ID' ? 'Metode Refund' : 'Refund Method'}</label>
                     <select value={refundMethod} onChange={(e) => setRefundMethod(e.target.value as 'CASH' | 'BANK')} className={`w-full text-xs p-2.5 rounded-lg border outline-none font-normal ${
                       isLight ? 'bg-slate-50 border-slate-300 text-slate-800' : 'bg-[#0d1117] text-white border-[#30363d]'
                     }`}>
-                      <option value="CASH">CASH</option>
+                      <option value="CASH">CASH (Potong Kas Laci Shift Aktif)</option>
                       <option value="BANK">BANK</option>
                     </select>
                   </div>

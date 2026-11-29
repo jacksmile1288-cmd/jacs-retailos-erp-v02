@@ -129,6 +129,7 @@ import { DataMigrationModal } from '../master/DataMigrationModal';
 import { AiSmartMapperModal } from '../master/AiSmartMapperModal';
 import { SuperAdminMaintenance } from './SuperAdminMaintenance';
 import { JacsSystemDiagnostics } from '../dev/JacsSystemDiagnostics';
+import { FieldChaosTestRunnerPanel } from './FieldChaosTestRunnerPanel';
 import { JacsSOPManualTab } from './JacsSOPManualTab';
 import { JacsBranchManagementTab } from './JacsBranchManagementTab';
 import { MasterDataModule } from '../master/MasterDataModule';
@@ -419,6 +420,7 @@ export const SuperAdminModule: React.FC = () => {
     boundStation,
     unbindPosStation,
     executeSystemResetByLevel,
+    initializeCleanClientData,
     restoreDemoSimulationData,
     clearDemoDataToZero,
     verifyManagementAuthPin,
@@ -482,6 +484,10 @@ export const SuperAdminModule: React.FC = () => {
   const [resetLevelError, setResetLevelError] = useState<string | null>(null);
   const [showRestoreDemoModal, setShowRestoreDemoModal] = useState(false);
   const [showClearDemoModal, setShowClearDemoModal] = useState(false);
+  const [showCleanClientInitModal, setShowCleanClientInitModal] = useState(false);
+  const [cleanClientConfirmInput, setCleanClientConfirmInput] = useState('');
+  const [cleanClientConfirmChecked, setCleanClientConfirmChecked] = useState(false);
+  const [cleanClientInitMessage, setCleanClientInitMessage] = useState<string | null>(null);
   const [lastResetResult, setLastResetResult] = useState<{
     level: 1 | 2 | 3 | 4 | 'RESTORE_DEMO' | 'CLEAR_DEMO';
     title: string;
@@ -7688,6 +7694,7 @@ export const SuperAdminModule: React.FC = () => {
       {/* TAB TEST HUB */}
       {adminTab === 'test-hub' && (
         <div className="space-y-6 animate-fadeIn">
+          <FieldChaosTestRunnerPanel isLight={isLight} onNotify={showToast} />
           <JacsSystemDiagnostics />
         </div>
       )}
@@ -7762,6 +7769,60 @@ export const SuperAdminModule: React.FC = () => {
                 >
                   <span className="w-2.5 h-2.5 rounded-full bg-current animate-pulse" />
                   <span>{publicDemoLockEnabled ? 'ON (Kunci PIN Publik)' : 'OFF (Buka Login Produksi)'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* INISIALISASI DATA BERSIH KLIEN BARU (ONBOARDING PRODUKSI) */}
+          <div className={`p-6 rounded-2xl border transition-all duration-200 ${
+            isLight
+              ? 'bg-rose-50/70 border-rose-300 shadow-[0_0_18px_rgba(244,63,94,0.12)]'
+              : 'bg-rose-950/20 border-rose-500/40 shadow-[0_0_20px_rgba(244,63,94,0.12)]'
+          }`}>
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5">
+                <div className="w-11 h-11 rounded-2xl border bg-rose-500/15 border-rose-500/40 text-rose-400 flex items-center justify-center shrink-0 shadow-inner">
+                  <Sparkles className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className={`text-base font-black tracking-wide ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                      Inisialisasi Data Bersih Klien Baru
+                    </h3>
+                    <span className="px-2.5 py-0.5 rounded-md text-[10px] font-mono font-black uppercase tracking-wider border bg-rose-500/15 text-rose-400 border-rose-500/35">
+                      ONBOARDING PRODUKSI
+                    </span>
+                  </div>
+                  <p className={`text-xs mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-300'}`}>
+                    Hapus seluruh transaksi lama, jurnal/kas, PO, mutasi stok, kontrak sewa, dan katalog produk dummy agar aplikasi bersih 0 transaksi saat serah terima ke klien baru.
+                    <strong className={isLight ? ' text-emerald-700' : ' text-emerald-400'}> Struktur Akun Akuntansi (COA), Profil Toko ({businessProfile?.name || 'Aktif'}), serta konfigurasi User/Terminal tetap dipertahankan.</strong>
+                  </p>
+                  {cleanClientInitMessage && (
+                    <div className={`mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-medium border ${
+                      isLight
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                        : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                    }`}>
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{cleanClientInitMessage}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCleanClientConfirmInput('');
+                    setCleanClientConfirmChecked(false);
+                    setShowCleanClientInitModal(true);
+                  }}
+                  className="px-5 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-2 cursor-pointer transition active:scale-95 shadow-md shadow-rose-600/25"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Inisialisasi Data Bersih Klien Baru</span>
                 </button>
               </div>
             </div>
@@ -10814,6 +10875,131 @@ export const SuperAdminModule: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL KONFIRMASI INISIALISASI DATA BERSIH KLIEN BARU */}
+      {showCleanClientInitModal && (
+        <div className="fixed inset-0 z-[130] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className={`w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden ${
+            isLight ? 'bg-white border-rose-300 text-slate-900' : 'bg-[#161b22] border-rose-500/40 text-white'
+          }`}>
+            <div className={`px-5 py-4 border-b flex items-center justify-between ${
+              isLight ? 'bg-rose-50 border-rose-200' : 'bg-rose-950/35 border-rose-500/30'
+            }`}>
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-400 flex items-center justify-center">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-black">Konfirmasi Inisialisasi Data Bersih Klien Baru</h4>
+                  <p className={`text-[11px] ${isLight ? 'text-rose-700' : 'text-rose-300'}`}>
+                    Tindakan permanen untuk serah terima klien produksi
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCleanClientInitModal(false)}
+                className={`p-1.5 rounded-lg cursor-pointer ${
+                  isLight ? 'hover:bg-rose-100 text-slate-600' : 'hover:bg-gray-800 text-gray-400'
+                }`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={`p-3 rounded-xl border ${
+                  isLight ? 'bg-rose-50/70 border-rose-200' : 'bg-rose-950/20 border-rose-500/25'
+                }`}>
+                  <div className="font-bold text-rose-500 mb-1.5 flex items-center gap-1.5">
+                    <Trash2 className="w-3.5 h-3.5" /> Data yang Dihapus (0 Item)
+                  </div>
+                  <ul className={`space-y-1 text-[11px] list-disc pl-4 ${isLight ? 'text-slate-700' : 'text-gray-300'}`}>
+                    <li>Semua Transaksi POS &amp; Shift Kasir</li>
+                    <li>Semua Produk &amp; Menu Dummy</li>
+                    <li>Jurnal Keuangan, Kas/Bank, AP/AR &amp; Kontrak Sewa</li>
+                    <li>PO, Mutasi Stok, Retur &amp; Antrean Offline</li>
+                  </ul>
+                </div>
+
+                <div className={`p-3 rounded-xl border ${
+                  isLight ? 'bg-emerald-50/70 border-emerald-200' : 'bg-emerald-950/20 border-emerald-500/25'
+                }`}>
+                  <div className="font-bold text-emerald-500 mb-1.5 flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5" /> Data yang Dipertahankan
+                  </div>
+                  <ul className={`space-y-1 text-[11px] list-disc pl-4 ${isLight ? 'text-slate-700' : 'text-gray-300'}`}>
+                    <li>Struktur Akun Akuntansi (COA)</li>
+                    <li>Profil Toko ({businessProfile?.name || 'Entitas Aktif'})</li>
+                    <li>Logo, Alamat &amp; Pengaturan Struk</li>
+                    <li>Akun PIN Divisi &amp; Konfigurasi Loket</li>
+                  </ul>
+                </div>
+              </div>
+
+              <label className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${
+                isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#0d1117] border-gray-800'
+              }`}>
+                <input
+                  type="checkbox"
+                  checked={cleanClientConfirmChecked}
+                  onChange={(e) => setCleanClientConfirmChecked(e.target.checked)}
+                  className="mt-0.5 rounded border-gray-500 text-rose-600 focus:ring-rose-500"
+                />
+                <span className={`text-[11px] leading-relaxed ${isLight ? 'text-slate-700' : 'text-gray-300'}`}>
+                  Saya memahami seluruh data transaksi lama dan katalog produk dummy akan dikosongkan permanen untuk persiapan onboarding klien baru, sementara struktur COA &amp; profil toko tetap utuh.
+                </span>
+              </label>
+
+              <div>
+                <label className={`block text-[11px] font-bold mb-1.5 ${isLight ? 'text-slate-700' : 'text-gray-300'}`}>
+                  Ketik <span className="font-mono text-rose-500">BERSIHKAN DATA</span> untuk konfirmasi:
+                </label>
+                <input
+                  type="text"
+                  value={cleanClientConfirmInput}
+                  onChange={(e) => setCleanClientConfirmInput(e.target.value)}
+                  placeholder="BERSIHKAN DATA"
+                  className={`w-full px-3.5 py-2.5 rounded-xl border font-mono text-xs outline-none ${
+                    isLight
+                      ? 'bg-white border-rose-300 text-slate-900 focus:border-rose-500'
+                      : 'bg-[#0d1117] border-gray-700 text-white focus:border-rose-500'
+                  }`}
+                />
+              </div>
+
+              <div className={`flex items-center justify-end gap-2.5 pt-3 border-t ${isLight ? 'border-slate-200' : 'border-gray-800'}`}>
+                <button
+                  type="button"
+                  onClick={() => setShowCleanClientInitModal(false)}
+                  className={`px-4 py-2 rounded-xl text-xs font-medium cursor-pointer ${
+                    isLight ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
+                  }`}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={!cleanClientConfirmChecked || cleanClientConfirmInput.trim().toUpperCase() !== 'BERSIHKAN DATA'}
+                  onClick={() => {
+                    const res = initializeCleanClientData();
+                    if (res.success) {
+                      setCleanClientInitMessage(res.message);
+                      addAuditLog(res.message, 'SUPER_ADMIN', 'WARN');
+                    }
+                    setShowCleanClientInitModal(false);
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center gap-2 cursor-pointer transition shadow-md"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Eksekusi Bersihkan Data</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

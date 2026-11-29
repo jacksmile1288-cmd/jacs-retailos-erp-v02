@@ -7,6 +7,7 @@ import { AccountsReceivableTab } from './AccountsReceivableTab';
 import { FinancialReportsTab } from './FinancialReportsTab';
 import { CashReconciliationTab } from './CashReconciliationTab';
 import { PromoAuditRebateTab } from './PromoAuditRebateTab';
+import { TenantRentManagementTab, loadTenantRentContracts } from './TenantRentManagementTab';
 import { JournalVoucherModal } from './JournalVoucherModal';
 import { CashEntryModal } from './CashEntryModal';
 import MasterDataModule from '../master/MasterDataModule';
@@ -28,6 +29,7 @@ import {
   CheckCircle2,
   Shirt,
   Tag,
+  Building2,
 } from 'lucide-react';
 import { estimateFleetDeliveryExpense } from '../../utils/buildingTierPricing';
 import { calculateFashionFinanceSummary } from '../../utils/fashionAnalytics';
@@ -105,6 +107,7 @@ export const FinanceModule: React.FC = () => {
     tabReports: isEn ? 'Financial Reports' : 'Laporan Keuangan',
     tabRecon: isEn ? 'Shift Reconciliation' : 'Rekonsiliasi Shift',
     tabPromoAudit: isEn ? 'Promo Expense & Supplier Rebates' : 'Audit Beban Promo & Klaim Supplier',
+    tabTenantRent: isEn ? 'Tenant & Store Rent' : 'Manajemen Sewa Tenant & Gerai',
     tabMaster: isEn ? 'Master Data & Pricing' : 'Data Master & Harga',
   };
 
@@ -382,6 +385,7 @@ export const FinanceModule: React.FC = () => {
     { id: 'ap', label: t.tabAP },
     { id: 'ar', label: t.tabAR },
     { id: 'reports', label: t.tabReports },
+    { id: 'tenant_rent', label: t.tabTenantRent, icon: Building2 },
     { id: 'cash_reconciliation', label: t.tabRecon },
     { id: 'promo_audit', label: t.tabPromoAudit, icon: Receipt },
     { id: 'master_data', label: t.tabMaster, icon: Database },
@@ -393,6 +397,7 @@ export const FinanceModule: React.FC = () => {
       ap: { title: 'Daftar Hutang Dagang (AP)', fileSlug: 'hutang-dagang-ap' },
       ar: { title: 'Daftar Piutang Usaha (AR)', fileSlug: 'piutang-usaha-ar' },
       reports: { title: 'Laporan Laba Rugi & Keuangan', fileSlug: 'laporan-laba-rugi' },
+      tenant_rent: { title: 'Manajemen Sewa Tenant & Gerai', fileSlug: 'sewa-tenant-gerai' },
       cash_reconciliation: { title: 'Rekonsiliasi Shift Kasir', fileSlug: 'rekonsiliasi-shift' },
       promo_audit: { title: 'Audit Beban Promo & Klaim Rebate', fileSlug: 'audit-rebate-promo' },
       master_data: { title: 'Katalog Harga & Data Master', fileSlug: 'katalog-harga-master' },
@@ -482,6 +487,21 @@ export const FinanceModule: React.FC = () => {
         Number(sh.openingCash || sh.initialCash) || 0,
         Number(sh.closingCash ?? sh.actualCash ?? sh.openingCash) || 0,
         sh.status || 'OPEN',
+      ]);
+    } else if (financeMainTab === 'tenant_rent') {
+      const rentContracts = loadTenantRentContracts();
+      headers = ['ID Kontrak', 'Arah Transaksi', 'Pihak / Tenant', 'Unit Gerai', 'Skema', 'Periode', 'Jatuh Tempo', 'Nominal (Rp)', 'Status', 'Ref Voucher'];
+      rows = rentContracts.map((c) => [
+        c.id,
+        c.direction === 'OPEX_RENT' ? 'Beban Sewa Gerai (OPEX)' : 'Pendapatan Sewa Tenant',
+        c.partyName,
+        c.unitLocation,
+        c.scheme === 'REVENUE_SHARE' ? `Bagi Hasil ${c.revenueSharePct || 0}%` : 'Sewa Tetap Bulanan',
+        c.periodLabel,
+        c.dueDate,
+        Number(c.paidAmount ?? c.fixedAmount ?? 0),
+        c.status === 'PAID' ? 'Lunas' : c.dueDate < todayStr ? 'Jatuh Tempo' : 'Belum Bayar',
+        c.voucherRef || '-',
       ]);
     } else if (financeMainTab === 'promo_audit') {
       headers = ['ID Klaim', 'Nama Kampanye Promo', 'Supplier / Prinsipal', 'Total Diskon (Rp)', 'Subsidi Supplier (Rp)', 'Beban Toko (Rp)', 'Status Klaim'];
@@ -1164,6 +1184,8 @@ export const FinanceModule: React.FC = () => {
           <AccountsReceivableTab isLight={isLight} />
         ) : financeMainTab === 'reports' ? (
           <FinancialReportsTab isLight={isLight} />
+        ) : financeMainTab === 'tenant_rent' ? (
+          <TenantRentManagementTab isLight={isLight} />
         ) : financeMainTab === 'cash_reconciliation' ? (
           <CashReconciliationTab isLight={isLight} />
         ) : financeMainTab === 'promo_audit' ? (

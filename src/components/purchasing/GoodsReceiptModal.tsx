@@ -332,6 +332,10 @@ export const GoodsReceiptModal: React.FC<GoodsReceiptModalProps> = ({
     grItemsForm.every((it) => it.rejectedQty === 0 && it.acceptedQty >= it.outstandingQty);
   const totalAcceptedCost =
     isFullGoodReceipt && remainingPoAmount > 0 ? remainingPoAmount : rawAcceptedCost;
+  const totalDebitNotePreview = grItemsForm.reduce(
+    (acc, it) => acc + Math.max(0, (it.outstandingQty || 0) - (it.acceptedQty || 0)) * (it.unitCost || 0),
+    0
+  );
 
   const hasBulkCubicItems = grItemsForm.some((it) => {
     const prod = products.find((p) => p.id === it.productId);
@@ -753,11 +757,19 @@ export const GoodsReceiptModal: React.FC<GoodsReceiptModalProps> = ({
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="text-gray-400">Nilai Masuk:</span>
+                <span className="text-gray-400">Nilai Masuk (AP):</span>
                 <span className="font-mono font-bold text-xs text-sky-400">
                   Rp {totalAcceptedCost.toLocaleString('id-ID')}
                 </span>
               </div>
+              {totalDebitNotePreview > 0 && (
+                <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/35">
+                  <span className="text-amber-300 text-[11px]">Nota Debit Otomatis:</span>
+                  <span className="font-mono font-bold text-xs text-amber-400">
+                    Rp {totalDebitNotePreview.toLocaleString('id-ID')}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2">

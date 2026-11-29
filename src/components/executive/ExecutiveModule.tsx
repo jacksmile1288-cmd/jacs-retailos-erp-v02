@@ -1310,8 +1310,21 @@ export const ExecutiveModule: React.FC = () => {
     .filter((emp: any) => (!isMultiBranch || selectedBranch === 'ALL' || emp.branchId === selectedBranch) && emp.status !== 'Inactive')
     .reduce((acc: number, emp: any) => acc + (Number(emp.salary || emp.baseSalary) || 0), 0);
 
+  const otherIncomeTotal = (finance || [])
+    .filter((f: any) => {
+      if (isMultiBranch && selectedBranch !== 'ALL' && f.branchId !== selectedBranch) return false;
+      const typeUpper = String(f.type || '').toUpperCase();
+      const catUpper = String(f.category || '').toUpperCase();
+      const target = String(f.account_target || '').trim();
+      return (
+        (typeUpper === 'INCOME' || typeUpper === 'INCOME / PENDAPATAN') &&
+        (target.startsWith('4-10999') || catUpper.includes('SEWA TENANT') || catUpper.includes('PENDAPATAN LAIN'))
+      );
+    })
+    .reduce((acc: number, f: any) => acc + (Number(f.amount) || 0), 0);
+
   const calculatedOPEX = realExpensesTotal + realPayrollTotal;
-  const calculatedNetProfit = calculatedGrossProfit - calculatedOPEX;
+  const calculatedNetProfit = calculatedGrossProfit + otherIncomeTotal - calculatedOPEX;
 
   const now = new Date();
 
