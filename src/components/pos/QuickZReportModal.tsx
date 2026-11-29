@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { CashierShift } from '../../types';
@@ -6,6 +6,13 @@ import {
   normalizeStationCode,
   resolveSynchronizedTerminalDisplayName,
 } from '../../utils/terminalConfigUtils';
+import {
+  buildShiftZReportSummary,
+  formatShiftZReportWhatsApp,
+  loadWhatsAppSettings,
+  normalizeIndonesianPhone,
+  openWhatsAppMessage,
+} from '../../utils/whatsappFormatter';
 import {
   X,
   FileSpreadsheet,
@@ -19,6 +26,9 @@ import {
   Receipt,
   History,
   ShieldCheck,
+  MessageCircle,
+  Copy,
+  Check,
 } from 'lucide-react';
 
 interface QuickZReportModalProps {
@@ -45,6 +55,7 @@ export const QuickZReportModal: React.FC<QuickZReportModalProps> = ({
     getOpenShiftForStation,
     cashierShifts,
     sales,
+    auditLogs,
     activeUser,
     currentUser,
     closeCashierShift,
@@ -57,6 +68,9 @@ export const QuickZReportModal: React.FC<QuickZReportModalProps> = ({
   const [physicalCashStr, setPhysicalCashStr] = useState<string>('0');
   const [notes, setNotes] = useState<string>('Tutup Shift Z-Report Harian');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [ownerWaNumber, setOwnerWaNumber] = useState<string>('');
+  const [waCopied, setWaCopied] = useState<boolean>(false);
+  const ownerWaInputRef = useRef<HTMLInputElement | null>(null);
 
   const normalizedStation = normalizeStationCode(activeStationCode);
   const primaryModel =
@@ -247,10 +261,11 @@ export const QuickZReportModal: React.FC<QuickZReportModalProps> = ({
       setPhysicalCashStr(String(runningSummary.expectedCash || 0));
       setNotes('Tutup Shift Z-Report Harian');
       setIsSubmitting(false);
+      setWaCopied(false);
+      const waCfg = loadWhatsAppSettings(businessProfile);
+      setOwnerWaNumber(waCfg.ownerWhatsapp || '');
     }
-  }, [isOpen, runningSummary.expectedCash]);
-
-  if (!isOpen) return null;
+  }, [isOpen, runningSummary.expectedCash, businessProfile]);
 
   const actualCash = Math.max(0, Number(physicalCashStr) || 0);
   const variance = actualCash - runningSummary.expectedCash;
@@ -258,12 +273,96 @@ export const QuickZReportModal: React.FC<QuickZReportModalProps> = ({
   const isOver = variance > 0;
   const isShort = variance < 0;
 
-  const handleConfirm = (e: React.FormEvent) => {
-    e.preventDefault();
+  const normalizedOwnerWa = useMemo(
+    () => normalizeIndonesianPhone(ownerWaNumber),
+    [ownerWaNumber]
+  );
+
+  const zReportSummary = useMemo(() => {
+    const shiftDraft: Partial<CashierShift> = {
+      id: runningSummary.shiftId,
+      stationCode: runningSummary.stationCode,
+      terminalId: runningSummary.terminalId,
+      terminalName: runningSummary.terminalName,
+      cashierId: runningSummary.cashierId,
+      cashierName: runningSummary.cashierName,
+      startTime: runningSummary.startTime,
+      endTime: new Date().toISOString(),
+      initialCash: runningSummary.openingFloat,
+      totalCashSales: runningSummary.totalCashSales,
+      totalNonCashSales: runningSummary.totalNonCashSales,
+      totalExpenses: runningSummary.totalExpenses,
+      totalSalesReturnCash: runningSummary.totalSalesReturnCash,
+      totalTransactionsCount: runningSummary.totalTransactions,
+      expectedCashInDrawer: runningSummary.expectedCash,
+      actualCashInDrawer: actualCash,
+      notes: notes.trim() || 'Tutup Shift Z-Report Harian',
+    };
+    const supervisorCandidate =
+      activeUser &&
+      ['OWNER', 'SUPER_ADMIN', 'MANAGER', 'SUPERVISOR'].includes(
+        String(activeUser.role || '').toUpperCase()
+      )
+        ? activeUser.name
+        : undefined;
+    return buildShiftZReportSummary({
+      shift: shiftDraft,
+      sales,
+      auditLogs,
+      actualCashOverride: actualCash,
+      closingNotesOverride: notes.trim() || 'Tutup Shift Z-Report Harian',
+      supervisorName: supervisorCandidate,
+    });
+  }, [runningSummary, sales, auditLogs, actualCash, notes, activeUser]);
+
+  const zReportText = useMemo(
+    () => formatShiftZReportWhatsApp(zReportSummary, businessProfile),
+    [zReportSummary, businessProfile]
+  );
+
+  if (!isOpen) return null;
+
+  const handleCopyZReport = async () => {
+    try {
+      await navigator.clipboard.writeText(zReportText);
+      setWaCopied(true);
+      showToast('Teks Laporan Tutup Shift (Z-Report) berhasil disalin ke clipboard.', 'success');
+      window.setTimeout(() => setWaCopied(false), 2500);
+    } catch {
+      showToast('Gagal menyalin teks Z-Report ke clipboard.', 'error');
+    }
+  };
+
+  const executeCloseShift = (sendToOwnerWa: boolean) => {
     if (isSubmitting) return;
+
+    if (sendToOwnerWa && !normalizedOwnerWa) {
+      showToast(
+        'Masukkan Nomor WhatsApp Owner terlebih dahulu (format 08xx atau 628xx), atau atur permanen di SuperAdmin.',
+        'warning'
+      );
+      ownerWaInputRef.current?.focus();
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
+      const sentTimestamp = sendToOwnerWa ? new Date().toISOString() : undefined;
+      const zReportSnapshot: CashierShift['zReportSnapshot'] = {
+        successReceiptCount: zReportSummary.successReceiptCount,
+        voidReceiptCount: zReportSummary.voidReceiptCount,
+        totalItemsSold: zReportSummary.totalItemsSold,
+        totalRevenue: zReportSummary.totalRevenue,
+        cashSales: zReportSummary.cashSales,
+        qrisSales: zReportSummary.qrisSales,
+        transferSales: zReportSummary.transferSales + zReportSummary.otherNonCashSales,
+        tempoSales: zReportSummary.tempoSales,
+        supervisorAuthCount: zReportSummary.supervisorAuthNotes?.length || 0,
+        ownerWaNumber: normalizedOwnerWa || undefined,
+        sentToOwnerWaAt: sentTimestamp,
+      };
+
       const result = closeCashierShift({
         shiftId: runningSummary.hasExplicitOpenShift ? runningSummary.shiftId : undefined,
         cashierId: runningSummary.cashierId,
@@ -280,18 +379,36 @@ export const QuickZReportModal: React.FC<QuickZReportModalProps> = ({
         terminalId: runningSummary.terminalId,
         terminalName: runningSummary.terminalName,
         notes: notes.trim() || 'Tutup Shift Z-Report Harian',
+        zReportSnapshot,
       });
 
-      const closedShift = (result as any).shift || result;
+      const closedShift: CashierShift = (result as any).shift || result;
+
+      if (sendToOwnerWa) {
+        const finalSummary = {
+          ...zReportSummary,
+          shiftId: closedShift.id || zReportSummary.shiftId,
+          closedAt: closedShift.endTime || closedShift.closedAt || new Date().toISOString(),
+        };
+        const finalMessage = formatShiftZReportWhatsApp(finalSummary, businessProfile);
+        const waRes = openWhatsAppMessage(ownerWaNumber, finalMessage);
+        if (!waRes.ok) {
+          showToast(waRes.error || 'Gagal membuka WhatsApp Owner.', 'warning');
+        }
+      }
 
       if (variance === 0) {
         showToast(
-          `Z-Report berhasil disimpan (${closedShift.id} • Status CLOSED). Kas fisik laci seimbang Rp ${actualCash.toLocaleString('id-ID')}.`,
+          sendToOwnerWa
+            ? `Z-Report tersimpan (${closedShift.id} • CLOSED) & WhatsApp Owner (+${normalizedOwnerWa}) dibuka.`
+            : `Z-Report berhasil disimpan (${closedShift.id} • Status CLOSED). Kas fisik laci seimbang Rp ${actualCash.toLocaleString('id-ID')}.`,
           'success'
         );
       } else {
         showToast(
-          `Z-Report tersimpan (Status CLOSED). Selisih ${isOver ? 'Over' : 'Short'} Rp ${Math.abs(variance).toLocaleString('id-ID')} dicatat ke 7-10002 · Selisih Kas Operasional.`,
+          sendToOwnerWa
+            ? `Z-Report tersimpan (Selisih ${isOver ? 'Over' : 'Short'} Rp ${Math.abs(variance).toLocaleString('id-ID')}) & dikirim ke WA Owner.`
+            : `Z-Report tersimpan (Status CLOSED). Selisih ${isOver ? 'Over' : 'Short'} Rp ${Math.abs(variance).toLocaleString('id-ID')} dicatat ke 7-10002 · Selisih Kas Operasional.`,
           isOver ? 'info' : 'warning'
         );
       }
@@ -303,6 +420,11 @@ export const QuickZReportModal: React.FC<QuickZReportModalProps> = ({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleConfirm = (e: React.FormEvent) => {
+    e.preventDefault();
+    executeCloseShift(false);
   };
 
   return createPortal(
@@ -545,6 +667,79 @@ export const QuickZReportModal: React.FC<QuickZReportModalProps> = ({
             />
           </div>
 
+          {/* Kirim Z-Report ke WhatsApp Owner */}
+          <div
+            className={`rounded-xl border p-3.5 space-y-2.5 ${
+              isLight
+                ? 'bg-emerald-50/70 border-emerald-200'
+                : 'bg-emerald-950/20 border-emerald-500/30'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="input-zreport-owner-wa"
+                className={`text-[11px] font-bold flex items-center gap-1.5 ${
+                  isLight ? 'text-emerald-900' : 'text-emerald-300'
+                }`}
+              >
+                <MessageCircle className="w-3.5 h-3.5 text-emerald-500" />
+                <span>Nomor WhatsApp Owner (Penerima Z-Report)</span>
+              </label>
+              {normalizedOwnerWa ? (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                  +{normalizedOwnerWa}
+                </span>
+              ) : (
+                <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                  Belum diatur
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                ref={ownerWaInputRef}
+                id="input-zreport-owner-wa"
+                type="tel"
+                value={ownerWaNumber}
+                onChange={(e) => setOwnerWaNumber(e.target.value)}
+                placeholder="Contoh: 081234567890 atau 6281234567890"
+                className={`flex-1 px-3 py-2 rounded-xl border text-xs font-mono outline-none ${
+                  isLight
+                    ? 'bg-white border-emerald-300 text-slate-900 focus:border-emerald-500'
+                    : 'bg-[#0b1120] border-emerald-500/35 text-white focus:border-emerald-400'
+                }`}
+              />
+              <button
+                type="button"
+                id="btn-copy-quick-zreport-wa"
+                onClick={handleCopyZReport}
+                className={`px-3 py-2 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
+                  waCopied
+                    ? 'bg-emerald-600 border-emerald-500 text-white'
+                    : isLight
+                      ? 'bg-white hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+                      : 'bg-slate-900 hover:bg-slate-800 border-emerald-500/40 text-emerald-300'
+                }`}
+                title="Salin Laporan Z-Report"
+              >
+                {waCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{waCopied ? 'Tersalin' : 'Salin Laporan Z-Report'}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600 dark:text-slate-400">
+              <span>
+                Nota Sukses: <strong className="text-slate-900 dark:text-white">{zReportSummary.successReceiptCount}</strong>
+                {' • '}Void: <strong className="text-rose-600 dark:text-rose-400">{zReportSummary.voidReceiptCount}</strong>
+                {' • '}Item: <strong className="text-slate-900 dark:text-white">{zReportSummary.totalItemsSold}</strong>
+              </span>
+              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                Omzet: Rp {zReportSummary.totalRevenue.toLocaleString('id-ID')}
+              </span>
+            </div>
+          </div>
+
           {/* Riwayat Z-Report Terakhir */}
           {recentClosedShifts.length > 0 && (
             <div
@@ -589,27 +784,43 @@ export const QuickZReportModal: React.FC<QuickZReportModalProps> = ({
           )}
 
           {/* Footer Buttons */}
-          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5">
+          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
             <button
+              id="btn-confirm-quick-zreport-wa"
               type="button"
-              onClick={onClose}
-              className={`px-4 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
-                isLight
-                  ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
-                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
-              }`}
-            >
-              Batal
-            </button>
-            <button
-              id="btn-confirm-quick-zreport"
-              type="submit"
               disabled={isSubmitting}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white text-xs font-bold shadow-md flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+              onClick={() => executeCloseShift(true)}
+              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white text-xs font-bold shadow-md flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
             >
-              <ShieldCheck className="w-4 h-4" />
-              <span>{isSubmitting ? 'Menyimpan...' : 'Konfirmasi & Simpan Z-Report'}</span>
+              <MessageCircle className="w-4 h-4" />
+              <span>
+                {isSubmitting
+                  ? 'Menyimpan & Membuka WhatsApp...'
+                  : 'Simpan Tutup Shift & Kirim Z-Report ke WA Owner'}
+              </span>
             </button>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className={`px-3.5 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                  isLight
+                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+                    : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+                }`}
+              >
+                Batal
+              </button>
+              <button
+                id="btn-confirm-quick-zreport"
+                type="submit"
+                disabled={isSubmitting}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white text-xs font-bold shadow-md flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>{isSubmitting ? 'Menyimpan...' : 'Simpan Z-Report Saja'}</span>
+              </button>
+            </div>
           </div>
         </form>
       </div>

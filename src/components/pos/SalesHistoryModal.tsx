@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Sale, SalesReturn } from '../../types';
 import { SalesReturnModal } from './SalesReturnModal';
+import { ThermalReceiptPrintModal } from './ThermalReceiptPrintModal';
 import {
   FileText,
   Search,
@@ -24,20 +25,42 @@ import {
   ChevronRight,
   Trash2,
   Ban,
+  Smartphone,
+  Send,
+  Copy,
+  Check,
 } from 'lucide-react';
+import {
+  formatDigitalReceiptWhatsApp,
+  normalizeIndonesianPhone,
+  openWhatsAppMessage,
+} from '../../utils/whatsappFormatter';
 
 interface SalesHistoryModalProps {
   isOpen: boolean;
   onClose: () => void;
   isLight?: boolean;
+  onPrintThermal?: (sale: Sale) => void;
 }
 
 export const SalesHistoryModal: React.FC<SalesHistoryModalProps> = ({
   isOpen,
   onClose,
   isLight = false,
+  onPrintThermal,
 }) => {
-  const { sales, salesReturns, showReceipt, language, handleSalesReturn, voidItemLogs, clearVoidItemLogs } = useApp();
+  const {
+    sales,
+    salesReturns,
+    showReceipt,
+    language,
+    handleSalesReturn,
+    voidItemLogs,
+    clearVoidItemLogs,
+    businessProfile,
+    customers,
+    showToast,
+  } = useApp();
   const isEn = language === 'en';
 
   const [activeTab, setActiveTab] = useState<'invoices' | 'returns' | 'void-logs'>('invoices');
@@ -48,6 +71,25 @@ export const SalesHistoryModal: React.FC<SalesHistoryModalProps> = ({
   const [selectedReturnDetail, setSelectedReturnDetail] = useState<SalesReturn | null>(null);
 
   const [selectedOrderForReturn, setSelectedOrderForReturn] = useState<any | null>(null);
+  const [thermalReprintSale, setThermalReprintSale] = useState<Sale | null>(null);
+  const [waDetailSale, setWaDetailSale] = useState<Sale | null>(null);
+  const [waDetailPhone, setWaDetailPhone] = useState<string>('');
+  const [waDetailCopied, setWaDetailCopied] = useState<boolean>(false);
+
+  const openWaReceiptModalForSale = (sale: Sale) => {
+    let defaultPhone = (sale.customer_phone || '').trim();
+    if (!defaultPhone && (sale.customer_id || sale.customer_name)) {
+      const matched = (customers || []).find(
+        (c) =>
+          (sale.customer_id && c.id === sale.customer_id) ||
+          (sale.customer_name && c.name?.toLowerCase() === sale.customer_name.toLowerCase())
+      );
+      if (matched?.phone) defaultPhone = matched.phone;
+    }
+    setWaDetailSale(sale);
+    setWaDetailPhone(defaultPhone);
+    setWaDetailCopied(false);
+  };
 
   const formatTimeShort = (dateStr: string) => {
     try {
@@ -560,19 +602,60 @@ export const SalesHistoryModal: React.FC<SalesHistoryModalProps> = ({
                           {/* Tombol Aksi */}
                           <td className="py-2 px-2 text-center whitespace-nowrap">
                             <div className="flex items-center justify-center gap-1.5">
-                              {/* Cetak Struk */}
+                              {/* Cetak Ulang Struk Thermal (58mm / 80mm) */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (onPrintThermal) {
+                                    onPrintThermal(sale);
+                                  } else {
+                                    setThermalReprintSale(sale);
+                                  }
+                                }}
+                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer active:scale-[0.99] ${
+                                  isLight
+                                    ? 'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 text-cyan-800'
+                                    : 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/40 text-cyan-300'
+                                }`}
+                                title={
+                                  isEn
+                                    ? 'Reprint Thermal Receipt (58mm / 80mm)'
+                                    : 'Cetak Ulang Struk Thermal (58mm / 80mm)'
+                                }
+                              >
+                                <Printer className="w-3.5 h-3.5 text-cyan-500" />
+                                <span className="hidden sm:inline">
+                                  {isEn ? 'Thermal 58/80' : 'Cetak Struk'}
+                                </span>
+                              </button>
+
+                              {/* Kirim Struk WA Pelanggan */}
+                              <button
+                                type="button"
+                                onClick={() => openWaReceiptModalForSale(sale)}
+                                className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer active:scale-[0.99] ${
+                                  isLight
+                                    ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+                                    : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
+                                }`}
+                                title="Kirim Struk Digital ke WhatsApp Pelanggan"
+                              >
+                                <Smartphone className="w-3.5 h-3.5 text-emerald-500" />
+                                <span className="hidden md:inline">WA</span>
+                              </button>
+
+                              {/* Lihat Detail Nota */}
                               <button
                                 type="button"
                                 onClick={() => showReceipt(sale)}
-                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-normal flex items-center gap-1 transition cursor-pointer active:scale-[0.99] ${
+                                className={`px-2 py-1.5 rounded-lg border text-[11px] font-normal flex items-center gap-1 transition cursor-pointer active:scale-[0.99] ${
                                   isLight
                                     ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
                                     : 'bg-[#0d1117] hover:bg-[#21262d] border-[#30363d] text-gray-300'
                                 }`}
-                                title={isEn ? 'View Receipt / Invoice Copy' : 'Lihat Struk / Salinan Nota'}
+                                title={isEn ? 'View Receipt / WhatsApp Copy' : 'Lihat Detail Nota & WA'}
                               >
-                                <Printer className="w-3.5 h-3.5 text-cyan-400" />
-                                <span className="hidden sm:inline">{isEn ? 'Receipt' : 'Struk'}</span>
+                                <Receipt className="w-3.5 h-3.5 text-slate-400" />
                               </button>
 
                               {/* [Retur Barang] Button */}
@@ -762,6 +845,151 @@ export const SalesHistoryModal: React.FC<SalesHistoryModalProps> = ({
             sale={selectedOrderForReturn}
             language={language === 'en' ? 'EN' : 'ID'}
           />
+        )}
+
+        <ThermalReceiptPrintModal
+          isOpen={Boolean(thermalReprintSale)}
+          sale={thermalReprintSale}
+          onClose={() => setThermalReprintSale(null)}
+          isLight={isLight}
+        />
+
+        {/* Modal Detail Nota & Kirim Struk Digital ke WhatsApp Pelanggan */}
+        {waDetailSale && (
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+            onClick={() => setWaDetailSale(null)}
+          >
+            <div
+              className={`w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden ${
+                isLight
+                  ? 'bg-white border-emerald-300 text-slate-900'
+                  : 'bg-[#121720] border-emerald-500/40 text-slate-100'
+              }`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${
+                  isLight
+                    ? 'bg-emerald-50 border-emerald-200'
+                    : 'bg-emerald-950/30 border-emerald-500/30'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-500 flex items-center justify-center">
+                    <Smartphone className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold">
+                      Kirim Struk Digital ke WhatsApp Pelanggan
+                    </h3>
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      {waDetailSale.receipt_number || waDetailSale.transaction_id} • Rp{' '}
+                      {(waDetailSale.total_amount || 0).toLocaleString('id-ID')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWaDetailSale(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="space-y-1.5">
+                  <label className="flex items-center justify-between text-xs font-semibold">
+                    <span>Nomor WhatsApp Pelanggan (08xx / 628xx):</span>
+                    {normalizeIndonesianPhone(waDetailPhone) && (
+                      <span className="font-mono text-[10px] text-emerald-500">
+                        +{normalizeIndonesianPhone(waDetailPhone)}
+                      </span>
+                    )}
+                  </label>
+                  <input
+                    type="tel"
+                    value={waDetailPhone}
+                    onChange={(e) => setWaDetailPhone(e.target.value)}
+                    placeholder="Contoh: 081234567890"
+                    className={`w-full px-3.5 py-2.5 rounded-xl border font-mono text-xs outline-none ${
+                      isLight
+                        ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-emerald-500'
+                        : 'bg-[#0b0f16] border-slate-700 text-white focus:border-emerald-500'
+                    }`}
+                  />
+                </div>
+
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-500 mb-1.5">
+                    Pratinjau Pesan Struk Digital WhatsApp:
+                  </div>
+                  <pre
+                    className={`p-3 rounded-xl border text-[11px] font-mono whitespace-pre-wrap max-h-60 overflow-y-auto leading-relaxed ${
+                      isLight
+                        ? 'bg-slate-50 border-slate-200 text-slate-800'
+                        : 'bg-[#090d13] border-slate-800 text-emerald-300/95'
+                    }`}
+                  >
+                    {formatDigitalReceiptWhatsApp(waDetailSale, businessProfile, {
+                      customerPhone: waDetailPhone,
+                    })}
+                  </pre>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const msg = formatDigitalReceiptWhatsApp(waDetailSale, businessProfile, {
+                        customerPhone: waDetailPhone,
+                      });
+                      try {
+                        await navigator.clipboard.writeText(msg);
+                        setWaDetailCopied(true);
+                        showToast('Teks struk WA berhasil disalin ke clipboard!', 'success');
+                        window.setTimeout(() => setWaDetailCopied(false), 2000);
+                      } catch {
+                        showToast('Gagal menyalin teks struk.', 'error');
+                      }
+                    }}
+                    className={`flex-1 py-2.5 px-3.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                      isLight
+                        ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
+                        : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                    }`}
+                  >
+                    {waDetailCopied ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 text-emerald-500" />
+                    )}
+                    <span>{waDetailCopied ? 'Teks Tersalin!' : 'Salin Teks Struk WA'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const msg = formatDigitalReceiptWhatsApp(waDetailSale, businessProfile, {
+                        customerPhone: waDetailPhone,
+                      });
+                      const res = openWhatsAppMessage(waDetailPhone, msg);
+                      if (!res.ok) {
+                        showToast(res.error || 'Masukkan nomor WhatsApp pelanggan yang valid.', 'warning');
+                        return;
+                      }
+                      showToast(`Membuka WhatsApp pelanggan (+${res.normalizedPhone})...`, 'success');
+                    }}
+                    className="flex-[1.3] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20 cursor-pointer transition"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Kirim Struk ke WA Pelanggan</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     </div>

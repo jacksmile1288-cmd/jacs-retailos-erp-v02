@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Product, CartItem, PaymentMethod, Terminal, PriceTier, CustomerMaster, CashierShift, ActiveNavModule, BuildingFleetType, LaundryPaymentStatus, ServiceItemFormat } from '../../types';
+import { Product, CartItem, Sale, PaymentMethod, Terminal, PriceTier, CustomerMaster, CashierShift, ActiveNavModule, BuildingFleetType, LaundryPaymentStatus, ServiceItemFormat } from '../../types';
 import {
   filterProductsByTerminal,
   getTerminalIndustry,
@@ -39,6 +39,19 @@ import { QuickZReportModal } from './QuickZReportModal';
 import { PettyCashModal } from './PettyCashModal';
 import { ShiftSummaryReceiptModal } from './ShiftSummaryReceiptModal';
 import { PaymentModal } from './PaymentModal';
+import { SalesHistoryModal } from './SalesHistoryModal';
+import { ThermalReceiptPrintModal } from './ThermalReceiptPrintModal';
+import { SupervisorPinModal } from '../common/SupervisorPinModal';
+import {
+  RBAC_POLICY_UPDATED_EVENT,
+  SupervisorActionType,
+  SupervisorApprovalResult,
+  buildSupervisorAuditMessage,
+  canViewCostAndMargin,
+  isSupervisorOrOwner,
+  resolveRbacRole,
+  shouldRequireSupervisorPinForAction,
+} from '../../utils/rbacPermissions';
 import { LaundryTrackingBoard } from './LaundryTrackingBoard';
 import {
   DigitalScaleModal,
@@ -126,6 +139,8 @@ import {
   Sparkles,
   Percent,
   FileSpreadsheet,
+  Printer,
+  History,
 } from 'lucide-react';
 import { isLaundryProductionEmployee } from '../../utils/laundryCommission';
 import {
@@ -217,23 +232,94 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
       localStorage.getItem('jacs_demo_sandbox_business_type') === 'FNB');
 
   const sessionOperator = currentUser || activeUser;
+  const [rbacPolicyRev, setRbacPolicyRev] = useState(0);
+  const [pendingSupervisorGate, setPendingSupervisorGate] = useState<{
+    actionType: SupervisorActionType;
+    title: string;
+    subtitle: string;
+    amount?: number;
+    detailText?: string;
+    onApproved: (approval: SupervisorApprovalResult) => void;
+  } | null>(null);
+
+  useEffect(() => {
+    const onPolicyUpdate = () => setRbacPolicyRev((r) => r + 1);
+    window.addEventListener(RBAC_POLICY_UPDATED_EVENT, onPolicyUpdate);
+    return () => window.removeEventListener(RBAC_POLICY_UPDATED_EVENT, onPolicyUpdate);
+  }, []);
+
+  const activeRbacRole = useMemo(
+    () => resolveRbacRole(sessionOperator, isSuperAdminAuthenticated),
+    [sessionOperator, isSuperAdminAuthenticated, rbacPolicyRev]
+  );
+
+  const canSeeCostAndMargin = useMemo(
+    () => canViewCostAndMargin(activeRbacRole),
+    [activeRbacRole, rbacPolicyRev]
+  );
+
+  const runWithSupervisorGate = useCallback(
+    (params: {
+      actionType: SupervisorActionType;
+      title: string;
+      subtitle: string;
+      amount?: number;
+      detailText?: string;
+      execute: (approval: SupervisorApprovalResult) => void;
+    }) => {
+      const cashierName = sessionOperator?.name || 'Kasir POS';
+      const requiresPin = shouldRequireSupervisorPinForAction(
+        activeRbacRole,
+        params.actionType
+      );
+
+      const finalizeWithAudit = (approval: SupervisorApprovalResult) => {
+        params.execute(approval);
+        addAuditLog(
+          `SUPERVISOR_${params.actionType}`,
+          buildSupervisorAuditMessage({
+            actionType: params.actionType,
+            cashierName,
+            amount: params.amount ?? 0,
+            approverName: approval.approverName,
+            approverRole: approval.approverRole,
+            reason: approval.reason,
+            detail: params.detailText,
+            timestamp: approval.timestamp,
+          }),
+          'WARNING'
+        );
+      };
+
+      if (!requiresPin) {
+        const approverRole: 'OWNER' | 'MANAGER' = isSupervisorOrOwner(activeRbacRole)
+          ? (activeRbacRole as 'OWNER' | 'MANAGER')
+          : 'MANAGER';
+        finalizeWithAudit({
+          approverName: cashierName,
+          approverRole,
+          reason: `Otorisasi langsung (${activeRbacRole})`,
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+
+      setPendingSupervisorGate({
+        actionType: params.actionType,
+        title: params.title,
+        subtitle: params.subtitle,
+        amount: params.amount,
+        detailText: params.detailText,
+        onApproved: finalizeWithAudit,
+      });
+    },
+    [activeRbacRole, sessionOperator, addAuditLog]
+  );
+
   const canManageStationBinding = useMemo(() => {
-    if (isSuperAdminAuthenticated) return true;
-    if (!sessionOperator) return false;
-    const roleStr = String(sessionOperator.role || '').toUpperCase();
-    const divStr = String(sessionOperator.division || '').toUpperCase();
-    const idStr = String(sessionOperator.user_id || sessionOperator.id || '').toUpperCase();
-    return (
-      roleStr.includes('SUPER') ||
-      divStr.includes('SUPER') ||
-      idStr.includes('SUPER') ||
-      idStr === 'USR-001' ||
-      roleStr.includes('EXEC') ||
-      divStr.includes('EXEC') ||
-      roleStr === 'MANAGER' ||
-      roleStr === 'OWNER'
-    );
-  }, [isSuperAdminAuthenticated, sessionOperator]);
+    if (activeRbacRole === 'OWNER' || activeRbacRole === 'MANAGER') return true;
+    return false;
+  }, [activeRbacRole]);
 
   const assignedCashierStationCode = useMemo((): string | null => {
     if (canManageStationBinding || !sessionOperator) return null;
@@ -764,6 +850,8 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
   const [isQuickZReportOpen, setIsQuickZReportOpen] = useState(false);
   const [isPettyCashModalOpen, setIsPettyCashModalOpen] = useState(false);
   const [closedShiftForReceipt, setClosedShiftForReceipt] = useState<CashierShift | null>(null);
+  const [isSalesHistoryModalOpen, setIsSalesHistoryModalOpen] = useState(false);
+  const [thermalReceiptSale, setThermalReceiptSale] = useState<Sale | null>(null);
 
   useEffect(() => {
     setIsCashierWorkspaceActive(isRegisterOpen);
@@ -2825,33 +2913,68 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
     const targetItem = cart[index];
     if (!targetItem) return;
 
-    if (isFnbModeActive && !isItemSentToKot(targetItem)) {
-      handleRemoveItem(index);
-      showToast(`Item draft "${targetItem.product.name}" dihapus dari keranjang.`);
-      return;
-    }
-
     if (isFnbModeActive && isItemSentToKot(targetItem) && checkKotExpiredNow()) {
       showToast(KOT_EXPIRED_LOCK_MESSAGE, 'error');
       return;
     }
 
-    setVoidingCartItem({ item: targetItem, index, mode: 'REMOVE_ITEM' });
-    setIsSupervisorVoidModalOpen(true);
+    runWithSupervisorGate({
+      actionType: 'HAPUS_ITEM',
+      title: 'Otorisasi Hapus Item Keranjang',
+      subtitle:
+        'Menghapus item yang sudah di-scan di keranjang kasir memerlukan PIN Supervisor / Owner.',
+      amount: targetItem.subtotal,
+      detailText: `${targetItem.product.name} (${targetItem.quantity} ${targetItem.selectedUnit || targetItem.product.unit || 'pcs'})`,
+      execute: (approval) => {
+        if (isFnbModeActive && isItemSentToKot(targetItem)) {
+          setKotVoidedItems((prev) => [
+            ...prev,
+            `${targetItem.product.name} x${targetItem.quantity} (Void: ${approval.reason} • Disetujui: ${approval.approverName})`,
+          ]);
+        }
+        handleRemoveItem(index);
+        showToast(
+          `Item "${targetItem.product.name}" dihapus • Disetujui: ${approval.approverName}`,
+          'warning'
+        );
+      },
+    });
   };
 
   const handleRequestCancelCart = () => {
     if (cart.length === 0) return;
-    if (hasAnyKotSentItem) {
-      if (checkKotExpiredNow()) {
-        showToast(KOT_EXPIRED_LOCK_MESSAGE, 'error');
-        return;
-      }
-      setVoidingCartItem(null);
-      setIsSupervisorVoidModalOpen(true);
-    } else {
-      setIsVoidConfirmOpen(true);
+    if (hasAnyKotSentItem && checkKotExpiredNow()) {
+      showToast(KOT_EXPIRED_LOCK_MESSAGE, 'error');
+      return;
     }
+
+    const cartSnapshotTotal = grandTotal;
+    const itemCount = cart.length;
+    runWithSupervisorGate({
+      actionType: 'VOID_NOTA',
+      title: 'Otorisasi Void / Batalkan Nota Aktif',
+      subtitle:
+        'Membatalkan seluruh transaksi keranjang aktif oleh kasir wajib otorisasi PIN Supervisor / Owner.',
+      amount: cartSnapshotTotal,
+      detailText: `${itemCount} item di keranjang aktif (${activeStationCode})`,
+      execute: (approval) => {
+        setCart([]);
+        setSelectedCartIndex(null);
+        setDiscountAmount(0);
+        setDiscountPercent(0);
+        setManualDiscountReason('');
+        setManualDiscountAuthorizedBy('');
+        setHasSentKot(false);
+        setKotSentAt(null);
+        setKotVoidedItems([]);
+        setKotRevisedItems([]);
+        setIsVoidConfirmOpen(false);
+        showToast(
+          `Nota aktif (${itemCount} item) dibatalkan (VOID) • Disetujui: ${approval.approverName}`,
+          'warning'
+        );
+      },
+    });
   };
 
   const applyToppingResultToCartItem = (index: number, result: FnbQuickToppingResult) => {
@@ -3174,8 +3297,21 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
   };
 
   const handleManualOpenDrawer = () => {
-    triggerCashDrawer();
-    showToast('Sinyal pulsa buka laci kasir terkirim ke printer');
+    runWithSupervisorGate({
+      actionType: 'BUKA_LACI_KAS',
+      title: 'Otorisasi Buka Laci Kas (Tanpa Transaksi)',
+      subtitle:
+        'Membuka laci uang tunai di luar transaksi pembayaran memerlukan PIN Supervisor / Owner dan dicatat di Audit Trail.',
+      amount: 0,
+      detailText: `Terminal ${activeStationCode} • Buka Laci Manual`,
+      execute: (approval) => {
+        triggerCashDrawer();
+        showToast(
+          `Laci kasir dibuka • Otorisasi: ${approval.approverName}`,
+          'info'
+        );
+      },
+    });
   };
 
   const handleBarcodeSubmit = (e?: React.FormEvent) => {
@@ -3383,40 +3519,70 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
     discountMeta?: { reason?: string; authorizedBy?: string }
   ) => {
     if (editingItemIndex === null || editingItemIndex >= cart.length) return;
-    setCart((prev) => {
-      const next = [...prev];
-      const target = { ...next[editingItemIndex] };
-      const isManualOverride = newItemDiscount !== (target.itemDiscount || 0) || Boolean(discountMeta?.reason);
-      target.quantity = newQty;
-      if (target.modifiers || newVariant.trim()) {
-        target.modifiers = { ...target.modifiers, variant: newVariant };
-      }
-      if (isManualOverride) {
-        target.itemDiscount = newItemDiscount;
-        target.promoSavings = newItemDiscount * newQty;
-        target.promoCode = undefined;
-        target.promoSourceType = undefined;
-        target.promoMechanic = undefined;
-        target.promoBadge = newItemDiscount > 0 ? '[MANUAL DISC]' : undefined;
-        target.manualDiscountReason = newItemDiscount > 0 ? discountMeta?.reason : undefined;
-        target.manualDiscountAuthorizedBy = newItemDiscount > 0 ? discountMeta?.authorizedBy : undefined;
-        target.freeBonusQty = 0;
-        target.freeBonusLabel = undefined;
-        target.promoHint = undefined;
-        target.subtotal = Math.round(Math.max(0, target.product.sell_price - newItemDiscount) * newQty);
-      }
-      next[editingItemIndex] = target;
-      return recalculatePosCart(next);
-    });
-    if (discountMeta?.reason) {
-      addAuditLog({
-        action: `[DISKON MANUAL ITEM POS] Rp ${newItemDiscount.toLocaleString('id-ID')}/unit • Alasan: ${discountMeta.reason} • Otorisasi: ${discountMeta.authorizedBy || 'Kasir Mandiri'}`,
-        module: 'POS / Kasir',
-        user: activeUser?.name || 'Kasir',
+    const targetIdx = editingItemIndex;
+    const existingItem = cart[targetIdx];
+    const hasManualDiscountIncrease =
+      newItemDiscount > 0 && newItemDiscount !== (existingItem?.itemDiscount || 0);
+
+    const commitEditedItem = (approval?: SupervisorApprovalResult) => {
+      setCart((prev) => {
+        const next = [...prev];
+        if (targetIdx >= next.length) return prev;
+        const target = { ...next[targetIdx] };
+        const isManualOverride =
+          newItemDiscount !== (target.itemDiscount || 0) ||
+          Boolean(discountMeta?.reason) ||
+          Boolean(approval);
+        target.quantity = newQty;
+        if (target.modifiers || newVariant.trim()) {
+          target.modifiers = { ...target.modifiers, variant: newVariant };
+        }
+        if (isManualOverride) {
+          target.itemDiscount = newItemDiscount;
+          target.promoSavings = newItemDiscount * newQty;
+          target.promoCode = undefined;
+          target.promoSourceType = undefined;
+          target.promoMechanic = undefined;
+          target.promoBadge = newItemDiscount > 0 ? '[MANUAL DISC]' : undefined;
+          target.manualDiscountReason =
+            newItemDiscount > 0 ? approval?.reason || discountMeta?.reason : undefined;
+          target.manualDiscountAuthorizedBy =
+            newItemDiscount > 0
+              ? approval?.approverName || discountMeta?.authorizedBy
+              : undefined;
+          target.freeBonusQty = 0;
+          target.freeBonusLabel = undefined;
+          target.promoHint = undefined;
+          target.subtotal = Math.round(
+            Math.max(0, target.product.sell_price - newItemDiscount) * newQty
+          );
+        }
+        next[targetIdx] = target;
+        return recalculatePosCart(next);
       });
+      setEditingItemIndex(null);
+      showToast(
+        approval
+          ? `Diskon manual Rp ${(newItemDiscount * newQty).toLocaleString('id-ID')} diterapkan • Disetujui: ${approval.approverName}`
+          : 'Item belanja diperbarui'
+      );
+    };
+
+    if (hasManualDiscountIncrease) {
+      setEditingItemIndex(null);
+      runWithSupervisorGate({
+        actionType: 'DISKON_MANUAL',
+        title: 'Otorisasi Diskon Manual / Ubah Harga Item',
+        subtitle:
+          'Pemberian diskon manual per item oleh kasir wajib disetujui PIN Supervisor / Owner.',
+        amount: newItemDiscount * newQty,
+        detailText: `${existingItem?.product.name || 'Item'} • Diskon Rp ${newItemDiscount.toLocaleString('id-ID')} x ${newQty}`,
+        execute: (approval) => commitEditedItem(approval),
+      });
+      return;
     }
-    setEditingItemIndex(null);
-    showToast('Item belanja diperbarui');
+
+    commitEditedItem();
   };
 
   const fnbCategories = useMemo(() => {
@@ -5218,6 +5384,30 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
                   </>
                 )}
               </button>
+
+              <button
+                type="button"
+                id="btn-pos-sales-history"
+                onClick={() => setIsSalesHistoryModalOpen(true)}
+                className="px-2 py-1 rounded-lg border border-cyan-500/50 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 text-[11px] leading-4 font-medium flex items-center gap-1 cursor-pointer transition-all duration-200 active:scale-[0.99] shrink-0"
+                title="Buka Riwayat Transaksi & Cetak Ulang Struk Thermal (58mm / 80mm)"
+              >
+                <History className="w-3 h-3" />
+                <span>Riwayat</span>
+              </button>
+
+              {sales && sales.length > 0 && (
+                <button
+                  type="button"
+                  id="btn-pos-reprint-last-thermal"
+                  onClick={() => setThermalReceiptSale(sales[0])}
+                  className="px-2 py-1 rounded-lg border border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[11px] leading-4 font-medium flex items-center gap-1 cursor-pointer transition-all duration-200 active:scale-[0.99] shrink-0"
+                  title="Cetak Ulang Struk Thermal (58mm / 80mm) Transaksi Terakhir"
+                >
+                  <Printer className="w-3 h-3" />
+                  <span>Struk 58/80mm</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -8392,7 +8582,7 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
                                           Potong Curah: {item.cubicDeductionM3 ?? Number((item.cubicConversionFactorM3 * item.quantity).toFixed(2))} m³ (@{item.cubicConversionFactorM3} m³)
                                         </span>
                                       )}
-                                      {item.grossMarginPercent !== undefined && (isBuildingTerminal || isBuildingMaterialProduct(item.product)) && (
+                                      {canSeeCostAndMargin && item.grossMarginPercent !== undefined && (isBuildingTerminal || isBuildingMaterialProduct(item.product)) && (
                                         <span
                                           className={`text-[10px] font-mono px-1.5 py-0.5 rounded border font-bold ${
                                             item.isMarginBelowFloor
@@ -9167,17 +9357,50 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
         discountPercent={discountPercent}
         subtotal={subtotal}
         onApplyDiscount={(type, val, meta) => {
-          setDiscountType(type);
-          if (type === 'IDR') {
-            setDiscountAmount(val);
-            if (val === 0) setDiscountPercent(0);
-          } else {
-            setDiscountPercent(val);
-            if (val === 0) setDiscountAmount(0);
+          const applyCartDiscountNow = (approval?: SupervisorApprovalResult) => {
+            setDiscountType(type);
+            if (type === 'IDR') {
+              setDiscountAmount(val);
+              if (val === 0) setDiscountPercent(0);
+            } else {
+              setDiscountPercent(val);
+              if (val === 0) setDiscountAmount(0);
+            }
+            setManualDiscountReason(
+              val > 0 ? approval?.reason || meta?.reason || meta?.promoName || '' : ''
+            );
+            setManualDiscountAuthorizedBy(
+              val > 0 ? approval?.approverName || meta?.supervisorName || '' : ''
+            );
+            showToast(
+              val > 0
+                ? approval
+                  ? `Diskon manual transaksi diterapkan • Disetujui: ${approval.approverName}`
+                  : 'Diskon transaksi berhasil diperbarui!'
+                : 'Diskon transaksi dihapus.'
+            );
+          };
+
+          if (val > 0) {
+            const nominalValue =
+              type === 'PERCENT' ? Math.round((subtotal * val) / 100) : Math.round(val);
+            setIsDiscountModalOpen(false);
+            runWithSupervisorGate({
+              actionType: 'DISKON_MANUAL',
+              title: 'Otorisasi Diskon Manual Transaksi',
+              subtitle:
+                'Memberikan diskon manual transaksi (> 0%) oleh kasir wajib diverifikasi PIN Supervisor / Owner.',
+              amount: nominalValue,
+              detailText:
+                type === 'PERCENT'
+                  ? `Diskon ${val}% (Rp ${nominalValue.toLocaleString('id-ID')})`
+                  : `Diskon Rp ${nominalValue.toLocaleString('id-ID')}`,
+              execute: (approval) => applyCartDiscountNow(approval),
+            });
+            return;
           }
-          setManualDiscountReason(val > 0 ? meta?.reason || meta?.promoName || '' : '');
-          setManualDiscountAuthorizedBy(val > 0 ? meta?.supervisorName || '' : '');
-          showToast(val > 0 ? 'Diskon transaksi berhasil diperbarui!' : 'Diskon transaksi dihapus.');
+
+          applyCartDiscountNow();
         }}
         language={language}
         activeTerminalModelType={activeTerminal?.modelType}
@@ -9535,6 +9758,22 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
         />
       )}
 
+      <SalesHistoryModal
+        isOpen={isSalesHistoryModalOpen}
+        onClose={() => setIsSalesHistoryModalOpen(false)}
+        isLight={isLight}
+        onPrintThermal={(sale) => {
+          setThermalReceiptSale(sale);
+        }}
+      />
+
+      <ThermalReceiptPrintModal
+        isOpen={Boolean(thermalReceiptSale)}
+        sale={thermalReceiptSale}
+        onClose={() => setThermalReceiptSale(null)}
+        isLight={isLight}
+      />
+
       {isStationPickerOpen && (
         <div
           id="modal-switch-pc-station"
@@ -9785,6 +10024,25 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
           </div>
         </div>
       )}
+
+      {/* Modal Otorisasi PIN Supervisor (RBAC POS: Void / Hapus Item / Diskon Manual / Buka Laci Kas) */}
+      <SupervisorPinModal
+        isOpen={Boolean(pendingSupervisorGate)}
+        onClose={() => setPendingSupervisorGate(null)}
+        actionType={pendingSupervisorGate?.actionType || 'VOID_NOTA'}
+        title={pendingSupervisorGate?.title}
+        subtitle={pendingSupervisorGate?.subtitle}
+        cashierName={sessionOperator?.name || 'Kasir POS'}
+        amount={pendingSupervisorGate?.amount}
+        detailText={pendingSupervisorGate?.detailText}
+        onAuthorized={(approval) => {
+          const pending = pendingSupervisorGate;
+          setPendingSupervisorGate(null);
+          if (pending) {
+            pending.onApproved(approval);
+          }
+        }}
+      />
     </div>
   );
 };

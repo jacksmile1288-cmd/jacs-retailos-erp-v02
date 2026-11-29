@@ -1,7 +1,14 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CashierShift } from '../../types';
 import { resolveSynchronizedTerminalDisplayName } from '../../utils/terminalConfigUtils';
+import {
+  buildShiftZReportSummary,
+  formatShiftZReportWhatsApp,
+  loadWhatsAppSettings,
+  normalizeIndonesianPhone,
+  openWhatsAppMessage,
+} from '../../utils/whatsappFormatter';
 import {
   Clock,
   X,
@@ -20,6 +27,9 @@ import {
   Receipt,
   Scale,
   Sparkles,
+  MessageCircle,
+  Copy,
+  Check,
 } from 'lucide-react';
 
 interface CloseShiftModalProps {
@@ -56,6 +66,8 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
     activeShift,
     closeCashierShift,
     activeUser,
+    sales,
+    auditLogs,
     showToast,
     activeSector,
     businessDomainConfig,
@@ -65,6 +77,9 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
   const [inputMode, setInputMode] = useState<'DENOMINATIONS' | 'DIRECT'>('DENOMINATIONS');
   const [denomTab, setDenomTab] = useState<'ALL' | 'BANKNOTES' | 'COINS'>('ALL');
   const [isClosingShift, setIsClosingShift] = useState(false);
+  const [ownerWaNumber, setOwnerWaNumber] = useState<string>('');
+  const [waCopied, setWaCopied] = useState<boolean>(false);
+  const ownerWaInputRef = useRef<HTMLInputElement | null>(null);
 
   // Counts of banknotes
   const [banknoteCounts, setBanknoteCounts] = useState<Record<number, number>>({
@@ -118,8 +133,11 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
       setOtherCoinsAmount(0);
       setNotes('Penutupan shift kasir reguler. Fisik kas laci telah dihitung teliti.');
       setIsBlindSubmitted(false);
+      setWaCopied(false);
+      const waCfg = loadWhatsAppSettings(businessProfile);
+      setOwnerWaNumber(waCfg.ownerWhatsapp || '');
     }
-  }, [isOpen, activeShift]);
+  }, [isOpen, activeShift, businessProfile]);
 
   // Banknotes sum and sheets count
   const { totalBanknotesAmount, totalBanknotesSheets } = useMemo(() => {
@@ -228,9 +246,50 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
     showToast('Hitungan pecahan fisik diisi otomatis sesuai ekspektasi kas sistem.');
   };
 
-  const handleConfirmClose = (e: React.FormEvent) => {
-    e.preventDefault();
+  const normalizedOwnerWa = normalizeIndonesianPhone(ownerWaNumber);
+
+  const zReportSummary = buildShiftZReportSummary({
+    shift: {
+      ...activeShift,
+      endTime: new Date().toISOString(),
+      actualCashInDrawer: actualCash,
+    },
+    sales,
+    auditLogs,
+    actualCashOverride: actualCash,
+    closingNotesOverride: notes,
+    supervisorName:
+      activeUser &&
+      ['OWNER', 'SUPER_ADMIN', 'MANAGER', 'SUPERVISOR'].includes(
+        String(activeUser.role || '').toUpperCase()
+      )
+        ? activeUser.name
+        : undefined,
+  });
+
+  const zReportText = formatShiftZReportWhatsApp(zReportSummary, businessProfile);
+
+  const handleCopyZReport = async () => {
+    try {
+      await navigator.clipboard.writeText(zReportText);
+      setWaCopied(true);
+      showToast('Teks Laporan Tutup Shift (Z-Report) berhasil disalin ke clipboard.');
+      window.setTimeout(() => setWaCopied(false), 2500);
+    } catch {
+      showToast('Gagal menyalin teks Z-Report ke clipboard.');
+    }
+  };
+
+  const executeConfirmClose = (sendToOwnerWa: boolean) => {
     if (isClosingShift) return;
+    if (sendToOwnerWa && !normalizedOwnerWa) {
+      showToast(
+        'Masukkan Nomor WhatsApp Owner terlebih dahulu (format 08xx / 628xx), atau atur default di SuperAdmin.'
+      );
+      ownerWaInputRef.current?.focus();
+      return;
+    }
+
     setIsClosingShift(true);
     try {
       // Build denomination breakdown record
@@ -249,13 +308,46 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
         koin_lainnya_total: otherCoinsAmount || 0,
       };
 
-      const result = closeCashierShift(actualCash, notes, denominationBreakdown);
-      onShiftClosed(result.shift);
+      const zReportSnapshot: CashierShift['zReportSnapshot'] = {
+        successReceiptCount: zReportSummary.successReceiptCount,
+        voidReceiptCount: zReportSummary.voidReceiptCount,
+        totalItemsSold: zReportSummary.totalItemsSold,
+        totalRevenue: zReportSummary.totalRevenue,
+        cashSales: zReportSummary.cashSales,
+        qrisSales: zReportSummary.qrisSales,
+        transferSales: zReportSummary.transferSales + zReportSummary.otherNonCashSales,
+        tempoSales: zReportSummary.tempoSales,
+        supervisorAuthCount: zReportSummary.supervisorAuthNotes?.length || 0,
+        ownerWaNumber: normalizedOwnerWa || undefined,
+        sentToOwnerWaAt: sendToOwnerWa ? new Date().toISOString() : undefined,
+      };
+
+      const result = closeCashierShift(actualCash, notes, denominationBreakdown, zReportSnapshot);
+      const closedShift: CashierShift = result.shift || result;
+
+      if (sendToOwnerWa) {
+        const finalMessage = formatShiftZReportWhatsApp(
+          {
+            ...zReportSummary,
+            shiftId: closedShift.id || zReportSummary.shiftId,
+            closedAt: closedShift.endTime || closedShift.closedAt || new Date().toISOString(),
+          },
+          businessProfile
+        );
+        openWhatsAppMessage(ownerWaNumber, finalMessage);
+      }
+
+      onShiftClosed(closedShift);
       onClose();
     } catch (err: any) {
       setIsClosingShift(false);
       showToast(err.message || 'Gagal menutup shift kasir');
     }
+  };
+
+  const handleConfirmClose = (e: React.FormEvent) => {
+    e.preventDefault();
+    executeConfirmClose(false);
   };
 
   return (
@@ -899,6 +991,63 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
             />
           </div>
 
+          {/* WhatsApp Z-Report Owner Panel */}
+          <div
+            className={`p-3.5 rounded-xl border space-y-2.5 ${
+              isLight
+                ? 'bg-emerald-50/70 border-emerald-200 text-slate-800'
+                : 'bg-emerald-950/20 border-emerald-500/30 text-slate-200'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="input-closeshift-owner-wa"
+                className="text-xs font-bold flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300"
+              >
+                <MessageCircle className="w-3.5 h-3.5 text-emerald-500" />
+                <span>Kirim Rekap Tutup Shift (Z-Report) ke WhatsApp Owner</span>
+              </label>
+              {normalizedOwnerWa ? (
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                  Target WA: +{normalizedOwnerWa}
+                </span>
+              ) : (
+                <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                  Isi nomor WA Owner di sini atau atur di SuperAdmin
+                </span>
+              )}
+            </div>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <input
+                ref={ownerWaInputRef}
+                id="input-closeshift-owner-wa"
+                type="tel"
+                value={ownerWaNumber}
+                onChange={(e) => setOwnerWaNumber(e.target.value)}
+                placeholder="Nomor WhatsApp Owner (cth: 081234567890)"
+                className={`flex-1 px-3 py-2 rounded-xl border font-mono text-xs outline-none ${
+                  isLight
+                    ? 'bg-white border-emerald-300 text-slate-900 focus:border-emerald-500'
+                    : 'bg-slate-950 border-emerald-500/35 text-white focus:border-emerald-400'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={handleCopyZReport}
+                className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 ${
+                  waCopied
+                    ? 'bg-emerald-600 border-emerald-500 text-white'
+                    : isLight
+                      ? 'bg-white hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+                      : 'bg-slate-900 hover:bg-slate-800 border-emerald-500/40 text-emerald-300'
+                }`}
+              >
+                {waCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{waCopied ? 'Teks Z-Report Tersalin' : 'Salin Laporan Z-Report'}</span>
+              </button>
+            </div>
+          </div>
+
           {/* Finance Integration Notice */}
           <div
             className={`p-3 rounded-xl border text-[11px] leading-relaxed ${
@@ -915,7 +1064,7 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
         </div>
 
         {/* Modal Footer Actions */}
-        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onClose}
@@ -941,7 +1090,7 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setIsBlindSubmitted(false)}
@@ -956,15 +1105,32 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
                 type="button"
                 disabled={isClosingShift}
                 onClick={handleConfirmClose}
-                className={`px-5 py-2.5 rounded-xl font-medium text-xs flex items-center gap-2 transition active:scale-[0.99] ${
+                className={`px-4 py-2.5 rounded-xl font-medium text-xs flex items-center gap-1.5 transition active:scale-[0.99] ${
                   isClosingShift
                     ? 'bg-slate-700/60 text-slate-400 border border-slate-600 cursor-not-allowed shadow-none'
-                    : 'bg-gradient-to-r from-cyan-600 via-indigo-600 to-emerald-600 hover:from-cyan-500 hover:to-emerald-500 text-white shadow-[0_0_15px_rgba(6,182,212,0.3)] cursor-pointer'
+                    : 'bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white shadow-md cursor-pointer'
                 }`}
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>{isClosingShift ? 'Menyimpan & Menutup Shift...' : 'Konfirmasi Tutup Shift (CLOSED) & Simpan Rekonsiliasi'}</span>
-                {!isClosingShift && <ArrowRight className="w-3.5 h-3.5" />}
+                <span>{isClosingShift ? 'Menyimpan...' : 'Simpan Tutup Shift'}</span>
+              </button>
+              <button
+                id="btn-confirm-close-shift-wa"
+                type="button"
+                disabled={isClosingShift}
+                onClick={() => executeConfirmClose(true)}
+                className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition active:scale-[0.99] ${
+                  isClosingShift
+                    ? 'bg-slate-700/60 text-slate-400 border border-slate-600 cursor-not-allowed shadow-none'
+                    : 'bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white shadow-[0_0_15px_rgba(16,185,129,0.3)] cursor-pointer'
+                }`}
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>
+                  {isClosingShift
+                    ? 'Menyimpan...'
+                    : 'Simpan Tutup Shift & Kirim Z-Report ke WA Owner'}
+                </span>
               </button>
             </div>
           )}

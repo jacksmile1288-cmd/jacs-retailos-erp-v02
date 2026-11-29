@@ -7,11 +7,17 @@ import { ServiceStylistMasterTab } from './ServiceStylistMasterTab';
 import { BuildingMaterialsMasterModule } from './BuildingMaterialsMasterModule';
 import { QuickBarcodeModal } from './QuickBarcodeModal';
 import { BarcodeLabelStudioModal } from './BarcodeLabelStudioModal';
+import { ShelfLabelPrintModal, ShelfLabelTemplateId } from '../inventory/ShelfLabelPrintModal';
 import { PromoPosterStudioModal } from '../executive/PromoPosterStudioModal';
 import { PromoCampaign } from '../../utils/promoEngine';
 import { SmartMigrationPanel, EvaluatedMigrationRow } from './SmartMigrationPanel';
 import { upsertProductToSupabase } from '../../services/supabaseSyncService';
-import { ShieldAlert, CheckCircle2, AlertTriangle, Trash2 } from 'lucide-react';
+import { ShieldAlert, CheckCircle2, AlertTriangle, Trash2, Printer, Tag } from 'lucide-react';
+import {
+  RBAC_POLICY_UPDATED_EVENT,
+  canViewCostAndMargin,
+  resolveRbacRole,
+} from '../../utils/rbacPermissions';
 import { FNB_PRODUCTS } from '../../data/fnbData';
 import {
   BARBERSHOP_SERVICE_SEEDS,
@@ -124,7 +130,26 @@ export const MasterDataModule: React.FC = () => {
     serviceStylists,
     isMasterCatalogWiped,
     customers,
+    currentUser,
+    activeUser,
+    isSuperAdminAuthenticated,
   } = useApp();
+
+  const [rbacRev, setRbacRev] = useState(0);
+  useEffect(() => {
+    const onPolicyUpdate = () => setRbacRev((r) => r + 1);
+    window.addEventListener(RBAC_POLICY_UPDATED_EVENT, onPolicyUpdate);
+    return () => window.removeEventListener(RBAC_POLICY_UPDATED_EVENT, onPolicyUpdate);
+  }, []);
+
+  const activeRbacRole = useMemo(
+    () => resolveRbacRole(currentUser || activeUser, isSuperAdminAuthenticated),
+    [currentUser, activeUser, isSuperAdminAuthenticated, rbacRev]
+  );
+  const canSeeHppAndMargin = useMemo(
+    () => canViewCostAndMargin(activeRbacRole),
+    [activeRbacRole, rbacRev]
+  );
 
   const [posterStudioCampaign, setPosterStudioCampaign] = useState<PromoCampaign | null>(null);
 
@@ -405,6 +430,11 @@ export const MasterDataModule: React.FC = () => {
   // State Modal Eksisting & Fashion Modals
   const [showQuickBarcode, setShowQuickBarcode] = useState(false);
   const [labelModalProduct, setLabelModalProduct] = useState<Product | null>(null);
+  const [selectedShelfProductIds, setSelectedShelfProductIds] = useState<string[]>([]);
+  const [isShelfLabelModalOpen, setIsShelfLabelModalOpen] = useState(false);
+  const [shelfLabelInitialTemplate, setShelfLabelInitialTemplate] =
+    useState<ShelfLabelTemplateId>('STANDARD_SHELF');
+  const [shelfLabelOverrideIds, setShelfLabelOverrideIds] = useState<string[] | null>(null);
   const [matrixModalProduct, setMatrixModalProduct] = useState<Product | null>(null);
   const [matrixDraftCells, setMatrixDraftCells] = useState<FashionVariantCell[]>([]);
   const [matrixBatchQty, setMatrixBatchQty] = useState<number>(5);
@@ -1204,7 +1234,52 @@ export const MasterDataModule: React.FC = () => {
               </select>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                id="btn-print-selected-shelf-labels"
+                onClick={() => {
+                  const ids =
+                    selectedShelfProductIds.length > 0
+                      ? selectedShelfProductIds
+                      : filteredProducts.slice(0, 12).map((p) => p.id);
+                  setShelfLabelOverrideIds(ids);
+                  setShelfLabelInitialTemplate('STANDARD_SHELF');
+                  setIsShelfLabelModalOpen(true);
+                }}
+                className={`px-3 py-1.5 font-medium text-xs tracking-wide rounded-lg transition-all cursor-pointer flex items-center gap-1.5 border ${
+                  isLight
+                    ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300'
+                    : 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border-indigo-500/40'
+                }`}
+                title="Cetak Label Harga Rak & Barcode (A4 / Stiker) untuk produk terpilih"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>
+                  Cetak Label Rak Terpilih
+                  {selectedShelfProductIds.length > 0 ? ` (${selectedShelfProductIds.length})` : ''}
+                </span>
+              </button>
+              <button
+                type="button"
+                id="btn-print-all-promo-labels"
+                onClick={() => {
+                  setShelfLabelOverrideIds(
+                    selectedShelfProductIds.length > 0 ? selectedShelfProductIds : null
+                  );
+                  setShelfLabelInitialTemplate('PROMO_STRIKE');
+                  setIsShelfLabelModalOpen(true);
+                }}
+                className={`px-3 py-1.5 font-medium text-xs tracking-wide rounded-lg transition-all cursor-pointer flex items-center gap-1.5 border ${
+                  isLight
+                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                    : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-500/40'
+                }`}
+                title="Cetak Label Harga Promo / Harga Coret (70mm x 40mm)"
+              >
+                <Tag className="w-3.5 h-3.5" />
+                <span>Cetak Semua Label Promo</span>
+              </button>
               <button
                 onClick={() => setShowQuickBarcode(true)}
                 className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-medium text-xs tracking-wide rounded-lg transition-all cursor-pointer"
@@ -1233,15 +1308,41 @@ export const MasterDataModule: React.FC = () => {
                     ? 'border-slate-200 bg-slate-100/80 text-slate-700'
                     : 'border-slate-800 bg-slate-900 text-slate-400'
                 }`}>
+                  <th className="p-3 w-9 text-center">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua produk untuk cetak label rak"
+                      checked={
+                        filteredProducts.length > 0 &&
+                        filteredProducts.every((fp) => selectedShelfProductIds.includes(fp.id))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedShelfProductIds(filteredProducts.map((fp) => fp.id));
+                        } else {
+                          setSelectedShelfProductIds([]);
+                        }
+                      }}
+                      className="rounded border-slate-400 cursor-pointer accent-cyan-500"
+                    />
+                  </th>
                   <th className="p-3 whitespace-nowrap font-medium">BARCODE / ID</th>
                   <th className="p-3 whitespace-nowrap font-medium">NO KATEGORI</th>
                   <th className="p-3 whitespace-nowrap font-medium">NAMA KATEGORI</th>
                   <th className="p-3 min-w-[200px] font-medium">NAMA PRODUK</th>
                   <th className="p-3 whitespace-nowrap font-medium">BRAND</th>
-                  <th className="p-3 text-right whitespace-nowrap font-medium">HPP</th>
-                  <th className="p-3 text-right whitespace-nowrap font-medium">RETAIL (+20%)</th>
-                  <th className="p-3 text-right whitespace-nowrap font-medium">MEMBER (+15%)</th>
-                  <th className="p-3 text-right whitespace-nowrap font-medium">GROSIR (+10%)</th>
+                  {canSeeHppAndMargin && (
+                    <th className="p-3 text-right whitespace-nowrap font-medium">HPP</th>
+                  )}
+                  <th className="p-3 text-right whitespace-nowrap font-medium">
+                    {canSeeHppAndMargin ? 'RETAIL (+20%)' : 'HARGA RETAIL'}
+                  </th>
+                  <th className="p-3 text-right whitespace-nowrap font-medium">
+                    {canSeeHppAndMargin ? 'MEMBER (+15%)' : 'HARGA MEMBER'}
+                  </th>
+                  <th className="p-3 text-right whitespace-nowrap font-medium">
+                    {canSeeHppAndMargin ? 'GROSIR (+10%)' : 'HARGA GROSIR'}
+                  </th>
                   <th className="p-3 text-center whitespace-nowrap font-medium">STOK</th>
                   <th className="p-3 text-center whitespace-nowrap font-medium">AKSI</th>
                 </tr>
@@ -1249,7 +1350,7 @@ export const MasterDataModule: React.FC = () => {
               <tbody>
                 {filteredProducts.length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="p-8 text-center text-slate-500 font-normal">
+                    <td colSpan={canSeeHppAndMargin ? 12 : 11} className="p-8 text-center text-slate-500 font-normal">
                       Tidak ada produk yang cocok dengan filter pencarian.
                     </td>
                   </tr>
@@ -1275,6 +1376,7 @@ export const MasterDataModule: React.FC = () => {
                       (cost > 0 ? Math.ceil((cost * 1.2) / 100) * 100 : 0);
                     const memberP = p.memberPrice ?? p.price_member ?? Math.round(sell * 0.95);
                     const wholesaleP = p.wholesalePrice ?? p.price_wholesale ?? Math.round(sell * 0.9);
+                    const isShelfSelected = selectedShelfProductIds.includes(p.id);
 
                     return (
                       <tr
@@ -1285,6 +1387,23 @@ export const MasterDataModule: React.FC = () => {
                             : 'border-slate-800/50 hover:bg-slate-800/40'
                         }`}
                       >
+                        {/* Checkbox Pilih Cetak Label Rak */}
+                        <td className="p-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`Pilih ${p.name} untuk cetak label`}
+                            checked={isShelfSelected}
+                            onChange={() => {
+                              setSelectedShelfProductIds((prev) =>
+                                prev.includes(p.id)
+                                  ? prev.filter((id) => id !== p.id)
+                                  : [...prev, p.id]
+                              );
+                            }}
+                            className="rounded border-slate-400 cursor-pointer accent-cyan-500"
+                          />
+                        </td>
+
                         {/* (1) BARCODE / ID */}
                         <td className="p-2.5 font-mono font-normal whitespace-nowrap">
                           {isEditing ? (
@@ -1390,25 +1509,27 @@ export const MasterDataModule: React.FC = () => {
                           )}
                         </td>
 
-                        {/* (6) HPP */}
-                        <td className={`p-2.5 text-right font-mono font-normal whitespace-nowrap ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                          {isEditing ? (
-                            <input
-                              type="number"
-                              value={editForm.costPrice ?? cost}
-                              onChange={(e) =>
-                                setEditForm({
-                                  ...editForm,
-                                  costPrice: Number(e.target.value),
-                                  cost_price: Number(e.target.value),
-                                })
-                              }
-                              className="bg-slate-950 border border-cyan-500 rounded px-2 py-1 text-xs w-24 text-right"
-                            />
-                          ) : (
-                            `Rp ${cost.toLocaleString('id-ID')}`
-                          )}
-                        </td>
+                        {/* (6) HPP — Disembunyikan untuk Kasir & Gudang (sesuai kebijakan RBAC) */}
+                        {canSeeHppAndMargin && (
+                          <td className={`p-2.5 text-right font-mono font-normal whitespace-nowrap ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                            {isEditing ? (
+                              <input
+                                type="number"
+                                value={editForm.costPrice ?? cost}
+                                onChange={(e) =>
+                                  setEditForm({
+                                    ...editForm,
+                                    costPrice: Number(e.target.value),
+                                    cost_price: Number(e.target.value),
+                                  })
+                                }
+                                className="bg-slate-950 border border-cyan-500 rounded px-2 py-1 text-xs w-24 text-right"
+                              />
+                            ) : (
+                              `Rp ${cost.toLocaleString('id-ID')}`
+                            )}
+                          </td>
+                        )}
 
                         {/* (7) RETAIL (+20%) */}
                         <td className={`p-2.5 text-right font-mono font-medium whitespace-nowrap ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
@@ -1487,7 +1608,11 @@ export const MasterDataModule: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setLabelModalProduct(p)}
+                                  onClick={() => {
+                                    setShelfLabelOverrideIds([p.id]);
+                                    setShelfLabelInitialTemplate('STANDARD_SHELF');
+                                    setIsShelfLabelModalOpen(true);
+                                  }}
                                   className={`px-2 py-1 font-medium rounded text-[10px] border cursor-pointer ${
                                     isLight
                                       ? 'bg-cyan-50 hover:bg-cyan-500 text-cyan-800 hover:text-white border-cyan-400/70'
@@ -3093,6 +3218,19 @@ export const MasterDataModule: React.FC = () => {
           isLight={theme === 'light'}
         />
       )}
+
+      {/* MODAL CETAK LABEL HARGA RAK & BARCODE A4 / STIKER (3 TEMPLATE) */}
+      <ShelfLabelPrintModal
+        isOpen={isShelfLabelModalOpen}
+        onClose={() => {
+          setIsShelfLabelModalOpen(false);
+          setShelfLabelOverrideIds(null);
+        }}
+        products={products}
+        initialSelectedProductIds={shelfLabelOverrideIds ?? selectedShelfProductIds}
+        initialTemplate={shelfLabelInitialTemplate}
+        isLight={theme === 'light'}
+      />
 
       {/* MODAL MATRIKS VARIAN FASHION (UKURAN × WARNA) */}
       {matrixModalProduct && (() => {

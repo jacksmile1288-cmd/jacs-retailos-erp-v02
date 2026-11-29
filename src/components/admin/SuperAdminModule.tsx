@@ -44,6 +44,16 @@ import {
   sanitizeTextValue,
 } from '../../utils/securityShield';
 import {
+  DEFAULT_SUPERVISOR_PIN,
+  RBAC_ROLE_LIST,
+  RBAC_ROLE_META,
+  SupervisorPolicyConfig,
+  canEditSuperAdminCloudAndOwnerPin,
+  loadSupervisorPolicy,
+  resolveRbacRole,
+  saveSupervisorPolicy,
+} from '../../utils/rbacPermissions';
+import {
   ShieldAlert,
   Lock,
   Unlock,
@@ -119,7 +129,18 @@ import {
   ShoppingBag,
   Boxes,
   FolderOpen,
+  Printer,
+  MessageCircle,
 } from 'lucide-react';
+import {
+  loadThermalPrintSettings,
+  saveThermalPrintSettings,
+} from '../../utils/printSettingsUtils';
+import {
+  loadWhatsAppSettings,
+  saveWhatsAppSettings,
+  normalizeIndonesianPhone,
+} from '../../utils/whatsappFormatter';
 import { JacSLogo } from '../common/JacSLogo';
 import {
   ActivePosType,
@@ -2301,10 +2322,77 @@ export const SuperAdminModule: React.FC = () => {
 
   const [mgmtAuthPinInput, setMgmtAuthPinInput] = useState<string>(() => managementAuthPin || '123456');
   const [showMgmtAuthPin, setShowMgmtAuthPin] = useState<boolean>(false);
+  const [supervisorPolicy, setSupervisorPolicy] = useState<SupervisorPolicyConfig>(() =>
+    loadSupervisorPolicy()
+  );
+  const [supervisorPinInput, setSupervisorPinInput] = useState<string>(
+    () => managementAuthPin || DEFAULT_SUPERVISOR_PIN
+  );
+  const [showSupervisorPin, setShowSupervisorPin] = useState<boolean>(false);
+
+  const activeAdminRbacRole = useMemo(
+    () => resolveRbacRole(currentUser || activeUser, isSuperAdminAuthenticated),
+    [currentUser, activeUser, isSuperAdminAuthenticated]
+  );
+  const canEditOwnerSecurityControls = canEditSuperAdminCloudAndOwnerPin(activeAdminRbacRole);
 
   useEffect(() => {
     setMgmtAuthPinInput(managementAuthPin || '123456');
+    setSupervisorPinInput(managementAuthPin || DEFAULT_SUPERVISOR_PIN);
   }, [managementAuthPin]);
+
+  const handleSaveSupervisorPin = () => {
+    if (!canEditOwnerSecurityControls) {
+      showToast('Akses ditolak: Hanya Owner yang dapat mengubah PIN Otorisasi Supervisor.', 'error');
+      return;
+    }
+    const cleaned = supervisorPinInput.replace(/\D/g, '').slice(0, 6);
+    if (cleaned.length < 4 || cleaned.length > 6) {
+      showToast('PIN Otorisasi Supervisor harus terdiri dari 4 hingga 6 digit angka.', 'error');
+      return;
+    }
+    const updated = saveSupervisorPolicy(
+      { newRawPin: cleaned },
+      currentUser?.name || activeUser?.name || 'Owner / SuperAdmin'
+    );
+    setSupervisorPolicy(updated);
+    if (cleaned.length === 6) {
+      updateManagementAuthPin(cleaned);
+    }
+    addAuditLog(
+      'RBAC_SUPERVISOR_PIN_UPDATED',
+      `PIN Otorisasi Supervisor Kasir (${cleaned.length} digit) diperbarui oleh ${currentUser?.name || 'Owner'}.`,
+      'WARNING'
+    );
+    showToast(`PIN Otorisasi Supervisor (${cleaned.length} digit) berhasil disimpan.`, 'success');
+  };
+
+  const handleToggleSupervisorPolicy = (
+    field:
+      | 'requirePinForRemoveItem'
+      | 'requirePinForManualDiscount'
+      | 'requirePinForVoidReceipt'
+      | 'requirePinForOpenDrawer'
+      | 'hideHppForWarehouse',
+    label: string
+  ) => {
+    if (!canEditOwnerSecurityControls) {
+      showToast('Akses ditolak: Hanya Owner yang dapat mengubah kebijakan keamanan RBAC.', 'error');
+      return;
+    }
+    const nextValue = !supervisorPolicy[field];
+    const updated = saveSupervisorPolicy(
+      { [field]: nextValue },
+      currentUser?.name || activeUser?.name || 'Owner / SuperAdmin'
+    );
+    setSupervisorPolicy(updated);
+    addAuditLog(
+      'RBAC_POLICY_TOGGLED',
+      `Kebijakan RBAC "${label}" diubah menjadi ${nextValue ? 'AKTIF (Wajib)' : 'NONAKTIF'} oleh ${currentUser?.name || 'Owner'}.`,
+      'INFO'
+    );
+    showToast(`${label}: ${nextValue ? 'AKTIF' : 'NONAKTIF'}`, 'success');
+  };
 
   // Remote Sync & Remote Maintenance Hub State
   const [isRemoteSyncing, setIsRemoteSyncing] = useState(false);
@@ -3048,8 +3136,28 @@ export const SuperAdminModule: React.FC = () => {
                   effectiveTopology
                 );
 
+                const effectiveThermalWidth =
+                  profileForm.thermalPaperWidth === '58mm' || profileForm.thermalPaperWidth === '80mm'
+                    ? profileForm.thermalPaperWidth
+                    : loadThermalPrintSettings(businessProfile).paperWidth;
+                const effectiveAutoPrint =
+                  typeof profileForm.autoPrintReceiptAfterSale === 'boolean'
+                    ? profileForm.autoPrintReceiptAfterSale
+                    : loadThermalPrintSettings(businessProfile).autoPrintAfterSale;
+                const effectiveOwnerWhatsapp = clean(
+                  profileForm.ownerWhatsapp ?? loadWhatsAppSettings(businessProfile).ownerWhatsapp
+                );
+                const effectiveShowAutoWaReceipt =
+                  typeof profileForm.showAutoWhatsAppReceiptButton === 'boolean'
+                    ? profileForm.showAutoWhatsAppReceiptButton
+                    : loadWhatsAppSettings(businessProfile).showAutoWhatsAppReceiptButton;
+
                 const finalProfile: BusinessEntityProfile = normalizeBusinessProfileDomain({
                   ...cleanedProfile,
+                  thermalPaperWidth: effectiveThermalWidth,
+                  autoPrintReceiptAfterSale: effectiveAutoPrint,
+                  ownerWhatsapp: effectiveOwnerWhatsapp,
+                  showAutoWhatsAppReceiptButton: effectiveShowAutoWaReceipt,
                   operationalTopology: effectiveTopology,
                   posUnitCount: effectiveUnits,
                   cashiers: effectiveUnits,
@@ -3058,7 +3166,15 @@ export const SuperAdminModule: React.FC = () => {
                   updatedAt: Date.now(),
                 });
 
-                // Simpan secara atomik & sinkron langsung ke Single Source of Truth (AppContext + localStorage)
+                // Simpan secara atomik & sinkron langsung ke Single Source of Truth (AppContext + localStorage + Snapshot Cloud)
+                saveThermalPrintSettings({
+                  paperWidth: effectiveThermalWidth,
+                  autoPrintAfterSale: effectiveAutoPrint,
+                });
+                saveWhatsAppSettings({
+                  ownerWhatsapp: effectiveOwnerWhatsapp,
+                  showAutoWhatsAppReceiptButton: effectiveShowAutoWaReceipt,
+                });
                 setProfileForm(finalProfile);
                 updateBusinessProfile(finalProfile, { silent: true });
 
@@ -4125,6 +4241,233 @@ export const SuperAdminModule: React.FC = () => {
                     }`}
                   />
                 </div>
+
+                {/* Pengaturan Default Printer Struk Thermal POS (58mm / 80mm & Auto-Print) */}
+                <div
+                  className={`sm:col-span-2 p-4 rounded-xl border space-y-3 ${
+                    isLight
+                      ? 'bg-cyan-50/60 border-cyan-200'
+                      : 'bg-[#0d1117] border-cyan-500/30'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Printer className="w-4 h-4 text-cyan-500" />
+                      <span className={`text-xs font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                        Pengaturan Default Printer Struk Thermal POS
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-500 border border-cyan-500/30">
+                      Tersimpan di localStorage &amp; Snapshot Cloud
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {/* Default Paper Width */}
+                    <div className="space-y-1.5">
+                      <label className={`block text-[11px] font-semibold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                        Lebar Kertas Printer Kasir Default:
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(['58mm', '80mm'] as const).map((widthOpt) => {
+                          const currentWidth =
+                            profileForm.thermalPaperWidth ||
+                            loadThermalPrintSettings(businessProfile).paperWidth;
+                          const selected = currentWidth === widthOpt;
+                          return (
+                            <button
+                              key={widthOpt}
+                              type="button"
+                              id={`btn-superadmin-paper-${widthOpt}`}
+                              onClick={() => {
+                                setProfileForm((prev) => ({ ...prev, thermalPaperWidth: widthOpt }));
+                                saveThermalPrintSettings({ paperWidth: widthOpt });
+                              }}
+                              className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                                selected
+                                  ? 'bg-cyan-600 text-white border-cyan-500 shadow-sm'
+                                  : isLight
+                                    ? 'bg-white border-slate-300 text-slate-700 hover:border-cyan-400'
+                                    : 'bg-[#161b22] border-slate-700 text-slate-300 hover:border-cyan-500/50'
+                              }`}
+                            >
+                              <div className="font-mono font-bold text-xs">{widthOpt}</div>
+                              <div className={`text-[10px] ${selected ? 'text-cyan-100' : 'text-slate-400'}`}>
+                                {widthOpt === '58mm' ? '32 kar/baris (Mini)' : '48 kar/baris (Desktop)'}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Auto-Print Toggle */}
+                    <div className="space-y-1.5">
+                      <label className={`block text-[11px] font-semibold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                        Otomatis Buka Dialog Print Setelah Transaksi:
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {[
+                          { value: true, label: 'Aktif', sub: 'Auto-Print otomatis' },
+                          { value: false, label: 'Nonaktif', sub: 'Cetak manual klik' },
+                        ].map((opt) => {
+                          const currentAuto =
+                            typeof profileForm.autoPrintReceiptAfterSale === 'boolean'
+                              ? profileForm.autoPrintReceiptAfterSale
+                              : loadThermalPrintSettings(businessProfile).autoPrintAfterSale;
+                          const selected = currentAuto === opt.value;
+                          return (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              id={`btn-superadmin-autoprint-${opt.value ? 'on' : 'off'}`}
+                              onClick={() => {
+                                setProfileForm((prev) => ({
+                                  ...prev,
+                                  autoPrintReceiptAfterSale: opt.value,
+                                }));
+                                saveThermalPrintSettings({ autoPrintAfterSale: opt.value });
+                              }}
+                              className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                                selected
+                                  ? opt.value
+                                    ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                                    : 'bg-slate-700 text-white border-slate-600 shadow-sm'
+                                  : isLight
+                                    ? 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'
+                                    : 'bg-[#161b22] border-slate-700 text-slate-300 hover:border-slate-500'
+                              }`}
+                            >
+                              <div className="font-bold text-xs">{opt.label}</div>
+                              <div className={`text-[10px] ${selected ? 'text-white/80' : 'text-slate-400'}`}>
+                                {opt.sub}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Pengaturan WhatsApp Struk Digital & Z-Report Owner */}
+                <div
+                  className={`sm:col-span-2 p-4 rounded-xl border space-y-3 ${
+                    isLight
+                      ? 'bg-emerald-50/70 border-emerald-200'
+                      : 'bg-[#0d1117] border-emerald-500/30'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <MessageCircle className="w-4 h-4 text-emerald-500" />
+                      <span className={`text-xs font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                        Pengaturan WhatsApp Struk Digital &amp; Z-Report Owner
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                      Sinkron localStorage &amp; Cloud Snapshot
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {/* Nomor WhatsApp Owner (Penerima Z-Report) */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="input-superadmin-owner-whatsapp"
+                          className={`block text-[11px] font-semibold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}
+                        >
+                          Nomor WhatsApp Owner (Penerima Z-Report):
+                        </label>
+                        {(() => {
+                          const normalized = normalizeIndonesianPhone(
+                            profileForm.ownerWhatsapp ??
+                              loadWhatsAppSettings(businessProfile).ownerWhatsapp
+                          );
+                          return normalized ? (
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                              +{normalized}
+                            </span>
+                          ) : null;
+                        })()}
+                      </div>
+                      <input
+                        id="input-superadmin-owner-whatsapp"
+                        type="tel"
+                        value={
+                          profileForm.ownerWhatsapp ??
+                          loadWhatsAppSettings(businessProfile).ownerWhatsapp ??
+                          ''
+                        }
+                        onChange={(e) => {
+                          const nextVal = formatPhone(e.target.value);
+                          setProfileForm((prev) => ({
+                            ...prev,
+                            ownerWhatsapp: nextVal,
+                          }));
+                          saveWhatsAppSettings({ ownerWhatsapp: nextVal });
+                        }}
+                        placeholder="0812-3456-7890 atau 6281234567890"
+                        className={`w-full px-3 py-2.5 rounded-xl border text-xs font-mono outline-none transition ${
+                          isLight
+                            ? 'bg-white border-emerald-300 text-slate-900 focus:border-emerald-500'
+                            : 'bg-[#161b22] border-emerald-500/35 text-white focus:border-emerald-400'
+                        }`}
+                      />
+                      <p className={`text-[10px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                        Otomatis menjadi tujuan utama saat kasir menekan &ldquo;Kirim Z-Report ke WA Owner&rdquo; saat tutup shift.
+                      </p>
+                    </div>
+
+                    {/* Toggle Tampilkan Tombol Struk WA Otomatis di Layar Sukses POS */}
+                    <div className="space-y-1.5">
+                      <label className={`block text-[11px] font-semibold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                        Tampilkan Tombol Struk WA Otomatis di Layar Sukses POS:
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {[
+                          { value: true, label: 'Aktif (Tampil)', sub: 'Panel WA langsung muncul' },
+                          { value: false, label: 'Ringkas', sub: 'Tampil saat diklik kasir' },
+                        ].map((opt) => {
+                          const currentAutoWa =
+                            typeof profileForm.showAutoWhatsAppReceiptButton === 'boolean'
+                              ? profileForm.showAutoWhatsAppReceiptButton
+                              : loadWhatsAppSettings(businessProfile).showAutoWhatsAppReceiptButton;
+                          const selected = currentAutoWa === opt.value;
+                          return (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              id={`btn-superadmin-autowa-${opt.value ? 'on' : 'off'}`}
+                              onClick={() => {
+                                setProfileForm((prev) => ({
+                                  ...prev,
+                                  showAutoWhatsAppReceiptButton: opt.value,
+                                }));
+                                saveWhatsAppSettings({ showAutoWhatsAppReceiptButton: opt.value });
+                              }}
+                              className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                                selected
+                                  ? opt.value
+                                    ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                                    : 'bg-slate-700 text-white border-slate-600 shadow-sm'
+                                  : isLight
+                                    ? 'bg-white border-slate-300 text-slate-700 hover:border-emerald-400'
+                                    : 'bg-[#161b22] border-slate-700 text-slate-300 hover:border-emerald-500/50'
+                              }`}
+                            >
+                              <div className="font-bold text-xs">{opt.label}</div>
+                              <div className={`text-[10px] ${selected ? 'text-white/85' : 'text-slate-400'}`}>
+                                {opt.sub}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div className={`flex flex-wrap items-center gap-3 pt-3 border-t ${isLight ? 'border-slate-200' : 'border-gray-700/50'}`}>
@@ -4173,9 +4516,32 @@ export const SuperAdminModule: React.FC = () => {
                   ? 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.18)] hover:border-cyan-500 hover:shadow-[0_0_22px_rgba(6,182,212,0.32)]'
                   : 'bg-[#161b22] border-cyan-500/35 shadow-[0_0_16px_rgba(6,182,212,0.08)] hover:border-cyan-400/60 hover:shadow-[0_0_20px_rgba(6,182,212,0.16)]'
               }`}>
-                <div className={`flex items-center gap-2 pb-2 border-b ${isLight ? 'border-slate-200' : 'border-gray-700/50'}`}>
-                  <Sparkles className="w-4 h-4 text-amber-400" />
-                  <h4 className="font-medium text-xs tracking-wide">Live Preview Kop Struk POS</h4>
+                <div className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${isLight ? 'border-slate-200' : 'border-gray-700/50'}`}>
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-amber-400" />
+                    <h4 className="font-medium text-xs tracking-wide">Live Preview Kop Struk POS</h4>
+                  </div>
+                  <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-500 border border-cyan-500/30 font-bold">
+                      {profileForm.thermalPaperWidth || loadThermalPrintSettings(businessProfile).paperWidth}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded border font-bold ${
+                        (typeof profileForm.autoPrintReceiptAfterSale === 'boolean'
+                          ? profileForm.autoPrintReceiptAfterSale
+                          : loadThermalPrintSettings(businessProfile).autoPrintAfterSale)
+                          ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
+                          : 'bg-slate-500/15 text-slate-400 border-slate-500/30'
+                      }`}
+                    >
+                      Auto-Print:{' '}
+                      {(typeof profileForm.autoPrintReceiptAfterSale === 'boolean'
+                        ? profileForm.autoPrintReceiptAfterSale
+                        : loadThermalPrintSettings(businessProfile).autoPrintAfterSale)
+                        ? 'AKTIF'
+                        : 'OFF'}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="bg-white text-slate-900 rounded-xl p-4 font-mono text-[11px] shadow-inner border border-slate-300 space-y-2">
@@ -5195,11 +5561,203 @@ export const SuperAdminModule: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => updateManagementAuthPin(mgmtAuthPinInput)}
-                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs cursor-pointer transition whitespace-nowrap"
+                  disabled={!canEditOwnerSecurityControls}
+                  onClick={() => {
+                    if (!canEditOwnerSecurityControls) return;
+                    const cleaned = mgmtAuthPinInput.replace(/\D/g, '').slice(0, 6);
+                    if (cleaned.length >= 4) {
+                      const updated = saveSupervisorPolicy(
+                        { newRawPin: cleaned },
+                        currentUser?.name || 'Owner / SuperAdmin'
+                      );
+                      setSupervisorPolicy(updated);
+                    }
+                    updateManagementAuthPin(mgmtAuthPinInput);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-semibold text-xs cursor-pointer transition whitespace-nowrap"
                 >
                   Simpan PIN 6 Digit
                 </button>
+              </div>
+            </div>
+          </div>
+
+          {/* PANEL: KONTROL AKSES PERAN (RBAC) & PIN OTORISASI SUPERVISOR KASIR */}
+          <div
+            id="panel-rbac-supervisor-pin-policy"
+            className={`p-6 rounded-2xl border space-y-5 transition-all duration-200 ${
+              isLight
+                ? 'bg-white border-cyan-500/60 shadow-[0_0_16px_rgba(6,182,212,0.12)]'
+                : 'bg-[#161b22] border-cyan-500/35 shadow-[0_0_16px_rgba(6,182,212,0.08)]'
+            }`}
+          >
+            <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/35 text-cyan-500 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className={`font-semibold text-base tracking-wide ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                      PIN Otorisasi Supervisor Kasir &amp; Kebijakan RBAC
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-500 border border-cyan-500/30">
+                      ANTI-FRAUD POS
+                    </span>
+                  </div>
+                  <p className={`text-xs font-normal mt-0.5 leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                    Atur PIN 4–6 digit untuk otorisasi aksi sensitif Kasir (Void Nota, Hapus Item Keranjang, Diskon Manual, dan Buka Laci Kas). Owner &amp; Manajer tetap bisa mengeksekusi langsung dan semua aksi tercatat permanen di Audit Trail.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="relative">
+                  <input
+                    id="input-supervisor-cashier-pin"
+                    type={showSupervisorPin ? 'text' : 'password'}
+                    inputMode="numeric"
+                    maxLength={6}
+                    disabled={!canEditOwnerSecurityControls}
+                    value={supervisorPinInput}
+                    onChange={(e) => {
+                      const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 6);
+                      setSupervisorPinInput(digitsOnly);
+                    }}
+                    placeholder="123456"
+                    className={`w-40 pl-3 pr-9 py-2 rounded-xl border font-mono font-bold text-sm tracking-[0.25em] outline-none disabled:opacity-50 ${
+                      isLight
+                        ? 'bg-slate-50 border-cyan-400 text-slate-900'
+                        : 'bg-[#0d1117] border-cyan-500/50 text-cyan-300'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSupervisorPin((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-cyan-400 cursor-pointer"
+                    aria-label="Tampilkan atau sembunyikan PIN Supervisor"
+                  >
+                    {showSupervisorPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  id="btn-save-supervisor-cashier-pin"
+                  disabled={!canEditOwnerSecurityControls}
+                  onClick={handleSaveSupervisorPin}
+                  className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-slate-950 font-semibold text-xs cursor-pointer transition whitespace-nowrap"
+                >
+                  Simpan PIN Supervisor
+                </button>
+              </div>
+            </div>
+
+            {!canEditOwnerSecurityControls && (
+              <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-500 text-xs font-medium flex items-center gap-2">
+                <Lock className="w-4 h-4 shrink-0" />
+                <span>Pengubahan PIN Owner &amp; Kebijakan RBAC dikunci khusus untuk peran OWNER.</span>
+              </div>
+            )}
+
+            {/* Policy Toggle Switches */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                {
+                  key: 'requirePinForRemoveItem' as const,
+                  label: 'Wajib PIN untuk Hapus Item Keranjang',
+                  desc: 'Kasir wajib meminta PIN Supervisor setiap menghapus item yang sudah di-scan.',
+                },
+                {
+                  key: 'requirePinForManualDiscount' as const,
+                  label: 'Wajib PIN untuk Diskon Manual',
+                  desc: 'Pemberian diskon manual / ubah harga jual > 0% di POS wajib otorisasi PIN.',
+                },
+                {
+                  key: 'requirePinForVoidReceipt' as const,
+                  label: 'Wajib PIN untuk Void Nota',
+                  desc: 'Pembatalan keranjang aktif maupun void struk transaksi selesai wajib PIN.',
+                },
+                {
+                  key: 'requirePinForOpenDrawer' as const,
+                  label: 'Wajib PIN untuk Buka Laci Kas Tanpa Transaksi',
+                  desc: 'Tombol Open Cash Drawer manual di luar pembayaran tunai wajib PIN Supervisor.',
+                },
+                {
+                  key: 'hideHppForWarehouse' as const,
+                  label: 'Sembunyikan Kolom HPP & Margin untuk Admin Gudang',
+                  desc: 'Admin Gudang (WAREHOUSE) hanya melihat stok & harga jual tanpa HPP/valuasi rupiah.',
+                },
+              ].map((item) => {
+                const enabled = supervisorPolicy[item.key];
+                return (
+                  <div
+                    key={item.key}
+                    className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+                      isLight
+                        ? 'bg-slate-50 border-slate-200'
+                        : 'bg-[#0d1117] border-slate-800'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className={`text-xs font-semibold ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>
+                        {item.label}
+                      </div>
+                      <div className={`text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                        {item.desc}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={enabled}
+                      disabled={!canEditOwnerSecurityControls}
+                      onClick={() => handleToggleSupervisorPolicy(item.key, item.label)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-40 ${
+                        enabled ? 'bg-emerald-500' : isLight ? 'bg-slate-300' : 'bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                          enabled ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* 4-Tier RBAC Matrix Summary */}
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 mb-2.5">
+                Matriks 4 Tingkat Peran Standar (RBAC Aktif)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {RBAC_ROLE_LIST.map((rKey) => {
+                  const meta = RBAC_ROLE_META[rKey];
+                  return (
+                    <div
+                      key={rKey}
+                      className={`p-3 rounded-xl border space-y-1.5 ${
+                        isLight
+                          ? 'bg-slate-50 border-slate-200'
+                          : 'bg-[#0d1117] border-slate-800'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                          isLight ? meta.badgeLight : meta.badgeDark
+                        }`}
+                      >
+                        {meta.shortLabel}
+                      </span>
+                      <div className="text-xs font-bold">{meta.label}</div>
+                      <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug">
+                        {meta.description}
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

@@ -498,15 +498,20 @@ html.light ::-webkit-scrollbar-thumb:hover {
   background: #94A3B8;
 }
 
-/* Print Styles for POS Receipts */
+/* Print Styles for POS Receipts & Shelf Labels */
+.jacs-print-only-portal {
+  display: none;
+}
+
 @media print {
-  body * {
+  body:not([data-jacs-print-mode]) * {
     visibility: hidden;
   }
-  #printable-receipt, #printable-receipt * {
+  body:not([data-jacs-print-mode]) #printable-receipt,
+  body:not([data-jacs-print-mode]) #printable-receipt * {
     visibility: visible;
   }
-  #printable-receipt {
+  body:not([data-jacs-print-mode]) #printable-receipt {
     position: absolute;
     left: 0;
     top: 0;
@@ -515,15 +520,88 @@ html.light ::-webkit-scrollbar-thumb:hover {
     background: white !important;
     color: black !important;
   }
-  #printable-receipt.receipt-58mm {
+  body:not([data-jacs-print-mode]) #printable-receipt.receipt-58mm {
     width: 58mm !important;
     max-width: 58mm !important;
     font-size: 10px !important;
   }
-  #printable-receipt.receipt-80mm {
+  body:not([data-jacs-print-mode]) #printable-receipt.receipt-80mm {
     width: 80mm !important;
     max-width: 80mm !important;
     font-size: 11px !important;
+  }
+
+  /* Scoped Thermal Receipt Print Mode (58mm & 80mm — Zero Margin, Sharp Monospace) */
+  body[data-jacs-print-mode="thermal-58mm"] #root,
+  body[data-jacs-print-mode="thermal-80mm"] #root,
+  body[data-jacs-print-mode="shelf-a4"] #root {
+    display: none !important;
+  }
+
+  body[data-jacs-print-mode="thermal-58mm"] #jacs-thermal-print-portal,
+  body[data-jacs-print-mode="thermal-80mm"] #jacs-thermal-print-portal {
+    display: block !important;
+    position: static !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: 'Courier New', 'JetBrains Mono', Courier, monospace !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body[data-jacs-print-mode="thermal-58mm"] #jacs-thermal-print-portal .jacs-thermal-sheet {
+    width: 58mm !important;
+    max-width: 58mm !important;
+    margin: 0 !important;
+    padding: 2mm 2.2mm 4mm 2.2mm !important;
+    font-size: 9.5px !important;
+    line-height: 1.28 !important;
+    color: #000000 !important;
+    background: #ffffff !important;
+    box-sizing: border-box !important;
+  }
+
+  body[data-jacs-print-mode="thermal-80mm"] #jacs-thermal-print-portal .jacs-thermal-sheet {
+    width: 80mm !important;
+    max-width: 80mm !important;
+    margin: 0 !important;
+    padding: 2.5mm 3mm 5mm 3mm !important;
+    font-size: 11px !important;
+    line-height: 1.32 !important;
+    color: #000000 !important;
+    background: #ffffff !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Scoped A4 Shelf Label & Barcode Sticker Print Mode */
+  body[data-jacs-print-mode="shelf-a4"] #jacs-shelf-label-print-portal {
+    display: block !important;
+    position: static !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body[data-jacs-print-mode="shelf-a4"] .jacs-label-page {
+    width: 198mm !important;
+    margin: 0 auto !important;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  body[data-jacs-print-mode="shelf-a4"] .jacs-label-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  body[data-jacs-print-mode="shelf-a4"] .jacs-label-card {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 }
 

@@ -14,7 +14,14 @@ import { AutoPoSummaryModal } from '../purchasing/AutoPoSummaryModal';
 import { GoodsReceiptModal } from '../purchasing/GoodsReceiptModal';
 import { StockAlertTab } from './StockAlertTab';
 import { StockOpnameModal } from './StockOpnameModal';
+import { ShelfLabelPrintModal, ShelfLabelTemplateId } from '../inventory/ShelfLabelPrintModal';
 import { SearchableProductCombobox } from '../common/SearchableProductCombobox';
+import {
+  RBAC_POLICY_UPDATED_EVENT,
+  canViewCostAndMargin,
+  canViewWarehouseAssetValue,
+  resolveRbacRole,
+} from '../../utils/rbacPermissions';
 import {
   Boxes,
   AlertTriangle,
@@ -33,6 +40,8 @@ import {
   CheckCircle2,
   Truck,
   Scale,
+  Printer,
+  Tag,
 } from 'lucide-react';
 
 export const WarehouseModule: React.FC = () => {
@@ -56,6 +65,8 @@ export const WarehouseModule: React.FC = () => {
     setActiveNeonCard,
     badStockItems,
     activeUser,
+    currentUser,
+    isSuperAdminAuthenticated,
     showToast,
     businessDomainConfig,
     activeSector,
@@ -73,6 +84,26 @@ export const WarehouseModule: React.FC = () => {
 
   const { recordAudit } = useAudit();
 
+  const [rbacRev, setRbacRev] = useState(0);
+  useEffect(() => {
+    const onPolicyUpdate = () => setRbacRev((r) => r + 1);
+    window.addEventListener(RBAC_POLICY_UPDATED_EVENT, onPolicyUpdate);
+    return () => window.removeEventListener(RBAC_POLICY_UPDATED_EVENT, onPolicyUpdate);
+  }, []);
+
+  const activeRbacRole = useMemo(
+    () => resolveRbacRole(currentUser || activeUser, isSuperAdminAuthenticated),
+    [currentUser, activeUser, isSuperAdminAuthenticated, rbacRev]
+  );
+  const canSeeAssetValuation = useMemo(
+    () => canViewWarehouseAssetValue(activeRbacRole),
+    [activeRbacRole, rbacRev]
+  );
+  const canSeeCostPrice = useMemo(
+    () => canViewCostAndMargin(activeRbacRole),
+    [activeRbacRole, rbacRev]
+  );
+
   const isLight = theme === 'light';
   const isEn = language === 'en';
   const isBuildingBulkActive = isBuilding;
@@ -89,6 +120,9 @@ export const WarehouseModule: React.FC = () => {
   void isService;
   void isRetail;
   const [doStatusFilter, setDoStatusFilter] = useState<'ALL' | BuildingDeliveryStatus>('ALL');
+  const [isShelfLabelModalOpen, setIsShelfLabelModalOpen] = useState(false);
+  const [shelfLabelTemplate, setShelfLabelTemplate] =
+    useState<ShelfLabelTemplateId>('STANDARD_SHELF');
   const [shrinkProductId, setShrinkProductId] = useState<string>('MAT-PASIR-01');
   const [shrinkQtyInput, setShrinkQtyInput] = useState<string>('0.5');
   const [shrinkReason, setShrinkReason] = useState<string>('Susut penguapan air & tercecer saat pemuatan curah');
@@ -592,10 +626,20 @@ export const WarehouseModule: React.FC = () => {
     },
     {
       id: 'po-value',
-      title: isEn ? 'PO & Active PR Value' : 'Nilai PO & PR Berjalan',
-      shortTitle: isEn ? 'PO & PR' : 'Nilai PO & PR',
-      value: `Rp ${totalPoValue.toLocaleString('id-ID')}`,
-      sub: `${activePendingPOs.length} PO Terbit • ${activePRCount} PR Pending`,
+      title: canSeeAssetValuation
+        ? isEn
+          ? 'PO & Active PR Value'
+          : 'Nilai PO & PR Berjalan'
+        : isEn
+        ? 'Active PO & PR Orders'
+        : 'Antrean PO & PR Aktif',
+      shortTitle: canSeeAssetValuation ? (isEn ? 'PO & PR' : 'Nilai PO & PR') : 'PO & PR',
+      value: canSeeAssetValuation
+        ? `Rp ${totalPoValue.toLocaleString('id-ID')}`
+        : `${activePendingPOs.length} PO • ${activePRCount} PR`,
+      sub: canSeeAssetValuation
+        ? `${activePendingPOs.length} PO Terbit • ${activePRCount} PR Pending`
+        : 'Valuasi Rupiah disembunyikan (Kebijakan RBAC)',
       colorHex: '#8b5cf6',
       icon: ShoppingBag,
     },
@@ -670,6 +714,42 @@ export const WarehouseModule: React.FC = () => {
                 {selectedWarehouseCard.shortTitle || selectedWarehouseCard.title}
               </span>
             </div>
+
+            <button
+              id="btn-warehouse-print-shelf-labels"
+              type="button"
+              onClick={() => {
+                setShelfLabelTemplate('STANDARD_SHELF');
+                setIsShelfLabelModalOpen(true);
+              }}
+              className={`flex items-center gap-1.5 text-sm font-medium px-3.5 py-2 rounded-xl transition-all duration-200 cursor-pointer active:scale-[0.99] border ${
+                isLight
+                  ? 'bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-800'
+                  : 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border-indigo-500/40'
+              }`}
+              title="Cetak Label Harga Rak & Barcode Produk (A4 / Stiker)"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Cetak Label Rak</span>
+            </button>
+
+            <button
+              id="btn-warehouse-print-promo-labels"
+              type="button"
+              onClick={() => {
+                setShelfLabelTemplate('PROMO_STRIKE');
+                setIsShelfLabelModalOpen(true);
+              }}
+              className={`flex items-center gap-1.5 text-sm font-medium px-3.5 py-2 rounded-xl transition-all duration-200 cursor-pointer active:scale-[0.99] border ${
+                isLight
+                  ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
+                  : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-500/40'
+              }`}
+              title="Cetak Semua Label Promo / Harga Coret"
+            >
+              <Tag className="w-4 h-4" />
+              <span>Label Promo</span>
+            </button>
 
             <button
               id="btn-open-stock-opname"
@@ -1404,7 +1484,9 @@ export const WarehouseModule: React.FC = () => {
                         <th className="py-2 px-3">Material Curah</th>
                         <th className="py-2 px-3 text-right">Sistem → Fisik</th>
                         <th className="py-2 px-3 text-right">Susut</th>
-                        <th className="py-2 px-3 text-right">Nilai HPP Loss</th>
+                        {canSeeCostPrice && (
+                          <th className="py-2 px-3 text-right">Nilai HPP Loss</th>
+                        )}
                         <th className="py-2 px-3">Catatan</th>
                       </tr>
                     </thead>
@@ -1421,9 +1503,11 @@ export const WarehouseModule: React.FC = () => {
                           <td className="py-2 px-3 text-right font-mono font-bold text-rose-500">
                             -{log.shrinkageQty} {log.unit}
                           </td>
-                          <td className="py-2 px-3 text-right font-mono text-amber-600 dark:text-amber-400">
-                            Rp {log.costValueLoss.toLocaleString('id-ID')}
-                          </td>
+                          {canSeeCostPrice && (
+                            <td className="py-2 px-3 text-right font-mono text-amber-600 dark:text-amber-400">
+                              Rp {log.costValueLoss.toLocaleString('id-ID')}
+                            </td>
+                          )}
                           <td className="py-2 px-3 text-slate-500 truncate max-w-[220px]">{log.reason}</td>
                         </tr>
                       ))}
@@ -2437,6 +2521,15 @@ export const WarehouseModule: React.FC = () => {
           setIsGrModalOpen(false);
           setSelectedPoForGr(null);
         }}
+        isLight={isLight}
+      />
+
+      {/* Modal: Cetak Label Harga Rak & Barcode Produk (A4 / Stiker) */}
+      <ShelfLabelPrintModal
+        isOpen={isShelfLabelModalOpen}
+        onClose={() => setIsShelfLabelModalOpen(false)}
+        products={domainProducts.length > 0 ? domainProducts : products}
+        initialTemplate={shelfLabelTemplate}
         isLight={isLight}
       />
     </div>

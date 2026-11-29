@@ -887,6 +887,19 @@ export interface CashierShift {
   startingCash?: number;
   expectedCash?: number;
   actualCash?: number;
+  zReportSnapshot?: {
+    successReceiptCount: number;
+    voidReceiptCount: number;
+    totalItemsSold: number;
+    totalRevenue: number;
+    cashSales: number;
+    qrisSales: number;
+    transferSales: number;
+    tempoSales: number;
+    supervisorAuthCount?: number;
+    ownerWaNumber?: string;
+    sentToOwnerWaAt?: string;
+  };
 }
 
 export type PurchaseOrderStatus =
@@ -1668,6 +1681,8 @@ export interface BusinessDomainConfig {
   activeStationCount?: number; // Jumlah Loket / PC Kasir Aktif (1..10)
 }
 
+export type ThermalPaperWidth = '58mm' | '80mm';
+
 export interface BusinessEntityProfile {
   name: string;
   businessName?: string;
@@ -1689,6 +1704,12 @@ export interface BusinessEntityProfile {
   website?: string;
   headerNote?: string;
   footerNote?: string;
+  // Pengaturan Default Printer Struk Thermal POS (Tersimpan di localStorage & Snapshot Cloud)
+  thermalPaperWidth?: ThermalPaperWidth;
+  autoPrintReceiptAfterSale?: boolean;
+  // Pengaturan WhatsApp Owner & Struk Digital POS
+  ownerWhatsapp?: string;
+  showAutoWhatsAppReceiptButton?: boolean;
   isConfigured: boolean;
   // Central Business Domain & Mechanism Configuration
   domainConfig?: BusinessDomainConfig;

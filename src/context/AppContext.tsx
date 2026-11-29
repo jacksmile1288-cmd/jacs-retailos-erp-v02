@@ -2,6 +2,8 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { useAudit } from '../audit';
 import { createSignedBackupEnvelope, sanitizeTextValue } from '../utils/securityShield';
 import { getTranslatedText } from '../utils/translations';
+import { saveThermalPrintSettings } from '../utils/printSettingsUtils';
+import { saveWhatsAppSettings } from '../utils/whatsappFormatter';
 import {
   DEFAULT_CASH_SHORTAGE_TOLERANCE_LIMIT,
   enqueueLivePayrollAdjustment,
@@ -713,9 +715,11 @@ export interface AppContextType {
           terminalId?: string;
           terminalName?: string;
           notes?: string;
+          zReportSnapshot?: CashierShift['zReportSnapshot'];
         },
     notes?: string,
-    denominationBreakdown?: Record<string, number>
+    denominationBreakdown?: Record<string, number>,
+    zReportSnapshotArg?: CashierShift['zReportSnapshot']
   ) => CashierShift & { success?: boolean; shift?: CashierShift };
   recordShiftExpense: (amount: number, reason: string, category?: string) => void;
 
@@ -5564,6 +5568,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ...profile,
               companyName: profile.name || profile.businessName || profile.companyName || prev.companyName,
             });
+            saveThermalPrintSettings({
+              paperWidth: restored.thermalPaperWidth,
+              autoPrintAfterSale: restored.autoPrintReceiptAfterSale,
+            });
+            saveWhatsAppSettings({
+              ownerWhatsapp: restored.ownerWhatsapp,
+              showAutoWhatsAppReceiptButton: restored.showAutoWhatsAppReceiptButton,
+            });
             return restored;
           });
           restoredKeys.push('businessProfile');
@@ -8730,9 +8742,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             terminalId?: string;
             terminalName?: string;
             notes?: string;
+            zReportSnapshot?: CashierShift['zReportSnapshot'];
           },
       notesArg?: string,
-      denominationBreakdown?: Record<string, number>
+      denominationBreakdown?: Record<string, number>,
+      zReportSnapshotArg?: CashierShift['zReportSnapshot']
     ): CashierShift & { success?: boolean; shift?: CashierShift } => {
       const isObj = typeof shiftDataOrActualCash === 'object' && shiftDataOrActualCash !== null;
       const requestedShiftId = isObj ? shiftDataOrActualCash.shiftId : undefined;
@@ -8833,6 +8847,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pausedAt: undefined,
         status: 'CLOSED',
         notes,
+        zReportSnapshot: (isObj ? shiftDataOrActualCash.zReportSnapshot : undefined) || zReportSnapshotArg,
         ...( { openingCash, variance, totalTransactions } as any )
       };
 
@@ -11599,6 +11614,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         companyName: sanitizedPatch.name || sanitizedPatch.businessName || prev.companyName || prev.name,
       };
       const persisted = saveActiveBusinessProfileToStorage(merged);
+      if (
+        persisted.thermalPaperWidth === '58mm' ||
+        persisted.thermalPaperWidth === '80mm' ||
+        typeof persisted.autoPrintReceiptAfterSale === 'boolean'
+      ) {
+        saveThermalPrintSettings({
+          paperWidth: persisted.thermalPaperWidth,
+          autoPrintAfterSale: persisted.autoPrintReceiptAfterSale,
+        });
+      }
+      if (
+        typeof persisted.ownerWhatsapp === 'string' ||
+        typeof persisted.showAutoWhatsAppReceiptButton === 'boolean'
+      ) {
+        saveWhatsAppSettings({
+          ownerWhatsapp: persisted.ownerWhatsapp,
+          showAutoWhatsAppReceiptButton: persisted.showAutoWhatsAppReceiptButton,
+        });
+      }
       businessProfileRef.current = persisted;
       setBusinessProfile(persisted);
       if (!options?.silent) {

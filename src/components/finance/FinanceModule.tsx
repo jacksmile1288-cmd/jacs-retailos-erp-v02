@@ -42,6 +42,12 @@ import {
   filterArInvoicesByBusinessDomain,
   filterProductsByBusinessDomain,
 } from '../../utils/buildingDomainIsolation';
+import {
+  ACCESS_DENIED_HEADLINE,
+  RBAC_ROLE_META,
+  canAccessModule,
+  resolveRbacRole,
+} from '../../utils/rbacPermissions';
 
 export const FinanceModule: React.FC = () => {
   const {
@@ -64,6 +70,8 @@ export const FinanceModule: React.FC = () => {
     getLiquidCashBalance,
     activeUser,
     currentUser,
+    isSuperAdminAuthenticated,
+    setActiveNav,
     businessDomainConfig,
     laundryOrders,
     isLedgerReset,
@@ -576,6 +584,41 @@ export const FinanceModule: React.FC = () => {
       setTimeout(() => setExportNotice(null), 3000);
     }, 150);
   };
+
+  const activeRbacRole = resolveRbacRole(effectiveUser, isSuperAdminAuthenticated);
+  if (!canAccessModule(activeRbacRole, 'finance')) {
+    const meta = RBAC_ROLE_META[activeRbacRole];
+    return (
+      <div className="min-h-[65vh] flex items-center justify-center p-6">
+        <div
+          className={`max-w-lg w-full p-7 rounded-2xl border text-center space-y-4 shadow-xl ${
+            isLight
+              ? 'bg-white border-rose-300 text-slate-900'
+              : 'bg-slate-900 border-rose-500/40 text-slate-100'
+          }`}
+        >
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/15 border border-rose-500/35 text-rose-500 flex items-center justify-center">
+            <ShieldAlert className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-base sm:text-lg font-black text-rose-500">
+              {ACCESS_DENIED_HEADLINE}
+            </h2>
+            <p className={`text-xs ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+              Peran aktif Anda ({meta.label} / {activeRbacRole}) tidak memiliki izin untuk membuka modul Keuangan &amp; Laba Rugi.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveNav(meta.defaultModule as any)}
+            className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs cursor-pointer"
+          >
+            Kembali ke Modul Saya
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div id="finance-module" className="p-4 md:p-6 space-y-6 rounded-2xl bg-slate-50 dark:bg-[#070d1e] min-h-full text-slate-900 dark:text-slate-100 transition-colors">

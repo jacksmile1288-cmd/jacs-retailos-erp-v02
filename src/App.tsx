@@ -29,6 +29,7 @@ import {
   KeyRound,
   Sparkles,
   FlaskConical,
+  UserCog,
 } from 'lucide-react';
 import { AuditProvider } from './AuditProvider';
 import { AppProvider, useApp } from './context/AppContext';
@@ -38,7 +39,9 @@ import { PublicGateway } from './components/auth/PublicGateway';
 import { MasterDataModule } from './components/master/MasterDataModule';
 import SuperAdminModule from './components/admin/SuperAdminModule';
 import POSModule from './components/pos/PosModule';
+import { ReceiptModal } from './components/pos/ReceiptModal';
 import { ModuleErrorBoundary } from './components/common/ModuleErrorBoundary';
+import { SupervisorPinModal } from './components/common/SupervisorPinModal';
 import { JacsAiAssistantDrawer } from './components/ai/JacsAiAssistantDrawer';
 import SystemHealthNotificationBanner from './components/common/SystemHealthNotificationBanner';
 import { ActiveNavModule, User } from './types';
@@ -46,6 +49,21 @@ import {
   generatePosStations,
   normalizeStationCode,
 } from './utils/terminalConfigUtils';
+import {
+  ACCESS_DENIED_HEADLINE,
+  RBAC_POLICY_UPDATED_EVENT,
+  RBAC_ROLE_LIST,
+  RBAC_ROLE_META,
+  RbacRole,
+  SupervisorApprovalResult,
+  buildSupervisorAuditMessage,
+  canUseExecutiveAi,
+  createRoleProfileUser,
+  getAllowedModulesForRbacRole,
+  requiresRoleEscalationPin,
+  resolveRbacRole,
+  saveActiveRoleOverride,
+} from './utils/rbacPermissions';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
   importer: () => Promise<{ default: T }>
@@ -76,42 +94,8 @@ function getAllowedModulesForUser(
   if (IS_CLIENT_TRIAL_MODE) {
     return ['pos', 'admin'];
   }
-  const roleStr = String(user.role || '').toUpperCase();
-  const divStr = String(user.division || '').toUpperCase();
-  const idStr = String(user.id || user.user_id || '').toUpperCase();
-
-  // Mode Maintenance & Audit Developer (SuperAdmin - Jacs Enterprise): Bypass penuh 6 divisi manajemen
-  if (
-    isSuperAdmin ||
-    roleStr.includes('SUPER') ||
-    divStr.includes('SUPER') ||
-    idStr.includes('SUPER') ||
-    idStr === 'USR-001'
-  ) {
-    return ['admin', 'executive', 'finance', 'purchasing', 'pos', 'warehouse', 'hr', 'master-data', 'security'];
-  }
-
-  // Isolasi Akses Lintas Divisi untuk Staf & Manager (1 sesi login = 1 modul tugas)
-  if (divStr.includes('EXEC') || roleStr.includes('EXEC') || roleStr === 'MANAGER' || roleStr === 'OWNER' || idStr.includes('EXECUTIVE')) {
-    return ['executive'];
-  }
-  if (divStr.includes('FINANCE') || roleStr.includes('FINANCE') || idStr.includes('FINANCE')) {
-    return ['finance'];
-  }
-  if (divStr.includes('PURCHAS') || roleStr.includes('PURCHAS') || idStr.includes('PURCHAS')) {
-    return ['purchasing'];
-  }
-  if (divStr.includes('WAREHOUSE') || divStr.includes('GUDANG') || roleStr.includes('WAREHOUSE') || roleStr.includes('GUDANG') || idStr.includes('WAREHOUSE')) {
-    return ['warehouse'];
-  }
-  if (divStr.includes('HR') || roleStr.includes('HR') || idStr.includes('HR')) {
-    return ['hr'];
-  }
-  if (divStr.includes('POS') || divStr.includes('KASIR') || roleStr.includes('KASIR') || roleStr.includes('CASHIER') || idStr.includes('POS')) {
-    return ['pos'];
-  }
-
-  return ['pos'];
+  const role = resolveRbacRole(user, isSuperAdmin);
+  return getAllowedModulesForRbacRole(role) as ActiveNavModule[];
 }
 
 const HYBRID_MANAGEMENT_PILLARS: Array<{
@@ -170,6 +154,8 @@ const ToastOverlay: React.FC = () => {
 const MainLayout: React.FC = () => {
   const {
     currentUser,
+    setCurrentUser,
+    users,
     isSuperAdminAuthenticated,
     activeNav,
     setActiveNav,
@@ -208,6 +194,9 @@ const MainLayout: React.FC = () => {
   const [posEntrySignal, setPosEntrySignal] = useState(0);
   const [isWorkspaceMenuOpen, setIsWorkspaceMenuOpen] = useState(false);
   const [isCashierStatusMenuOpen, setIsCashierStatusMenuOpen] = useState(false);
+  const [isRoleSwitcherOpen, setIsRoleSwitcherOpen] = useState(false);
+  const [pendingRoleEscalation, setPendingRoleEscalation] = useState<RbacRole | null>(null);
+  const [rbacRevision, setRbacRevision] = useState(0);
 
   const [pendingAuthTarget, setPendingAuthTarget] = useState<{
     moduleId: ActiveNavModule;
@@ -223,6 +212,13 @@ const MainLayout: React.FC = () => {
 
   const cashierStatusMenuRef = useRef<HTMLDivElement>(null);
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
+  const roleSwitcherMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onPolicyUpdate = () => setRbacRevision((r) => r + 1);
+    window.addEventListener(RBAC_POLICY_UPDATED_EVENT, onPolicyUpdate);
+    return () => window.removeEventListener(RBAC_POLICY_UPDATED_EVENT, onPolicyUpdate);
+  }, []);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -241,14 +237,26 @@ const MainLayout: React.FC = () => {
       ) {
         setIsWorkspaceMenuOpen(false);
       }
+      if (
+        isRoleSwitcherOpen &&
+        roleSwitcherMenuRef.current &&
+        !roleSwitcherMenuRef.current.contains(target)
+      ) {
+        setIsRoleSwitcherOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutsideClick);
     return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [isCashierStatusMenuOpen, isWorkspaceMenuOpen]);
+  }, [isCashierStatusMenuOpen, isWorkspaceMenuOpen, isRoleSwitcherOpen]);
+
+  const activeRbacRole = useMemo<RbacRole>(
+    () => resolveRbacRole(currentUser, isSuperAdminAuthenticated),
+    [currentUser, isSuperAdminAuthenticated, rbacRevision]
+  );
 
   const allowedModules = useMemo(
     () => getAllowedModulesForUser(currentUser, isSuperAdminAuthenticated),
-    [currentUser, isSuperAdminAuthenticated]
+    [currentUser, isSuperAdminAuthenticated, rbacRevision]
   );
 
   const activeStationCount = Math.max(
@@ -334,28 +342,71 @@ const MainLayout: React.FC = () => {
     );
   }
 
-  const isSuperAdminSession = Boolean(
-    isSuperAdminAuthenticated ||
-      String(currentUser.role || '').toUpperCase().includes('SUPER') ||
-      String(currentUser.division || '').toUpperCase().includes('SUPER') ||
-      String(currentUser.user_id || currentUser.id || '').toUpperCase().includes('SUPER')
-  );
+  const activeRoleMeta = RBAC_ROLE_META[activeRbacRole];
+  const isSuperAdminSession = activeRbacRole === 'OWNER';
 
-  const defaultAllowedModule: ActiveNavModule = allowedModules[0] || 'pos';
+  const defaultAllowedModule: ActiveNavModule =
+    (activeRoleMeta.defaultModule as ActiveNavModule) || allowedModules[0] || 'pos';
   const requestedModule: ActiveNavModule =
     activeNav === 'home' ? defaultAllowedModule : activeNav;
-  const currentModule: ActiveNavModule = allowedModules.includes(requestedModule)
-    ? requestedModule
-    : defaultAllowedModule;
+  const currentModule: ActiveNavModule = requestedModule;
   const isAuthorized = allowedModules.includes(currentModule);
   const isLight = theme === 'light';
-  // Jalur Bypass 6 Manajemen HANYA tampil eksklusif di Mode SuperAdmin (Maintenance & Audit Developer Jacs Enterprise)
-  const isHybridWorkspaceSwitcherVisible = isSuperAdminSession;
-  // Fitur Tanya AI & AI Executive Advisor HANYA aktif untuk Executive & Management serta SuperAdmin
-  const isAiFeatureAuthorized = Boolean(
-    isSuperAdminSession || currentModule === 'executive' || currentModule === 'admin'
-  );
+  // Navigasi multi-modul tampil sesuai hak akses peran (OWNER, MANAGER, WAREHOUSE). CASHIER hanya 1 modul (POS).
+  const isHybridWorkspaceSwitcherVisible = allowedModules.length > 1;
+  // Fitur Tanya AI & AI Executive Advisor HANYA aktif untuk OWNER dan MANAGER
+  const isAiFeatureAuthorized = canUseExecutiveAi(activeRbacRole);
   const activePillarMeta = HYBRID_MANAGEMENT_PILLARS.find((p) => p.id === currentModule);
+
+  const executeRoleSwitch = (
+    targetRole: RbacRole,
+    approval?: SupervisorApprovalResult
+  ) => {
+    const prevRole = activeRbacRole;
+    saveActiveRoleOverride(targetRole);
+    const nextUser = createRoleProfileUser(targetRole, users || []);
+    setCurrentUser(nextUser);
+    setIsCashierWorkspaceActive(false);
+    setActiveNav(RBAC_ROLE_META[targetRole].defaultModule as ActiveNavModule);
+    setIsRoleSwitcherOpen(false);
+    setIsWorkspaceMenuOpen(false);
+    setIsCashierStatusMenuOpen(false);
+    setRbacRevision((r) => r + 1);
+
+    const msg = approval
+      ? buildSupervisorAuditMessage({
+          actionType: 'GANTI_PERAN',
+          cashierName: currentUser?.name || 'Pengguna Aktif',
+          amount: 0,
+          approverName: approval.approverName,
+          approverRole: approval.approverRole,
+          reason: approval.reason,
+          detail: `${prevRole} -> ${targetRole}`,
+          timestamp: approval.timestamp,
+        })
+      : `Ganti Peran RBAC: ${prevRole} -> ${targetRole} (${nextUser.name})`;
+
+    addAuditLog('RBAC_ROLE_SWITCH', msg, approval ? 'WARNING' : 'INFO');
+    showToast(
+      `Peran aktif beralih ke ${RBAC_ROLE_META[targetRole].label} (${targetRole})`,
+      'success'
+    );
+  };
+
+  const handleRequestRoleSwitch = (targetRole: RbacRole) => {
+    setIsRoleSwitcherOpen(false);
+    if (targetRole === activeRbacRole) return;
+    if (requiresRoleEscalationPin(activeRbacRole, targetRole)) {
+      setPendingRoleEscalation(targetRole);
+      return;
+    }
+    executeRoleSwitch(targetRole);
+  };
+
+  const handleSafeLogout = () => {
+    saveActiveRoleOverride(null);
+    logout();
+  };
 
   const handleWorkspaceSwitch = (targetMod: ActiveNavModule) => {
     setIsWorkspaceMenuOpen(false);
@@ -652,7 +703,7 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          {/* 2. Navigasi Utama Segmented Pill: Kasir POS & SuperAdmin (Eksklusif SuperAdmin) */}
+          {/* 2. Navigasi Modul Sesuai Peran RBAC (Hanya tampil jika peran memiliki >1 modul) */}
           {isHybridWorkspaceSwitcherVisible && (
             <div
               id="workspace-switcher-bar"
@@ -663,23 +714,25 @@ const MainLayout: React.FC = () => {
                   : 'bg-slate-900/90 border-slate-800'
               }`}
             >
-              <button
-                type="button"
-                id="btn-workspace-switcher-pos"
-                onClick={() => handleWorkspaceSwitch('pos')}
-                title="Kasir POS"
-                aria-label="Kasir POS"
-                className={`h-[28px] px-2 sm:px-2.5 md:px-3 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
-                  currentModule === 'pos'
-                    ? 'bg-cyan-500 text-slate-950 shadow-sm'
-                    : isLight
-                    ? 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                }`}
-              >
-                <Store className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden md:inline">Kasir POS</span>
-              </button>
+              {allowedModules.includes('pos') && (
+                <button
+                  type="button"
+                  id="btn-workspace-switcher-pos"
+                  onClick={() => handleWorkspaceSwitch('pos')}
+                  title="Kasir POS"
+                  aria-label="Kasir POS"
+                  className={`h-[28px] px-2 sm:px-2.5 md:px-3 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                    currentModule === 'pos'
+                      ? 'bg-cyan-500 text-slate-950 shadow-sm'
+                      : isLight
+                      ? 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                  }`}
+                >
+                  <Store className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden md:inline">Kasir POS</span>
+                </button>
+              )}
 
               <div className="relative shrink-0">
                 <button
@@ -687,16 +740,17 @@ const MainLayout: React.FC = () => {
                   id="btn-workspace-switcher-pillars"
                   onClick={() => {
                     setIsCashierStatusMenuOpen(false);
+                    setIsRoleSwitcherOpen(false);
                     setIsWorkspaceMenuOpen((prev) => !prev);
                   }}
                   title={
                     currentModule === 'admin'
-                      ? 'SuperAdmin — Klik untuk pindah 6 Pilar Manajemen'
+                      ? 'SuperAdmin — Klik untuk pindah modul'
                       : activePillarMeta && currentModule !== 'pos'
                       ? `${activePillarMeta.label} — Klik untuk pindah modul`
-                      : 'SuperAdmin & 6 Pilar Manajemen'
+                      : 'Navigasi Modul Sesuai Hak Akses'
                   }
-                  aria-label="SuperAdmin & Navigasi Modul"
+                  aria-label="Navigasi Modul"
                   className={`h-[28px] px-2 sm:px-2.5 md:px-3 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
                     currentModule !== 'pos'
                       ? 'bg-amber-500 text-slate-950 shadow-sm'
@@ -715,7 +769,9 @@ const MainLayout: React.FC = () => {
                       ? 'SuperAdmin'
                       : activePillarMeta && currentModule !== 'pos'
                       ? activePillarMeta.shortLabel
-                      : 'SuperAdmin'}
+                      : activeRbacRole === 'OWNER'
+                      ? 'SuperAdmin'
+                      : 'Modul'}
                   </span>
                   <ChevronDown
                     className={`w-3 h-3 shrink-0 opacity-80 transition-transform ${
@@ -733,7 +789,7 @@ const MainLayout: React.FC = () => {
                     }`}
                   >
                     <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 text-[10px] font-mono uppercase tracking-wider text-amber-700 dark:text-amber-500 flex items-center justify-between">
-                      <span>Bypass 6 Manajemen • SuperAdmin</span>
+                      <span>Modul Aktif • {activeRbacRole}</span>
                       <span
                         className={
                           isLight
@@ -741,7 +797,7 @@ const MainLayout: React.FC = () => {
                             : 'px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[9px] font-bold'
                         }
                       >
-                        JACS
+                        RBAC
                       </span>
                     </div>
                     {HYBRID_MANAGEMENT_PILLARS.filter((p) => allowedModules.includes(p.id)).map((pillar) => {
@@ -767,29 +823,132 @@ const MainLayout: React.FC = () => {
                         </button>
                       );
                     })}
-                    <button
-                      type="button"
-                      onClick={() => handleWorkspaceSwitch('admin')}
-                      className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition border-t mt-1 pt-2 ${
-                        currentModule === 'admin'
-                          ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/40'
-                          : isLight
-                          ? 'border-slate-200 hover:bg-slate-100 text-slate-800'
-                          : 'border-slate-800 hover:bg-slate-800 text-amber-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                        <span>Konsol SuperAdmin (Maintenance)</span>
-                      </span>
-                    </button>
+                    {allowedModules.includes('admin') && (
+                      <button
+                        type="button"
+                        onClick={() => handleWorkspaceSwitch('admin')}
+                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition border-t mt-1 pt-2 ${
+                          currentModule === 'admin'
+                            ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/40'
+                            : isLight
+                            ? 'border-slate-200 hover:bg-slate-100 text-slate-800'
+                            : 'border-slate-800 hover:bg-slate-800 text-amber-300'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                          <span>Konsol SuperAdmin (Owner)</span>
+                        </span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
             </div>
           )}
 
-          {/* 3. Lencana Status Cloud Ringkas (SYNCED + Tombol Refresh Kecil) */}
+          {/* 3. Lencana Peran Aktif & Quick Role Switcher (OWNER / MANAGER / WAREHOUSE / CASHIER) */}
+          <div className="relative shrink-0" ref={roleSwitcherMenuRef}>
+            <button
+              type="button"
+              id="btn-rbac-role-switcher"
+              onClick={() => {
+                setIsWorkspaceMenuOpen(false);
+                setIsCashierStatusMenuOpen(false);
+                setIsRoleSwitcherOpen((prev) => !prev);
+              }}
+              className={`h-[34px] px-2 sm:px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                isLight ? activeRoleMeta.badgeLight : activeRoleMeta.badgeDark
+              }`}
+              title={`Peran Aktif: ${activeRoleMeta.label} (${activeRbacRole}) — Klik untuk Ganti Akun / Switch Role`}
+              aria-label={`Peran aktif ${activeRbacRole}, klik untuk ganti peran`}
+            >
+              <UserCog className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-mono tracking-wider">{activeRbacRole}</span>
+              <ChevronDown
+                className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
+                  isRoleSwitcherOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {isRoleSwitcherOpen && (
+              <div
+                id="rbac-role-switcher-menu"
+                className={`absolute right-0 mt-2.5 w-80 max-w-[92vw] rounded-xl border shadow-2xl p-2 z-50 space-y-1.5 ${
+                  isLight
+                    ? 'bg-white border-slate-200 text-slate-900'
+                    : 'bg-slate-900 border-slate-700 text-slate-100'
+                }`}
+              >
+                <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                  <div>
+                    <div className="text-xs font-bold">Ganti Akun / Switch Role (RBAC)</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Naik ke Manager / Owner wajib PIN Supervisor
+                    </div>
+                  </div>
+                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-500/15 font-bold">
+                    4 TIER
+                  </span>
+                </div>
+                {RBAC_ROLE_LIST.map((roleKey) => {
+                  const meta = RBAC_ROLE_META[roleKey];
+                  const isCurrent = roleKey === activeRbacRole;
+                  const needsPin = requiresRoleEscalationPin(activeRbacRole, roleKey);
+                  return (
+                    <button
+                      key={roleKey}
+                      type="button"
+                      onClick={() => handleRequestRoleSwitch(roleKey)}
+                      className={`w-full text-left p-2.5 rounded-xl border transition cursor-pointer flex items-start justify-between gap-2 ${
+                        isCurrent
+                          ? isLight
+                            ? 'bg-cyan-50 border-cyan-300'
+                            : 'bg-cyan-500/15 border-cyan-500/40'
+                          : isLight
+                          ? 'bg-slate-50/60 hover:bg-slate-100 border-slate-200'
+                          : 'bg-slate-950/60 hover:bg-slate-800 border-slate-800'
+                      }`}
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                              isLight ? meta.badgeLight : meta.badgeDark
+                            }`}
+                          >
+                            {meta.shortLabel}
+                          </span>
+                          <span className="text-xs font-bold truncate">{meta.label}</span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                          {meta.description}
+                        </p>
+                      </div>
+                      <div className="shrink-0 pt-0.5">
+                        {isCurrent ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                        ) : needsPin ? (
+                          <span
+                            title="Wajib PIN Supervisor / Owner"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-500 text-[9px] font-bold"
+                          >
+                            <Lock className="w-2.5 h-2.5" />
+                            PIN
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-slate-400 font-medium">Pilih</span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 4. Lencana Status Cloud Ringkas (SYNCED + Tombol Refresh Kecil) */}
           <DualBackendStatusWidget />
         </div>
 
@@ -869,7 +1028,7 @@ const MainLayout: React.FC = () => {
           <button
             type="button"
             id="btn-app-topbar-logout"
-            onClick={logout}
+            onClick={handleSafeLogout}
             className={`h-[34px] w-[34px] lg:w-auto lg:px-2.5 rounded-lg border text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               isLight
                 ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
@@ -968,39 +1127,50 @@ const MainLayout: React.FC = () => {
         ) : !isAuthorized ? (
           <div className="min-h-[70vh] flex items-center justify-center p-6">
             <div
-              className={`max-w-md w-full p-6 rounded-2xl border text-center space-y-4 shadow-xl ${
-                isLight ? 'bg-[#F6F8FB] border-rose-200 text-slate-900' : 'bg-slate-900 border-rose-500/30 text-slate-100'
+              className={`max-w-lg w-full p-7 rounded-2xl border text-center space-y-4 shadow-xl ${
+                isLight ? 'bg-white border-rose-300 text-slate-900' : 'bg-slate-900 border-rose-500/40 text-slate-100'
               }`}
             >
-              <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center">
-                <ShieldAlert className="w-6 h-6" />
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/15 border border-rose-500/35 text-rose-500 flex items-center justify-center">
+                <ShieldAlert className="w-7 h-7" />
               </div>
-              <div className="space-y-1">
-                <h2 className="text-base font-black uppercase tracking-wide flex items-center justify-center gap-1.5">
-                  <Lock className="w-4 h-4 text-rose-400" />
-                  Akses Divisi Dibatasi (RBAC)
+              <div className="space-y-2">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-rose-500/15 text-rose-500 border border-rose-500/30">
+                  <Lock className="w-3 h-3" />
+                  <span>RBAC • PERAN AKTIF: {activeRbacRole}</span>
+                </div>
+                <h2 className="text-base sm:text-lg font-black tracking-tight text-rose-500">
+                  {ACCESS_DENIED_HEADLINE}
                 </h2>
-                <p className={`text-xs ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                  Sesi Anda sebagai <span className="font-bold text-cyan-400">{contextualProfile.position}</span> tidak memiliki izin untuk membuka modul{' '}
+                <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                  Akun Anda saat ini berstatus <span className="font-bold text-cyan-500">{activeRoleMeta.label} ({activeRbacRole})</span> dan tidak memiliki hak akses untuk membuka modul{' '}
                   <span className="font-mono font-bold uppercase">{currentModule}</span>.
                 </p>
               </div>
-              <div className="flex items-center justify-center gap-2 pt-2">
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setActiveNav(defaultAllowedModule)}
                   className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Kembali ke Divisi Saya</span>
+                  <span>Kembali ke Modul Saya</span>
                 </button>
                 <button
                   type="button"
-                  onClick={logout}
+                  onClick={() => setPendingRoleEscalation('OWNER')}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Buka dengan PIN Owner</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSafeLogout}
                   className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  <span>Ganti Akun</span>
+                  <span>Keluar</span>
                 </button>
               </div>
             </div>
@@ -1148,6 +1318,32 @@ const MainLayout: React.FC = () => {
         </div>
       )}
 
+      {/* Modal Otorisasi PIN Supervisor saat Eskalasi Peran (CASHIER/WAREHOUSE -> MANAGER/OWNER) */}
+      <SupervisorPinModal
+        isOpen={Boolean(pendingRoleEscalation)}
+        onClose={() => setPendingRoleEscalation(null)}
+        actionType="GANTI_PERAN"
+        title={
+          pendingRoleEscalation
+            ? `Verifikasi PIN untuk Beralih ke ${RBAC_ROLE_META[pendingRoleEscalation].label}`
+            : 'Verifikasi PIN Eskalasi Peran'
+        }
+        subtitle="Eskalasi hak akses dari Kasir / Gudang ke peran Manajer atau Owner wajib diverifikasi dengan PIN Supervisor / Owner."
+        cashierName={currentUser?.name || activeRoleMeta.label}
+        detailText={
+          pendingRoleEscalation
+            ? `Perpindahan Peran: ${activeRbacRole} → ${pendingRoleEscalation}`
+            : undefined
+        }
+        onAuthorized={(approval) => {
+          const target = pendingRoleEscalation;
+          setPendingRoleEscalation(null);
+          if (target) {
+            executeRoleSwitch(target, approval);
+          }
+        }}
+      />
+
       {/* TERMINAL IDLE AUTO-LOCK FULL-SCREEN OVERLAY — KHUSUS MODUL KASIR POS */}
       {isIdleLocked && currentModule === 'pos' && (
         <div className="fixed inset-0 z-[150] bg-slate-950/90 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in">
@@ -1238,6 +1434,9 @@ const MainLayout: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Modal Sukses Pembayaran & Struk POS Global (Terhubung dengan ThermalReceiptPrintModal 58mm/80mm) */}
+      <ReceiptModal />
     </div>
   );
 };

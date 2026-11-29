@@ -1,0 +1,622 @@
+import { User } from '../types';
+
+export type RbacRole = 'OWNER' | 'MANAGER' | 'WAREHOUSE' | 'CASHIER';
+
+export type RbacModuleId =
+  | 'admin'
+  | 'executive'
+  | 'finance'
+  | 'purchasing'
+  | 'pos'
+  | 'warehouse'
+  | 'hr'
+  | 'master-data'
+  | 'security';
+
+export type SupervisorActionType =
+  | 'VOID_NOTA'
+  | 'HAPUS_ITEM'
+  | 'DISKON_MANUAL'
+  | 'BUKA_LACI_KAS'
+  | 'GANTI_PERAN';
+
+export interface SupervisorPolicyConfig {
+  supervisorPinHash: string;
+  supervisorPinLength: number;
+  requirePinForRemoveItem: boolean;
+  requirePinForManualDiscount: boolean;
+  requirePinForVoidReceipt: boolean;
+  requirePinForOpenDrawer: boolean;
+  hideHppForWarehouse: boolean;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface SupervisorApprovalResult {
+  approverName: string;
+  approverRole: 'OWNER' | 'MANAGER';
+  reason: string;
+  timestamp: string;
+}
+
+export interface RbacRoleMeta {
+  role: RbacRole;
+  label: string;
+  shortLabel: string;
+  description: string;
+  badgeDark: string;
+  badgeLight: string;
+  defaultModule: RbacModuleId;
+  rank: number;
+}
+
+export const ACCESS_DENIED_HEADLINE =
+  'Akses Ditolak — Modul ini khusus Owner / Supervisor';
+
+export const DEFAULT_SUPERVISOR_PIN = '123456';
+export const RBAC_POLICY_STORAGE_KEY = 'jacs_rbac_supervisor_policy_v1';
+export const RBAC_ACTIVE_ROLE_OVERRIDE_KEY = 'jacs_rbac_active_role_override_v1';
+export const RBAC_POLICY_UPDATED_EVENT = 'jacs:rbac-policy-updated';
+
+/**
+ * Deterministic lightweight cryptographic-style salted hash (FNV-1a 64-bit hex pair)
+ * for synchronous client-side PIN verification without storing plaintext PINs.
+ */
+export function hashSupervisorPinSync(rawPin: string): string {
+  const cleaned = String(rawPin || '').replace(/\D/g, '').slice(0, 6);
+  const salted = `jacs-erp-rbac-pin::${cleaned}::v1`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < salted.length; i++) {
+    const ch = salted.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i * 17);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const part1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const part2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  return `pinh_${part1}${part2}`;
+}
+
+export const DEFAULT_SUPERVISOR_POLICY: SupervisorPolicyConfig = {
+  supervisorPinHash: hashSupervisorPinSync(DEFAULT_SUPERVISOR_PIN),
+  supervisorPinLength: DEFAULT_SUPERVISOR_PIN.length,
+  requirePinForRemoveItem: true,
+  requirePinForManualDiscount: true,
+  requirePinForVoidReceipt: true,
+  requirePinForOpenDrawer: true,
+  hideHppForWarehouse: true,
+  updatedAt: new Date(0).toISOString(),
+  updatedBy: 'System Default',
+};
+
+export const RBAC_ROLE_META: Record<RbacRole, RbacRoleMeta> = {
+  OWNER: {
+    role: 'OWNER',
+    label: 'Owner / SuperAdmin',
+    shortLabel: 'OWNER',
+    description:
+      'Akses penuh seluruh modul, HPP & margin laba, laporan keuangan, pengaturan cloud, serta manajemen PIN Otorisasi.',
+    badgeDark: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+    badgeLight: 'bg-amber-100 text-amber-900 border-amber-300',
+    defaultModule: 'admin',
+    rank: 4,
+  },
+  MANAGER: {
+    role: 'MANAGER',
+    label: 'Manajer Toko / Supervisor',
+    shortLabel: 'MANAGER',
+    description:
+      'Akses penuh operasional toko, laporan omzet, approval retur/void, stok & pembelian (tanpa ubah kredensial cloud / PIN Owner).',
+    badgeDark: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40',
+    badgeLight: 'bg-indigo-100 text-indigo-900 border-indigo-300',
+    defaultModule: 'executive',
+    rank: 3,
+  },
+  WAREHOUSE: {
+    role: 'WAREHOUSE',
+    label: 'Admin Gudang / Purchasing',
+    shortLabel: 'WAREHOUSE',
+    description:
+      'Akses khusus Dashboard Stok, Master Produk, Mutasi Gudang, Opname, dan Pembelian (PO). Terblokir dari POS, Laba Rugi & SuperAdmin.',
+    badgeDark: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+    badgeLight: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+    defaultModule: 'warehouse',
+    rank: 2,
+  },
+  CASHIER: {
+    role: 'CASHIER',
+    label: 'Kasir Lapangan',
+    shortLabel: 'CASHIER',
+    description:
+      'Akses khusus terminal Kasir POS. Modul manajemen, laporan keuangan, HPP & margin disembunyikan; aksi sensitif wajib PIN Supervisor.',
+    badgeDark: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
+    badgeLight: 'bg-cyan-100 text-cyan-900 border-cyan-300',
+    defaultModule: 'pos',
+    rank: 1,
+  },
+};
+
+export const RBAC_ALLOWED_MODULES: Record<RbacRole, RbacModuleId[]> = {
+  OWNER: [
+    'admin',
+    'executive',
+    'finance',
+    'purchasing',
+    'pos',
+    'warehouse',
+    'hr',
+    'master-data',
+    'security',
+  ],
+  MANAGER: [
+    'executive',
+    'pos',
+    'warehouse',
+    'purchasing',
+    'master-data',
+    'hr',
+    'finance',
+  ],
+  WAREHOUSE: ['warehouse', 'master-data', 'purchasing'],
+  CASHIER: ['pos'],
+};
+
+export const RBAC_ROLE_LIST: RbacRole[] = [
+  'OWNER',
+  'MANAGER',
+  'WAREHOUSE',
+  'CASHIER',
+];
+
+export const SUPERVISOR_ACTION_LABELS: Record<SupervisorActionType, string> = {
+  VOID_NOTA: 'Void / Batalkan Nota',
+  HAPUS_ITEM: 'Hapus Item Keranjang',
+  DISKON_MANUAL: 'Diskon Manual / Ubah Harga',
+  BUKA_LACI_KAS: 'Buka Laci Kas Tanpa Transaksi',
+  GANTI_PERAN: 'Eskalasi / Ganti Peran Akun',
+};
+
+export function loadSupervisorPolicy(): SupervisorPolicyConfig {
+  if (typeof window === 'undefined') return { ...DEFAULT_SUPERVISOR_POLICY };
+  try {
+    const raw = window.localStorage.getItem(RBAC_POLICY_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_SUPERVISOR_POLICY };
+    const parsed = JSON.parse(raw);
+    return {
+      supervisorPinHash:
+        typeof parsed.supervisorPinHash === 'string' && parsed.supervisorPinHash.startsWith('pinh_')
+          ? parsed.supervisorPinHash
+          : DEFAULT_SUPERVISOR_POLICY.supervisorPinHash,
+      supervisorPinLength:
+        typeof parsed.supervisorPinLength === 'number' &&
+        parsed.supervisorPinLength >= 4 &&
+        parsed.supervisorPinLength <= 6
+          ? parsed.supervisorPinLength
+          : DEFAULT_SUPERVISOR_POLICY.supervisorPinLength,
+      requirePinForRemoveItem:
+        typeof parsed.requirePinForRemoveItem === 'boolean'
+          ? parsed.requirePinForRemoveItem
+          : true,
+      requirePinForManualDiscount:
+        typeof parsed.requirePinForManualDiscount === 'boolean'
+          ? parsed.requirePinForManualDiscount
+          : true,
+      requirePinForVoidReceipt:
+        typeof parsed.requirePinForVoidReceipt === 'boolean'
+          ? parsed.requirePinForVoidReceipt
+          : true,
+      requirePinForOpenDrawer:
+        typeof parsed.requirePinForOpenDrawer === 'boolean'
+          ? parsed.requirePinForOpenDrawer
+          : true,
+      hideHppForWarehouse:
+        typeof parsed.hideHppForWarehouse === 'boolean'
+          ? parsed.hideHppForWarehouse
+          : true,
+      updatedAt:
+        typeof parsed.updatedAt === 'string'
+          ? parsed.updatedAt
+          : DEFAULT_SUPERVISOR_POLICY.updatedAt,
+      updatedBy:
+        typeof parsed.updatedBy === 'string'
+          ? parsed.updatedBy
+          : DEFAULT_SUPERVISOR_POLICY.updatedBy,
+    };
+  } catch {
+    return { ...DEFAULT_SUPERVISOR_POLICY };
+  }
+}
+
+export function saveSupervisorPolicy(
+  partial: Partial<SupervisorPolicyConfig> & { newRawPin?: string },
+  updatedBy = 'Owner / SuperAdmin'
+): SupervisorPolicyConfig {
+  const current = loadSupervisorPolicy();
+  let nextPinHash = partial.supervisorPinHash ?? current.supervisorPinHash;
+  let nextPinLength = partial.supervisorPinLength ?? current.supervisorPinLength;
+
+  if (typeof partial.newRawPin === 'string') {
+    const cleaned = partial.newRawPin.replace(/\D/g, '').slice(0, 6);
+    if (cleaned.length >= 4 && cleaned.length <= 6) {
+      nextPinHash = hashSupervisorPinSync(cleaned);
+      nextPinLength = cleaned.length;
+    }
+  }
+
+  const next: SupervisorPolicyConfig = {
+    ...current,
+    ...partial,
+    supervisorPinHash: nextPinHash,
+    supervisorPinLength: nextPinLength,
+    updatedAt: new Date().toISOString(),
+    updatedBy,
+  };
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(RBAC_POLICY_STORAGE_KEY, JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent(RBAC_POLICY_UPDATED_EVENT, { detail: next }));
+    } catch {
+      // Ignore storage quota errors safely
+    }
+  }
+
+  return next;
+}
+
+export function loadActiveRoleOverride(): RbacRole | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(RBAC_ACTIVE_ROLE_OVERRIDE_KEY);
+    if (raw === 'OWNER' || raw === 'MANAGER' || raw === 'WAREHOUSE' || raw === 'CASHIER') {
+      return raw;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+export function saveActiveRoleOverride(role: RbacRole | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!role) {
+      window.localStorage.removeItem(RBAC_ACTIVE_ROLE_OVERRIDE_KEY);
+    } else {
+      window.localStorage.setItem(RBAC_ACTIVE_ROLE_OVERRIDE_KEY, role);
+    }
+    window.dispatchEvent(new CustomEvent(RBAC_POLICY_UPDATED_EVENT, { detail: { role } }));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function resolveRbacRole(
+  user?: Partial<User> & { rbacRole?: RbacRole } | null,
+  isSuperAdminAuthenticated?: boolean
+): RbacRole {
+  const override = loadActiveRoleOverride();
+  if (override) {
+    return override;
+  }
+
+  if (user?.rbacRole) {
+    return user.rbacRole;
+  }
+
+  if (!user) {
+    return isSuperAdminAuthenticated ? 'OWNER' : 'CASHIER';
+  }
+
+  const roleStr = String(user.role || '').toUpperCase().trim();
+  const divisionStr = String(user.division || '').toUpperCase().trim();
+  const nameStr = String(user.name || '').toUpperCase().trim();
+
+  if (
+    roleStr === 'OWNER' ||
+    roleStr === 'SUPER_ADMIN' ||
+    roleStr === 'SUPERADMIN' ||
+    roleStr.includes('SUPER ADMIN') ||
+    roleStr.includes('OWNER') ||
+    divisionStr === 'SUPER_ADMIN' ||
+    divisionStr === 'OWNER'
+  ) {
+    return 'OWNER';
+  }
+
+  if (
+    roleStr === 'MANAGER' ||
+    roleStr === 'SUPERVISOR' ||
+    roleStr.includes('MANAGER') ||
+    roleStr.includes('MANAJER') ||
+    roleStr.includes('SUPERVISOR') ||
+    roleStr.includes('EXECUTIVE') ||
+    roleStr.includes('FINANCE') ||
+    divisionStr === 'EXECUTIVE' ||
+    divisionStr === 'FINANCE' ||
+    divisionStr === 'HR'
+  ) {
+    return 'MANAGER';
+  }
+
+  if (
+    roleStr === 'WAREHOUSE' ||
+    roleStr === 'PURCHASING' ||
+    roleStr.includes('GUDANG') ||
+    roleStr.includes('WAREHOUSE') ||
+    roleStr.includes('PURCHASING') ||
+    roleStr.includes('INVENTORY') ||
+    divisionStr === 'WAREHOUSE' ||
+    divisionStr === 'PURCHASING'
+  ) {
+    return 'WAREHOUSE';
+  }
+
+  if (
+    roleStr === 'CASHIER' ||
+    roleStr === 'KASIR' ||
+    roleStr.includes('KASIR') ||
+    roleStr.includes('CASHIER') ||
+    roleStr.includes('POS') ||
+    divisionStr === 'POS' ||
+    nameStr.includes('KASIR')
+  ) {
+    return 'CASHIER';
+  }
+
+  if (isSuperAdminAuthenticated) {
+    return 'OWNER';
+  }
+
+  return 'CASHIER';
+}
+
+export function getAllowedModulesForRbacRole(role: RbacRole): RbacModuleId[] {
+  return [...RBAC_ALLOWED_MODULES[role]];
+}
+
+export function canAccessModule(role: RbacRole, moduleId: string): boolean {
+  return RBAC_ALLOWED_MODULES[role].includes(moduleId as RbacModuleId);
+}
+
+export function canViewCostAndMargin(
+  role: RbacRole,
+  policy: SupervisorPolicyConfig = loadSupervisorPolicy()
+): boolean {
+  if (role === 'OWNER' || role === 'MANAGER') return true;
+  if (role === 'WAREHOUSE') return !policy.hideHppForWarehouse;
+  return false; // CASHIER never sees HPP or profit margin
+}
+
+export function canViewWarehouseAssetValue(
+  role: RbacRole,
+  policy: SupervisorPolicyConfig = loadSupervisorPolicy()
+): boolean {
+  if (role === 'OWNER' || role === 'MANAGER') return true;
+  if (role === 'WAREHOUSE') return !policy.hideHppForWarehouse;
+  return false;
+}
+
+export function canEditSuperAdminCloudAndOwnerPin(role: RbacRole): boolean {
+  return role === 'OWNER';
+}
+
+export function canUseExecutiveAi(role: RbacRole): boolean {
+  return role === 'OWNER' || role === 'MANAGER';
+}
+
+export function isSupervisorOrOwner(role: RbacRole): boolean {
+  return role === 'OWNER' || role === 'MANAGER';
+}
+
+export function requiresRoleEscalationPin(
+  fromRole: RbacRole,
+  toRole: RbacRole
+): boolean {
+  if (fromRole === toRole) return false;
+  return RBAC_ROLE_META[toRole].rank > RBAC_ROLE_META[fromRole].rank;
+}
+
+export function shouldRequireSupervisorPinForAction(
+  role: RbacRole,
+  actionType: SupervisorActionType,
+  policy: SupervisorPolicyConfig = loadSupervisorPolicy()
+): boolean {
+  if (actionType === 'GANTI_PERAN') return true;
+  if (isSupervisorOrOwner(role)) return false;
+
+  switch (actionType) {
+    case 'HAPUS_ITEM':
+      return policy.requirePinForRemoveItem;
+    case 'DISKON_MANUAL':
+      return policy.requirePinForManualDiscount;
+    case 'VOID_NOTA':
+      return policy.requirePinForVoidReceipt;
+    case 'BUKA_LACI_KAS':
+      return policy.requirePinForOpenDrawer;
+    default:
+      return true;
+  }
+}
+
+export function verifySupervisorAuthorizationPin(
+  inputPin: string,
+  users: Array<Partial<User>> = [],
+  managementAuthPin?: string
+): {
+  valid: boolean;
+  approverName: string;
+  approverRole: 'OWNER' | 'MANAGER';
+} {
+  const cleaned = String(inputPin || '').replace(/\D/g, '').slice(0, 6);
+  if (cleaned.length < 4 || cleaned.length > 6) {
+    return { valid: false, approverName: '', approverRole: 'MANAGER' };
+  }
+
+  const policy = loadSupervisorPolicy();
+  const inputHash = hashSupervisorPinSync(cleaned);
+
+  // 1. Check user-specific Owner / Manager PINs first to capture exact approver identity
+  for (const u of users || []) {
+    const userPin = String(u.pin || '').replace(/\D/g, '');
+    if (!userPin || userPin !== cleaned) continue;
+    const roleStr = String(u.role || '').toUpperCase();
+    const divStr = String(u.division || '').toUpperCase();
+    const isOwnerUser =
+      roleStr.includes('SUPER') ||
+      roleStr.includes('OWNER') ||
+      divStr === 'SUPER_ADMIN';
+    const isManagerUser =
+      roleStr.includes('MANAGER') ||
+      roleStr.includes('MANAJER') ||
+      roleStr.includes('SUPERVISOR') ||
+      divStr === 'EXECUTIVE';
+    if (isOwnerUser || isManagerUser) {
+      return {
+        valid: true,
+        approverName: u.name || (isOwnerUser ? 'Owner / SuperAdmin' : 'Manajer Toko'),
+        approverRole: isOwnerUser ? 'OWNER' : 'MANAGER',
+      };
+    }
+  }
+
+  // 2. Check configured Supervisor PIN hash in policy (default 123456)
+  if (inputHash === policy.supervisorPinHash) {
+    const ownerUser = (users || []).find((u) => {
+      const r = String(u.role || '').toUpperCase();
+      return r.includes('OWNER') || r.includes('SUPER');
+    });
+    return {
+      valid: true,
+      approverName: ownerUser?.name || 'Owner / Supervisor Toko',
+      approverRole: 'OWNER',
+    };
+  }
+
+  // 3. Check AppContext managementAuthPin (for seamless sync with legacy 6-digit PIN)
+  const cleanedMgmtPin = String(managementAuthPin || '').replace(/\D/g, '');
+  if (cleanedMgmtPin.length >= 4 && cleaned === cleanedMgmtPin) {
+    return {
+      valid: true,
+      approverName: 'Owner / Manajemen Toko',
+      approverRole: 'OWNER',
+    };
+  }
+
+  return { valid: false, approverName: '', approverRole: 'MANAGER' };
+}
+
+export function buildSupervisorAuditMessage(params: {
+  actionType: SupervisorActionType;
+  cashierName: string;
+  amount?: number;
+  approverName: string;
+  approverRole: 'OWNER' | 'MANAGER';
+  reason?: string;
+  detail?: string;
+  timestamp?: string;
+}): string {
+  const ts = params.timestamp || new Date().toISOString();
+  const formattedTime = new Date(ts).toLocaleString('id-ID', {
+    dateStyle: 'short',
+    timeStyle: 'medium',
+  });
+  const label = SUPERVISOR_ACTION_LABELS[params.actionType];
+  const amountStr =
+    typeof params.amount === 'number'
+      ? `Rp ${Math.round(params.amount).toLocaleString('id-ID')}`
+      : 'Rp 0';
+  const parts = [
+    `[OTORISASI SUPERVISOR: ${label}]`,
+    `Waktu: ${formattedTime}`,
+    `Kasir: ${params.cashierName}`,
+    `Nominal: ${amountStr}`,
+    `Disetujui Oleh: ${params.approverName} (${params.approverRole})`,
+  ];
+  if (params.reason) parts.push(`Alasan: ${params.reason}`);
+  if (params.detail) parts.push(`Detail: ${params.detail}`);
+  return parts.join(' | ');
+}
+
+export function createRoleProfileUser(
+  role: RbacRole,
+  existingUsers: User[] = []
+): User {
+  const found = (existingUsers || []).find((u) => {
+    const r = String(u.role || '').toUpperCase();
+    const d = String(u.division || '').toUpperCase();
+    if (role === 'OWNER') return r.includes('SUPER') || r.includes('OWNER') || d === 'SUPER_ADMIN';
+    if (role === 'MANAGER') return r.includes('MANAGER') || r.includes('MANAJER') || r.includes('SUPERVISOR');
+    if (role === 'WAREHOUSE') return r.includes('GUDANG') || r.includes('WAREHOUSE') || d === 'WAREHOUSE';
+    return r.includes('KASIR') || r.includes('CASHIER') || d === 'POS';
+  });
+
+  if (found) {
+    return {
+      ...found,
+      role:
+        role === 'OWNER'
+          ? 'Super Admin'
+          : role === 'MANAGER'
+          ? 'Manager'
+          : role === 'WAREHOUSE'
+          ? 'Inventory Staff'
+          : 'Kasir',
+      division:
+        role === 'OWNER'
+          ? 'SUPER_ADMIN'
+          : role === 'MANAGER'
+          ? 'EXECUTIVE'
+          : role === 'WAREHOUSE'
+          ? 'WAREHOUSE'
+          : 'POS',
+    };
+  }
+
+  const defaults: Record<RbacRole, User> = {
+    OWNER: {
+      id: 'rbac-owner-01',
+      user_id: 'rbac-owner-01',
+      name: 'Owner / SuperAdmin',
+      email: 'owner@jacs-retail.local',
+      status: 'Active',
+      role: 'Super Admin',
+      division: 'SUPER_ADMIN',
+      pin: DEFAULT_SUPERVISOR_PIN,
+    },
+    MANAGER: {
+      id: 'rbac-manager-01',
+      user_id: 'rbac-manager-01',
+      name: 'Manajer Toko (Supervisor)',
+      email: 'manager@jacs-retail.local',
+      status: 'Active',
+      role: 'Manager',
+      division: 'EXECUTIVE',
+      pin: DEFAULT_SUPERVISOR_PIN,
+    },
+    WAREHOUSE: {
+      id: 'rbac-warehouse-01',
+      user_id: 'rbac-warehouse-01',
+      name: 'Admin Gudang & Purchasing',
+      email: 'warehouse@jacs-retail.local',
+      status: 'Active',
+      role: 'Inventory Staff',
+      division: 'WAREHOUSE',
+      pin: '2222',
+    },
+    CASHIER: {
+      id: 'rbac-cashier-01',
+      user_id: 'rbac-cashier-01',
+      name: 'Kasir Lapangan 01',
+      email: 'cashier@jacs-retail.local',
+      status: 'Active',
+      role: 'Kasir',
+      division: 'POS',
+      pin: '1111',
+    },
+  };
+
+  return defaults[role];
+}

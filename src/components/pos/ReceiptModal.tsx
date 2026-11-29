@@ -25,6 +25,22 @@ import {
   getSectorTerminalSubtitle,
   resolveSynchronizedTerminalDisplayName,
 } from '../../utils/terminalConfigUtils';
+import { ThermalReceiptPrintModal } from './ThermalReceiptPrintModal';
+import { loadThermalPrintSettings } from '../../utils/printSettingsUtils';
+import {
+  formatDigitalReceiptWhatsApp,
+  loadWhatsAppSettings,
+  normalizeIndonesianPhone,
+  openWhatsAppMessage,
+} from '../../utils/whatsappFormatter';
+import { SupervisorPinModal } from '../common/SupervisorPinModal';
+import {
+  buildSupervisorAuditMessage,
+  isSupervisorOrOwner,
+  resolveRbacRole,
+  shouldRequireSupervisorPinForAction,
+  SupervisorApprovalResult,
+} from '../../utils/rbacPermissions';
 
 // Helper to generate a clean Code128-like SVG barcode
 const TransactionBarcodeSvg: React.FC<{ value: string; widthMm?: '58mm' | '80mm' }> = ({ value, widthMm }) => {
@@ -95,25 +111,81 @@ export const ReceiptModal: React.FC = () => {
     activeSector,
     businessDomainConfig,
     activeUser,
+    currentUser,
+    isSuperAdminAuthenticated,
+    addAuditLog,
     customers,
     voidTransaction,
     theme,
   } = useApp();
   const isLight = theme === 'light';
   const [showVoidPinAuth, setShowVoidPinAuth] = useState(false);
-  const [voidPinInput, setVoidPinInput] = useState('');
-  const [voidReason, setVoidReason] = useState('Pelanggan Batal Beli');
-  const [voidError, setVoidError] = useState<string | null>(null);
   const [waNumber, setWaNumber] = useState<string>('');
-  const [receiptWidth, setReceiptWidth] = useState<'58mm' | '80mm'>('80mm');
+  const [waCopied, setWaCopied] = useState<boolean>(false);
+  const waSettings = loadWhatsAppSettings(businessProfile);
+  const [showWaPanelExpanded, setShowWaPanelExpanded] = useState<boolean>(
+    waSettings.showAutoWhatsAppReceiptButton
+  );
+  const activeRbacRole = resolveRbacRole(currentUser || activeUser, isSuperAdminAuthenticated);
+
+  useEffect(() => {
+    setShowWaPanelExpanded(loadWhatsAppSettings(businessProfile).showAutoWhatsAppReceiptButton);
+  }, [businessProfile?.showAutoWhatsAppReceiptButton, isReceiptModalOpen]);
+
+  useEffect(() => {
+    if (!currentReceiptSale) return;
+    const directPhone = (currentReceiptSale.customer_phone || '').trim();
+    if (directPhone) {
+      setWaNumber(directPhone);
+      return;
+    }
+    if (currentReceiptSale.customer_id || currentReceiptSale.customer_name) {
+      const matchedCustomer = (customers || []).find(
+        (c) =>
+          (currentReceiptSale.customer_id && c.id === currentReceiptSale.customer_id) ||
+          (currentReceiptSale.customer_name &&
+            c.name?.toLowerCase() === currentReceiptSale.customer_name.toLowerCase())
+      );
+      if (matchedCustomer?.phone) {
+        setWaNumber(matchedCustomer.phone);
+        return;
+      }
+    }
+    setWaNumber('');
+  }, [currentReceiptSale, customers]);
+  const [receiptWidth, setReceiptWidth] = useState<'58mm' | '80mm'>(
+    () =>
+      loadThermalPrintSettings({
+        thermalPaperWidth: businessProfile?.thermalPaperWidth,
+        autoPrintReceiptAfterSale: businessProfile?.autoPrintReceiptAfterSale,
+      }).paperWidth
+  );
   const [showEscPosModal, setShowEscPosModal] = useState<boolean>(false);
   const [copiedEscPos, setCopiedEscPos] = useState<boolean>(false);
+  const [showThermalPrintModal, setShowThermalPrintModal] = useState<boolean>(false);
+  const [thermalAutoTrigger, setThermalAutoTrigger] = useState<boolean>(false);
 
   useEffect(() => {
     if (currentReceiptSale) {
       setWaNumber(currentReceiptSale.customer_phone || '');
+      const printPrefs = loadThermalPrintSettings({
+        thermalPaperWidth: businessProfile?.thermalPaperWidth,
+        autoPrintReceiptAfterSale: businessProfile?.autoPrintReceiptAfterSale,
+      });
+      setReceiptWidth(printPrefs.paperWidth);
+      if (isReceiptModalOpen && printPrefs.autoPrintAfterSale) {
+        setThermalAutoTrigger(true);
+        setShowThermalPrintModal(true);
+      } else {
+        setThermalAutoTrigger(false);
+      }
     }
-  }, [currentReceiptSale]);
+  }, [
+    currentReceiptSale,
+    isReceiptModalOpen,
+    businessProfile?.thermalPaperWidth,
+    businessProfile?.autoPrintReceiptAfterSale,
+  ]);
 
   useEffect(() => {
     if (!isReceiptModalOpen) return;
@@ -544,149 +616,45 @@ Kasir Bertugas: ${cashierDisplayName}
     showToast('Struk teks berhasil disalin ke clipboard!');
   };
 
+  const buildFormattedWaReceiptText = () => {
+    const phoneDisplay = (waNumber.trim() || currentReceiptSale.customer_phone || '').trim();
+    return formatDigitalReceiptWhatsApp(currentReceiptSale, businessProfile, {
+      customerPhone: phoneDisplay,
+      cashierName: cashierDisplayName,
+    });
+  };
+
+  const handleCopyWhatsAppReceipt = async () => {
+    const message = buildFormattedWaReceiptText();
+    try {
+      await navigator.clipboard.writeText(message);
+      setWaCopied(true);
+      showToast('Teks struk WhatsApp berhasil disalin ke clipboard!', 'success');
+      window.setTimeout(() => setWaCopied(false), 2000);
+    } catch {
+      showToast('Gagal menyalin teks struk ke clipboard.', 'error');
+    }
+  };
+
   const handleSendWhatsApp = () => {
     const phone = (waNumber.trim() || currentReceiptSale.customer_phone || '').trim();
     if (!phone) {
-      showToast('Silakan masukkan nomor WhatsApp pelanggan terlebih dahulu!');
+      showToast('Silakan masukkan nomor WhatsApp pelanggan terlebih dahulu!', 'warning');
       const inputEl = document.getElementById('input-customer-wa-receipt') as HTMLInputElement | null;
       if (inputEl) inputEl.focus();
       return;
     }
 
-    let cleanPhone = phone.replace(/\D/g, '');
-    if (cleanPhone.startsWith('0')) {
-      cleanPhone = '62' + cleanPhone.slice(1);
-    } else if (cleanPhone.startsWith('8')) {
-      cleanPhone = '62' + cleanPhone;
-    }
-
-    if (cleanPhone.length < 9) {
-      showToast('Nomor WhatsApp tidak valid! Pastikan format 08xx atau 628xx.');
+    const message = buildFormattedWaReceiptText();
+    const res = openWhatsAppMessage(phone, message);
+    if (!res.ok) {
+      showToast(res.error || 'Nomor WhatsApp tidak valid! Pastikan format 08xx atau 628xx.', 'error');
       const inputEl = document.getElementById('input-customer-wa-receipt') as HTMLInputElement | null;
       if (inputEl) inputEl.focus();
       return;
     }
 
-    const itemsList =
-      currentReceiptSale.items && currentReceiptSale.items.length > 0
-        ? currentReceiptSale.items
-            .map((it) => {
-              const tierTag = it.buildingTierBadge ? `[${it.buildingTierBadge}] ` : '';
-              const badge = it.promoBadge ? `${it.promoBadge} ` : '';
-              const fashionVar =
-                it.selectedFashionSize || it.selectedFashionColor
-                  ? ` [${[it.selectedFashionSize, it.selectedFashionColor].filter(Boolean).join(' • ')}]`
-                  : '';
-              const cleanName = `${tierTag}${badge}${it.product.name}${fashionVar}`;
-              const effUnit = Math.max(0, it.product.sell_price - (it.itemDiscount || 0));
-              const unitPrice = effUnit ? ` @ Rp ${effUnit.toLocaleString('id-ID')}` : '';
-              const freeText = (it.freeBonusQty || 0) > 0 ? ` [+Gratis ${it.freeBonusQty} unit]` : '';
-              const savings = it.promoSavings ?? ((it.itemDiscount || 0) * it.quantity);
-              const savText = savings > 0 ? ` [Hemat Rp ${savings.toLocaleString('id-ID')}]` : '';
-              const modDetails: string[] = [];
-              if (it.modifiers?.toppings && it.modifiers.toppings.length > 0) {
-                modDetails.push(`Topping: ${it.modifiers.toppings.join(', ')}`);
-              }
-              if (it.modifiers?.spicyLabel) {
-                modDetails.push(`Pedas: ${it.modifiers.spicyLabel}`);
-              }
-              if (it.modifiers?.sugarIceLabel && it.modifiers.sugarIceLabel !== 'Normal') {
-                modDetails.push(it.modifiers.sugarIceLabel);
-              }
-              if (it.modifiers?.notes) {
-                modDetails.push(`Catatan: ${it.modifiers.notes}`);
-              }
-              const modSubLine = modDetails.length > 0 ? `\n   ↳ ${modDetails.join(' • ')}` : '';
-              return `• ${cleanName} (${it.quantity}x${unitPrice}) = Rp ${it.subtotal.toLocaleString('id-ID')}${freeText}${savText}${modSubLine}`;
-            })
-            .join('\n')
-        : currentReceiptSale.items_summary;
-
-    const fnbWaModeLine = (() => {
-      if (!currentReceiptSale.fnbOrderMode) return '';
-      const modeUpper = currentReceiptSale.fnbOrderMode.toUpperCase();
-      if (modeUpper === 'DINE-IN') {
-        const rawTbl = (currentReceiptSale.fnbTableNo || 'Meja 01').trim();
-        const tblLabel = rawTbl.toLowerCase().includes('meja') ? rawTbl : `Meja ${rawTbl}`;
-        return `Pesanan   : Dine-In • ${tblLabel}\n`;
-      }
-      if (modeUpper === 'DELIVERY') {
-        return `Pesanan   : Delivery • Tanpa Meja (Kurir)\n`;
-      }
-      return `Pesanan   : Takeaway • Tanpa Meja (Bungkus)\n`;
-    })();
-
-    const message =
-      `*STRUK RESMI ${activeBusinessName.toUpperCase()}*\n` +
-      `${activeBusinessName} • ${sectorTerminalSubtitle}\n` +
-      `=================================\n` +
-      `No. Struk : ${currentReceiptSale.receipt_number || currentReceiptSale.transaction_id}\n` +
-      `Waktu     : ${formatDateLocal(currentReceiptSale.created_at || currentReceiptSale.date)}\n` +
-      `Terminal  : ${syncedTerminalName}\n` +
-      `Kasir     : ${cashierDisplayName}\n` +
-      fnbWaModeLine +
-      (currentReceiptSale.fashionAdvisorName ? `Pramuniaga: ${currentReceiptSale.fashionAdvisorName}\n` : '') +
-      `Tier      : ${currentTierLabel}\n` +
-      (currentReceiptSale.customer_name ? `Pelanggan : ${currentReceiptSale.customer_name} (${cleanPhone})\n` : '') +
-      (currentReceiptSale.isFashionExchange
-        ? `Tukar Barang: Ref ${currentReceiptSale.exchangeRefReceipt || '-'} (${currentReceiptSale.exchangeSummary || ''})\n`
-        : '') +
-      (isMember && currentReceiptSale.points_earned !== undefined && currentReceiptSale.points_earned > 0
-        ? `Reward Pts: +${currentReceiptSale.points_earned} Pts (Tersimpan ke Akun Member)\n`
-        : '') +
-      `=================================\n` +
-      `RINCIAN PESANAN:\n` +
-      `${itemsList}\n` +
-      `=================================\n` +
-      `Subtotal  : Rp ${currentReceiptSale.subtotal.toLocaleString('id-ID')}\n` +
-      (currentReceiptSale.discount > 0
-        ? `Hemat Promo: -Rp ${currentReceiptSale.discount.toLocaleString('id-ID')}${currentReceiptSale.manualDiscountReason ? ` (${currentReceiptSale.manualDiscountReason})` : ''}\n`
-        : '') +
-      (hasTax
-        ? `PPN (11%) : Rp ${calculatedTax.toLocaleString('id-ID')}\n`
-        : '') +
-      `*GRAND TOTAL : Rp ${currentReceiptSale.total_amount.toLocaleString('id-ID')}*\n` +
-      `Metode    : ${payInfo.label}\n` +
-      (isSplitReceipt
-        ? `Tunai (1-10101): Rp ${splitCashAmt.toLocaleString('id-ID')}\n` +
-          `Non-Tunai (${splitNonCashChannel}): Rp ${splitNonCashAmt.toLocaleString('id-ID')}\n`
-        : '') +
-      (isKasbonReceipt
-        ? `Total Tagihan : Rp ${currentReceiptSale.total_amount.toLocaleString('id-ID')}\n` +
-          `DP Dibayar    : Rp ${kasbonDpPaid.toLocaleString('id-ID')}\n` +
-          `*Sisa Piutang : Rp ${kasbonRemainingAr.toLocaleString('id-ID')}*\n` +
-          `Jatuh Tempo   : ${kasbonDueDateStr} (+${kasbonTempoDays} Hari)\n`
-        : '') +
-      (isLaundryReceipt
-        ? `Tag Kantong : ${laundryTagCode}\n` +
-          `Jumlah Pcs  : ${laundryTotalPcs} Pcs\n` +
-          (currentReceiptSale.laundryConditionNotes && currentReceiptSale.laundryConditionNotes !== '-'
-            ? `Kondisi Awal: ${currentReceiptSale.laundryConditionNotes}\n`
-            : '') +
-          (laundryEstDoneDisplay ? `Est. Selesai: ${laundryEstDoneDisplay} (${currentReceiptSale.laundrySlaLabel || 'SLA'})\n` : '') +
-          `Status Bayar: ${laundryPayStatusLabel}\n`
-        : '') +
-      (!isKasbonReceipt && !isSplitReceipt && currentReceiptSale.amount_paid && !isLaundryReceipt
-        ? `Dibayar   : Rp ${currentReceiptSale.amount_paid.toLocaleString('id-ID')}\n`
-        : '') +
-      (!isKasbonReceipt && currentReceiptSale.change_amount
-        ? `Kembalian : Rp ${currentReceiptSale.change_amount.toLocaleString('id-ID')}\n`
-        : '') +
-      `=================================\n` +
-      `Kasir: ${cashierDisplayName}\n` +
-      (hasValidProfileValue(businessProfile?.footerNote) ? `${businessProfile!.footerNote}\n` : '') +
-      `${businessProfile?.name || 'JacS RetailOS ERP'}${hasValidProfileValue(businessProfile?.headerNote) ? ` • ${businessProfile!.headerNote}` : ''}`;
-
-    const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
-    const link = document.createElement('a');
-    link.href = waUrl;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
-    showToast(`Membuka WhatsApp untuk mengirim struk ke ${cleanPhone}...`);
+    showToast(`Membuka WhatsApp untuk mengirim struk ke +${res.normalizedPhone}...`, 'success');
   };
 
   return (
@@ -1433,64 +1401,107 @@ Kasir Bertugas: ${cashierDisplayName}
             {/* KOLOM KANAN: Panel Aksi & Driver ESC/POS */}
             <div className="w-full md:w-2/5 flex flex-col gap-3 justify-start shrink-0">
               {/* Bilah Direct WhatsApp Receipt */}
-              <div className={`w-full rounded-xl p-3 space-y-2 border transition-colors ${
-                isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#0d1117] border-[#30363d]'
-              }`}>
-                <div className="flex items-center justify-between text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                  <div className="flex items-center gap-1.5">
-                    <Smartphone className="w-4 h-4 text-emerald-500 shrink-0" />
-                    <span>Direct WhatsApp Receipt</span>
+              {!showWaPanelExpanded ? (
+                <button
+                  type="button"
+                  onClick={() => setShowWaPanelExpanded(true)}
+                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition ${
+                    isLight
+                      ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+                      : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/35 text-emerald-300'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Smartphone className="w-4 h-4 text-emerald-500" />
+                    <span>Kirim Struk Digital ke WA Pelanggan</span>
+                  </span>
+                  <span className="text-[10px] font-mono opacity-80">Buka</span>
+                </button>
+              ) : (
+                <div className={`w-full rounded-xl p-3 space-y-2 border transition-colors ${
+                  isLight ? 'bg-emerald-50/50 border-emerald-200' : 'bg-[#0d1117] border-emerald-500/30'
+                }`}>
+                  <div className="flex items-center justify-between text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    <div className="flex items-center gap-1.5">
+                      <Smartphone className="w-4 h-4 text-emerald-500 shrink-0" />
+                      <span>Struk Digital WhatsApp Pelanggan</span>
+                    </div>
+                    <span className="text-[10px] text-gray-400 font-mono font-normal">
+                      {normalizeIndonesianPhone(waNumber)
+                        ? `+${normalizeIndonesianPhone(waNumber)}`
+                        : 'wa.me'}
+                    </span>
                   </div>
-                  <span className="text-[10px] text-gray-400 font-mono font-normal">wa.me resmi</span>
-                </div>
 
-                <div className="space-y-2">
-                  <label htmlFor="input-customer-wa-receipt" className={`block text-[11px] font-normal ${isLight ? 'text-slate-600' : 'text-gray-300'}`}>
-                    Nomor HP Pelanggan (08xx / 628xx):
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="tel"
-                      id="input-customer-wa-receipt"
-                      placeholder="Contoh: 081234567890..."
-                      value={waNumber}
-                      onChange={(e) => setWaNumber(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleSendWhatsApp();
-                        }
-                      }}
-                      className={`w-full text-xs rounded-lg px-3 py-2 outline-none font-mono tracking-wide placeholder:italic border transition-colors ${
-                        isLight
-                          ? 'bg-white border-slate-300 text-slate-800 focus:border-emerald-500'
-                          : 'bg-[#161b22] border-[#30363d] text-white focus:border-emerald-500 placeholder:text-gray-500'
-                      }`}
-                    />
-                    {waNumber && (
+                  <div className="space-y-2">
+                    <label htmlFor="input-customer-wa-receipt" className={`block text-[11px] font-normal ${isLight ? 'text-slate-600' : 'text-gray-300'}`}>
+                      Nomor WA Pelanggan (otomatis konversi 08xx → 628xx):
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="tel"
+                        id="input-customer-wa-receipt"
+                        placeholder="Contoh: 081234567890..."
+                        value={waNumber}
+                        onChange={(e) => setWaNumber(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSendWhatsApp();
+                          }
+                        }}
+                        className={`w-full text-xs rounded-lg px-3 py-2 outline-none font-mono tracking-wide placeholder:italic border transition-colors ${
+                          isLight
+                            ? 'bg-white border-slate-300 text-slate-800 focus:border-emerald-500'
+                            : 'bg-[#161b22] border-[#30363d] text-white focus:border-emerald-500 placeholder:text-gray-500'
+                        }`}
+                      />
+                      {waNumber && (
+                        <button
+                          type="button"
+                          onClick={() => setWaNumber('')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white p-1 text-xs cursor-pointer"
+                          title="Hapus nomor"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-1.5">
                       <button
+                        id="btn-send-wa"
                         type="button"
-                        onClick={() => setWaNumber('')}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white p-1 text-xs cursor-pointer"
-                        title="Hapus nomor"
+                        onClick={handleSendWhatsApp}
+                        className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2.5 px-4 rounded-xl shadow-[0_0_15px_rgba(16,185,129,0.25)] transition cursor-pointer text-xs active:scale-[0.99]"
+                        title="Kirim rincian nota transaksi via WhatsApp"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        <Send className="w-3.5 h-3.5 shrink-0" />
+                        <span>Kirim Struk ke WA Pelanggan</span>
                       </button>
-                    )}
-                  </div>
 
-                  <button
-                    id="btn-send-wa"
-                    type="button"
-                    onClick={handleSendWhatsApp}
-                    className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2.5 px-4 rounded-xl shadow-[0_0_15px_rgba(16,185,129,0.25)] transition cursor-pointer text-xs active:scale-[0.99]"
-                    title="Kirim rincian nota transaksi via WhatsApp"
-                  >
-                    <Send className="w-3.5 h-3.5 shrink-0" />
-                    <span>Kirim Struk ke WhatsApp</span>
-                  </button>
+                      <button
+                        id="btn-copy-wa-receipt-text"
+                        type="button"
+                        onClick={handleCopyWhatsAppReceipt}
+                        className={`w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs font-medium transition cursor-pointer active:scale-[0.99] ${
+                          isLight
+                            ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700'
+                            : 'bg-[#161b22] hover:bg-[#21262d] border-[#30363d] text-slate-200'
+                        }`}
+                        title="Salin format teks struk WhatsApp ke clipboard"
+                      >
+                        {waCopied ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5 text-emerald-500" />
+                        )}
+                        <span>{waCopied ? 'Teks Struk WA Tersalin!' : 'Salin Teks Struk WA'}</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Tumpukan Tombol Aksi Kasir Termasuk ESC/POS Raw Driver */}
               <div className="w-full flex flex-col gap-2.5 pt-1">
@@ -1508,27 +1519,68 @@ Kasir Bertugas: ${cashierDisplayName}
                   </button>
                 )}
 
-                {/* Tombol Utama 1: Cetak Struk Hardware */}
+                {/* Tombol Utama 1: Cetak Struk Thermal (58mm / 80mm) */}
+                <button
+                  id="btn-open-thermal-receipt-58-80"
+                  type="button"
+                  onClick={() => {
+                    setThermalAutoTrigger(false);
+                    setShowThermalPrintModal(true);
+                  }}
+                  className="w-full flex items-center justify-center gap-2.5 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold py-3.5 px-4 rounded-xl shadow-[0_0_18px_rgba(6,182,212,0.35)] transition cursor-pointer text-sm sm:text-base active:scale-[0.99] border border-cyan-400/40"
+                  title="Buka Pratinjau & Cetak Struk Thermal Presisi 58mm / 80mm"
+                >
+                  <Printer className="w-5 h-5 shrink-0" />
+                  <span>Cetak Struk (58mm / 80mm)</span>
+                </button>
+
+                {/* Tombol Cetak Cepat Default Browser */}
                 <button
                   id="btn-print-receipt"
                   onClick={handlePrint}
-                  className={`w-full flex items-center justify-center gap-2.5 text-white font-medium py-3.5 px-4 rounded-xl shadow-[0_0_15px_rgba(0,82,255,0.4)] transition cursor-pointer text-base active:scale-[0.99] border ${
+                  className={`w-full flex items-center justify-center gap-2.5 text-white font-medium py-3 px-4 rounded-xl shadow-[0_0_15px_rgba(0,82,255,0.28)] transition cursor-pointer text-sm active:scale-[0.99] border ${
                     isVoided 
                       ? 'bg-rose-600 hover:bg-rose-700 border-rose-400/40' 
                       : 'bg-[#0052FF] hover:bg-[#0043d1] border-blue-400/40'
                   }`}
-                  title={isVoided ? "Cetak Bukti Pembatalan (Void)" : "Cetak Struk Kasir [Enter / F12]"}
+                  title={isVoided ? "Cetak Bukti Pembatalan (Void)" : "Cetak Cepat Struk Kasir [Enter / F12]"}
                 >
-                  <Printer className="w-5 h-5 shrink-0" />
-                  <span>{isVoided ? 'Cetak Bukti Pembatalan (Void)' : 'Cetak Struk [Enter / F12]'}</span>
+                  <Printer className="w-4 h-4 shrink-0" />
+                  <span>{isVoided ? 'Cetak Bukti Pembatalan (Void)' : 'Cetak Cepat [Enter / F12]'}</span>
                 </button>
 
                 {/* Tombol Void Transaksi (Hanya jika belum void) */}
                 {!isVoided && (
                   <button
                     onClick={() => {
-                      setVoidPinInput('');
-                      setVoidError(null);
+                      const requiresPin = shouldRequireSupervisorPinForAction(
+                        activeRbacRole,
+                        'VOID_NOTA'
+                      );
+                      if (!requiresPin) {
+                        const approverName =
+                          currentUser?.name || activeUser?.name || 'Owner / Supervisor';
+                        const approverRole = isSupervisorOrOwner(activeRbacRole)
+                          ? (activeRbacRole as 'OWNER' | 'MANAGER')
+                          : 'MANAGER';
+                        const reasonText = `Void langsung oleh ${approverName} (${activeRbacRole})`;
+                        voidTransaction(trxIdentifier, reasonText);
+                        addAuditLog(
+                          'SUPERVISOR_VOID_NOTA',
+                          buildSupervisorAuditMessage({
+                            actionType: 'VOID_NOTA',
+                            cashierName: cashierDisplayName,
+                            amount: currentReceiptSale.total_amount || 0,
+                            approverName,
+                            approverRole,
+                            reason: reasonText,
+                            detail: `Nota ${trxIdentifier}`,
+                          }),
+                          'WARNING'
+                        );
+                        showToast(`Transaksi ${trxIdentifier} dibatalkan (VOID) oleh ${approverName}.`, 'warning');
+                        return;
+                      }
                       setShowVoidPinAuth(true);
                     }}
                     className="w-full flex items-center justify-center gap-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 dark:text-rose-400 border border-rose-500/30 font-medium py-3 px-4 rounded-xl transition cursor-pointer text-sm active:scale-[0.99]"
@@ -1658,83 +1710,53 @@ Kasir Bertugas: ${cashierDisplayName}
         </div>
       )}
       {/* Supervisor PIN Authorization Modal for Void */}
-      {showVoidPinAuth && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/90 backdrop-blur-md p-4 animate-in fade-in duration-200">
-          <div className="w-full max-w-sm bg-[#161b22] border border-rose-500/40 rounded-2xl shadow-[0_0_24px_rgba(244,63,94,0.15)] p-6 text-white text-center space-y-6">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-rose-500">
-                <ShieldAlert className="w-5 h-5" />
-                <h3 className="font-medium text-base uppercase tracking-wider">Otorisasi Void</h3>
-              </div>
-              <button onClick={() => setShowVoidPinAuth(false)} className="text-gray-500 hover:text-white p-1 rounded-lg active:scale-[0.99]"><X className="w-5 h-5" /></button>
-            </div>
+      <SupervisorPinModal
+        isOpen={showVoidPinAuth}
+        onClose={() => setShowVoidPinAuth(false)}
+        actionType="VOID_NOTA"
+        title="Otorisasi Void / Pembatalan Nota"
+        subtitle="Pembatalan nota transaksi dan pengembalian stok oleh kasir wajib diverifikasi PIN Supervisor / Owner."
+        cashierName={cashierDisplayName}
+        amount={currentReceiptSale.total_amount || 0}
+        detailText={`No. Nota: ${trxIdentifier}`}
+        onAuthorized={(approval: SupervisorApprovalResult) => {
+          voidTransaction(
+            trxIdentifier,
+            `${approval.reason} (Disetujui: ${approval.approverName})`
+          );
+          addAuditLog(
+            'SUPERVISOR_VOID_NOTA',
+            buildSupervisorAuditMessage({
+              actionType: 'VOID_NOTA',
+              cashierName: cashierDisplayName,
+              amount: currentReceiptSale.total_amount || 0,
+              approverName: approval.approverName,
+              approverRole: approval.approverRole,
+              reason: approval.reason,
+              detail: `Nota ${trxIdentifier}`,
+              timestamp: approval.timestamp,
+            }),
+            'WARNING'
+          );
+          setShowVoidPinAuth(false);
+          showToast(
+            `Transaksi ${trxIdentifier} dibatalkan (VOID) • Disetujui ${approval.approverName}`,
+            'warning'
+          );
+        }}
+      />
 
-            <div className="space-y-2">
-              <p className="text-xs text-gray-400 font-normal">Masukkan PIN Supervisor (1234 / 8888) untuk membatalkan transaksi ini.</p>
-              
-              <div className="flex justify-center gap-4 py-4">
-                {[0, 1, 2, 3].map((idx) => (
-                  <div key={idx} className={`w-4 h-4 rounded-full border-2 transition-all duration-150 ${idx < voidPinInput.length ? 'bg-rose-500 border-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.6)] scale-110' : 'bg-transparent border-[#30363d]'}`} />
-                ))}
-              </div>
-
-              {voidError && <div className="text-[10px] font-medium text-rose-500 animate-bounce">{voidError}</div>}
-            </div>
-
-            <div className="space-y-4">
-              <div className="text-left">
-                <label className="text-[10px] font-normal text-gray-400 uppercase tracking-wider ml-1">Alasan Pembatalan:</label>
-                <select 
-                  value={voidReason}
-                  onChange={(e) => setVoidReason(e.target.value)}
-                  className="w-full bg-[#0d1117] border border-[#30363d] rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-rose-500 transition font-normal"
-                >
-                  <option value="Pelanggan Batal Beli">Pelanggan Batal Beli</option>
-                  <option value="Salah Scan / Input">Salah Scan / Input</option>
-                  <option value="Ganti Metode Bayar">Ganti Metode Bayar</option>
-                  <option value="Lainnya">Lainnya</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'].map((key) => (
-                  <button
-                    key={key}
-                    onClick={() => {
-                      if (key === 'C') setVoidPinInput('');
-                      else if (key === '⌫') setVoidPinInput(p => p.slice(0, -1));
-                      else if (voidPinInput.length < 4) {
-                        const next = voidPinInput + key;
-                        setVoidPinInput(next);
-                        if (next.length === 4) {
-                          if (next === '1234' || next === '8888') {
-                            voidTransaction(trxIdentifier, voidReason);
-                            setShowVoidPinAuth(false);
-                            showToast('Transaksi berhasil dibatalkan (VOID)');
-                          } else {
-                            setVoidError('PIN Supervisor tidak valid');
-                            setTimeout(() => {
-                              setVoidPinInput('');
-                              setVoidError(null);
-                            }, 800);
-                          }
-                        }
-                      }
-                    }}
-                    className={`h-12 rounded-xl font-mono font-normal flex items-center justify-center transition active:scale-[0.99] ${
-                      key === 'C' || key === '⌫' 
-                        ? 'bg-[#21262d] text-gray-400 text-xs' 
-                        : 'bg-[#30363d] text-white hover:bg-[#3b424a]'
-                    }`}
-                  >
-                    {key}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Modal Cetak Struk Thermal Presisi (58mm & 80mm) */}
+      <ThermalReceiptPrintModal
+        isOpen={showThermalPrintModal}
+        sale={currentReceiptSale}
+        onClose={() => {
+          setShowThermalPrintModal(false);
+          setThermalAutoTrigger(false);
+        }}
+        isPostCheckout={thermalAutoTrigger}
+        isLight={isLight}
+      />
     </>
   );
 };
