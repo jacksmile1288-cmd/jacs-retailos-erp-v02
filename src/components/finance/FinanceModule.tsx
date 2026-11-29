@@ -7,6 +7,7 @@ import { AccountsReceivableTab } from './AccountsReceivableTab';
 import { FinancialReportsTab } from './FinancialReportsTab';
 import { CashReconciliationTab } from './CashReconciliationTab';
 import { PromoAuditRebateTab } from './PromoAuditRebateTab';
+import { AiCashierAuditPanel } from '../executive/AiCashierAuditPanel';
 import { TenantRentManagementTab, loadTenantRentContracts } from './TenantRentManagementTab';
 import { JournalVoucherModal } from './JournalVoucherModal';
 import { CashEntryModal } from './CashEntryModal';
@@ -30,6 +31,7 @@ import {
   Shirt,
   Tag,
   Building2,
+  ShieldAlert,
 } from 'lucide-react';
 import { estimateFleetDeliveryExpense } from '../../utils/buildingTierPricing';
 import { calculateFashionFinanceSummary } from '../../utils/fashionAnalytics';
@@ -387,6 +389,7 @@ export const FinanceModule: React.FC = () => {
     { id: 'reports', label: t.tabReports },
     { id: 'tenant_rent', label: t.tabTenantRent, icon: Building2 },
     { id: 'cash_reconciliation', label: t.tabRecon },
+    { id: 'ai_fraud_audit', label: 'AI Audit Anti-Fraud', icon: ShieldAlert },
     { id: 'promo_audit', label: t.tabPromoAudit, icon: Receipt },
     { id: 'master_data', label: t.tabMaster, icon: Database },
   ];
@@ -399,6 +402,7 @@ export const FinanceModule: React.FC = () => {
       reports: { title: 'Laporan Laba Rugi & Keuangan', fileSlug: 'laporan-laba-rugi' },
       tenant_rent: { title: 'Manajemen Sewa Tenant & Gerai', fileSlug: 'sewa-tenant-gerai' },
       cash_reconciliation: { title: 'Rekonsiliasi Shift Kasir', fileSlug: 'rekonsiliasi-shift' },
+      ai_fraud_audit: { title: 'AI Audit Anomali Kasir & Anti-Fraud', fileSlug: 'ai-audit-anti-fraud' },
       promo_audit: { title: 'Audit Beban Promo & Klaim Rebate', fileSlug: 'audit-rebate-promo' },
       master_data: { title: 'Katalog Harga & Data Master', fileSlug: 'katalog-harga-master' },
     };
@@ -1188,6 +1192,8 @@ export const FinanceModule: React.FC = () => {
           <TenantRentManagementTab isLight={isLight} />
         ) : financeMainTab === 'cash_reconciliation' ? (
           <CashReconciliationTab isLight={isLight} />
+        ) : financeMainTab === 'ai_fraud_audit' ? (
+          <AiCashierAuditPanel isLight={isLight} />
         ) : financeMainTab === 'promo_audit' ? (
           <PromoAuditRebateTab isLight={isLight} onNavigateToAP={() => setFinanceMainTab('ap')} />
         ) : null}

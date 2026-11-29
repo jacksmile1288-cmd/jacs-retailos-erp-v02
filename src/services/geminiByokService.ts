@@ -25,9 +25,13 @@ export const JACS_CUSTOM_AI_PROVIDER_STORAGE = 'jacs_ai_provider';
 export const JACS_AI_AUTO_FAILOVER_STORAGE = 'jacs_ai_auto_failover';
 export const JACS_GEMINI_MODEL_STORAGE = 'jacs_gemini_model';
 
-// Active supported Gemini models (per @google/genai active catalog — never deprecated 1.5/2.0 models)
+// Active supported Gemini models (preferring gemini-2.5-flash via server-side /api/gemini/generate)
 export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-const FALLBACK_GEMINI_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+export const GEMINI_OFFICIAL_REST_BASE =
+  'https://generativelanguage.googleapis.com/v1beta/models';
+export const SERVER_GEMINI_GENERATE_ENDPOINT = '/api/gemini/generate';
+export const SERVER_GEMINI_STREAM_ENDPOINT = '/api/gemini/stream';
+export const SERVER_GEMINI_STATUS_ENDPOINT = '/api/gemini/status';
 
 export const OPENAI_CHAT_COMPLETIONS_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
@@ -87,7 +91,8 @@ export const AI_PROVIDER_CATALOG: Record<AiEngineProvider, AiProviderCatalogItem
     prefixHint: 'AIza... / AQ...',
     placeholder: 'AIzaSy... / AQ.... (Tempelkan API Key Google Gemini di sini)',
     defaultModel: DEFAULT_GEMINI_MODEL,
-    endpointLabel: 'Google GenAI (gemini-2.5-flash / gemini-4-hydrogen)',
+    endpointLabel:
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
     keyPortalUrl: 'https://aistudio.google.com/app/apikey',
     guideSteps: [
       'Klik tombol "Ambil API Key Google Gemini ↗" lalu login menggunakan akun Google (Gmail) milik toko.',
@@ -339,12 +344,8 @@ export function setCustomStoreGeminiApiKey(rawKey: string): string {
 }
 
 export function getDefaultEnvGeminiApiKey(): string {
-  try {
-    const envObj = (import.meta as any)?.env || {};
-    return String(envObj.VITE_GEMINI_API_KEY || '').trim();
-  } catch {
-    return '';
-  }
+  // Server manages GEMINI_API_KEY via /api/gemini/generate (never exposed to the browser)
+  return '';
 }
 
 export interface ResolvedAiConfigInfo {
@@ -429,28 +430,14 @@ export function resolveEffectiveAiConfig(
     };
   }
 
-  // 3. Fallback to default env Gemini key (Demo)
-  const envKey = getDefaultEnvGeminiApiKey();
-  if (envKey) {
-    return {
-      apiKey: envKey,
-      provider: 'gemini',
-      detectedFromPrefix: false,
-      source: 'DEFAULT_ENV',
-      hasCustomKey: false,
-      defaultModel: DEFAULT_GEMINI_MODEL,
-      backupProvidersReady,
-      autoFailoverEnabled,
-    };
-  }
-
+  // 3. Fallback to server-side managed Gemini API (/api/gemini/generate using process.env.GEMINI_API_KEY)
   return {
     apiKey: '',
-    provider: primaryProvider,
+    provider: 'gemini',
     detectedFromPrefix: false,
-    source: 'NONE',
+    source: 'DEFAULT_ENV',
     hasCustomKey: false,
-    defaultModel: AI_PROVIDER_CATALOG[primaryProvider].defaultModel,
+    defaultModel: DEFAULT_GEMINI_MODEL,
     backupProvidersReady,
     autoFailoverEnabled,
   };
@@ -547,16 +534,24 @@ export interface AiDirectResult {
 
 export type GeminiDirectResult = AiDirectResult;
 
-async function fetchGeminiGenerateContent(
+async function fetchGeminiOfficialRestDirect(
   apiKey: string,
   model: string,
   req: AiDirectRequest
-): Promise<{ ok: boolean; status: number; text: string; errorMessage?: string }> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+): Promise<{
+  ok: boolean;
+  status: number;
+  text: string;
+  modelUsed?: string;
+  source?: GeminiKeySource;
+  errorMessage?: string;
+}> {
+  const modelName = model || DEFAULT_GEMINI_MODEL;
+  const endpoint = `${GEMINI_OFFICIAL_REST_BASE}/${encodeURIComponent(
+    modelName
+  )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
 
-  const bodyPayload: Record<string, any> = {
+  const bodyPayload: Record<string, unknown> = {
     contents: [
       {
         role: 'user',
@@ -571,10 +566,15 @@ async function fetchGeminiGenerateContent(
     };
   }
 
+  const generationConfig: Record<string, unknown> = {};
   if (req.responseMimeType) {
-    bodyPayload.generationConfig = {
-      responseMimeType: req.responseMimeType,
-    };
+    generationConfig.responseMimeType = req.responseMimeType;
+  }
+  if (typeof req.maxTokens === 'number' && req.maxTokens > 0) {
+    generationConfig.maxOutputTokens = req.maxTokens;
+  }
+  if (Object.keys(generationConfig).length > 0) {
+    bodyPayload.generationConfig = generationConfig;
   }
 
   const response = await fetch(endpoint, {
@@ -588,17 +588,116 @@ async function fetchGeminiGenerateContent(
   if (!response.ok) {
     const errMsg =
       rawJson?.error?.message ||
-      `HTTP ${response.status} ${response.statusText || 'Gemini API Error'}`;
-    return { ok: false, status: response.status, text: '', errorMessage: errMsg };
+      `HTTP ${response.status} ${response.statusText || 'Google Gemini REST API Error'}`;
+    return {
+      ok: false,
+      status: response.status,
+      text: '',
+      modelUsed: modelName,
+      source: 'CUSTOM_STORE',
+      errorMessage: errMsg,
+    };
   }
 
-  const parts = rawJson?.candidates?.[0]?.content?.parts || [];
-  const extracted = parts
-    .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
-    .join('')
-    .trim();
+  const parts = rawJson?.candidates?.[0]?.content?.parts;
+  const extracted = Array.isArray(parts)
+    ? parts
+        .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+        .join('')
+        .trim()
+    : '';
 
-  return { ok: true, status: response.status, text: extracted };
+  return {
+    ok: true,
+    status: response.status,
+    text: extracted,
+    modelUsed: modelName,
+    source: 'CUSTOM_STORE',
+  };
+}
+
+async function fetchGeminiGenerateContent(
+  customApiKey: string,
+  model: string,
+  req: AiDirectRequest
+): Promise<{
+  ok: boolean;
+  status: number;
+  text: string;
+  modelUsed?: string;
+  source?: GeminiKeySource;
+  errorMessage?: string;
+}> {
+  const trimmedKey = customApiKey.trim();
+  const payload: Record<string, unknown> = {
+    userPrompt: req.userPrompt,
+    model: model || DEFAULT_GEMINI_MODEL,
+  };
+
+  if (req.systemPrompt?.trim()) {
+    payload.systemPrompt = req.systemPrompt.trim();
+  }
+  if (req.responseMimeType) {
+    payload.responseMimeType = req.responseMimeType;
+  }
+  if (typeof req.maxTokens === 'number' && req.maxTokens > 0) {
+    payload.maxTokens = req.maxTokens;
+  }
+  if (trimmedKey) {
+    payload.customApiKey = trimmedKey;
+  }
+
+  try {
+    const response = await fetch(SERVER_GEMINI_GENERATE_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    const isJsonResponse = contentType.toLowerCase().includes('application/json');
+
+    // If deployed as a static bundle without the Express backend, fall back to direct REST with BYOK key
+    if ((!isJsonResponse || response.status === 404 || response.status === 405) && trimmedKey) {
+      return await fetchGeminiOfficialRestDirect(trimmedKey, model || DEFAULT_GEMINI_MODEL, req);
+    }
+
+    const rawJson = isJsonResponse ? await response.json().catch(() => null) : null;
+
+    if (!response.ok || !rawJson?.ok) {
+      const errMsg =
+        rawJson?.error ||
+        `HTTP ${response.status} ${response.statusText || 'Server Gemini API Error'}`;
+      return {
+        ok: false,
+        status: rawJson?.statusCode || response.status,
+        text: '',
+        modelUsed: rawJson?.modelUsed || model || DEFAULT_GEMINI_MODEL,
+        source: rawJson?.source,
+        errorMessage: errMsg,
+      };
+    }
+
+    return {
+      ok: true,
+      status: rawJson.statusCode || response.status,
+      text: typeof rawJson.text === 'string' ? rawJson.text.trim() : '',
+      modelUsed: rawJson.modelUsed || model || DEFAULT_GEMINI_MODEL,
+      source: rawJson.source,
+    };
+  } catch (err: any) {
+    // If local /api/gemini/generate endpoint is unreachable and store BYOK key is present, call official REST directly
+    if (trimmedKey) {
+      return await fetchGeminiOfficialRestDirect(trimmedKey, model || DEFAULT_GEMINI_MODEL, req);
+    }
+    return {
+      ok: false,
+      status: 0,
+      text: '',
+      modelUsed: model || DEFAULT_GEMINI_MODEL,
+      errorMessage: err?.message || 'Koneksi jaringan ke server Gemini API terputus.',
+    };
+  }
 }
 
 async function fetchOpenAiCompatibleCompletion(
@@ -713,46 +812,42 @@ async function executeSingleProviderRequest(
       req.model && req.model.toLowerCase().startsWith('gemini')
         ? req.model.trim()
         : DEFAULT_GEMINI_MODEL;
-    const candidateModels = Array.from(new Set([preferredModel, ...FALLBACK_GEMINI_MODELS]));
 
-    let lastStatus: number | undefined;
-    let lastError = 'Gagal menghubungi Google Gemini API.';
-
-    for (const modelName of candidateModels) {
-      try {
-        const attempt = await fetchGeminiGenerateContent(apiKey, modelName, req);
-        lastStatus = attempt.status;
-        if (attempt.ok) {
-          return {
-            ok: true,
-            text: attempt.text,
-            providerUsed: 'gemini',
-            modelUsed: modelName,
-            source,
-            latencyMs: Math.round(performance.now() - startedAt),
-            statusCode: attempt.status,
-          };
-        }
-        lastError = attempt.errorMessage || `HTTP ${attempt.status}`;
-        if (attempt.status !== 404) {
-          break;
-        }
-      } catch (err: any) {
-        lastError = err?.message || 'Koneksi jaringan ke Google Gemini API terputus.';
-        break;
+    try {
+      const attempt = await fetchGeminiGenerateContent(apiKey, preferredModel, req);
+      if (attempt.ok) {
+        return {
+          ok: true,
+          text: attempt.text,
+          providerUsed: 'gemini',
+          modelUsed: attempt.modelUsed || preferredModel,
+          source: attempt.source || source,
+          latencyMs: Math.round(performance.now() - startedAt),
+          statusCode: attempt.status,
+        };
       }
-    }
 
-    return {
-      ok: false,
-      text: '',
-      providerUsed: 'gemini',
-      modelUsed: preferredModel,
-      source,
-      latencyMs: Math.round(performance.now() - startedAt),
-      statusCode: lastStatus,
-      error: lastError,
-    };
+      return {
+        ok: false,
+        text: '',
+        providerUsed: 'gemini',
+        modelUsed: attempt.modelUsed || preferredModel,
+        source: attempt.source || source,
+        latencyMs: Math.round(performance.now() - startedAt),
+        statusCode: attempt.status,
+        error: attempt.errorMessage || `HTTP ${attempt.status}`,
+      };
+    } catch (err: any) {
+      return {
+        ok: false,
+        text: '',
+        providerUsed: 'gemini',
+        modelUsed: preferredModel,
+        source,
+        latencyMs: Math.round(performance.now() - startedAt),
+        error: err?.message || 'Koneksi jaringan ke server Gemini API terputus.',
+      };
+    }
   }
 
   if (provider === 'anthropic') {
@@ -858,18 +953,15 @@ export async function callAiDirect(req: AiDirectRequest): Promise<AiDirectResult
 
     const explicitKey = String(req.apiKeyOverride || '').trim();
     const keys = getApiKeysByProvider();
-    let apiKey = explicitKey || (keys[provider] || '').trim();
+    const apiKey = explicitKey || (keys[provider] || '').trim();
     let source: GeminiKeySource = apiKey ? 'CUSTOM_STORE' : 'NONE';
 
     if (!apiKey && provider === 'gemini') {
-      const envKey = getDefaultEnvGeminiApiKey();
-      if (envKey) {
-        apiKey = envKey;
-        source = 'DEFAULT_ENV';
-      }
+      // Delegate to server-side GEMINI_API_KEY via /api/gemini/generate
+      source = 'DEFAULT_ENV';
     }
 
-    if (!apiKey) {
+    if (!apiKey && provider !== 'gemini') {
       return {
         ok: false,
         text: '',
@@ -933,15 +1025,11 @@ export async function callAiDirect(req: AiDirectRequest): Promise<AiDirectResult
     }
   }
 
-  // 3. Last-resort fallback to default env Gemini key (Demo) if not already tried with the same key
-  const envGeminiKey = getDefaultEnvGeminiApiKey();
-  if (
-    envGeminiKey &&
-    !candidates.some((c) => c.provider === 'gemini' && c.apiKey === envGeminiKey)
-  ) {
+  // 3. Server-side managed Gemini API fallback (/api/gemini/generate using process.env.GEMINI_API_KEY)
+  if (!candidates.some((c) => c.provider === 'gemini' && c.source === 'DEFAULT_ENV')) {
     candidates.push({
       provider: 'gemini',
-      apiKey: envGeminiKey,
+      apiKey: '',
       source: 'DEFAULT_ENV',
       isPrimary: candidates.length === 0 && primaryProvider === 'gemini',
     });
@@ -955,7 +1043,7 @@ export async function callAiDirect(req: AiDirectRequest): Promise<AiDirectResult
       modelUsed: AI_PROVIDER_CATALOG[primaryProvider].defaultModel,
       source: 'NONE',
       latencyMs: Math.round(performance.now() - startedAt),
-      error: 'Belum ada API Key AI yang dikonfigurasi (Custom Toko maupun VITE_GEMINI_API_KEY kosong).',
+      error: 'Belum ada API Key AI yang dikonfigurasi.',
       attemptedProviders: [],
     };
   }
@@ -1028,18 +1116,14 @@ export async function testAiByokConnection(
   const trimmedCandidate = String(candidateKey || '').trim();
   const keys = getApiKeysByProvider();
 
-  let effectiveKey = trimmedCandidate || (keys[provider] || '').trim();
-  let source: GeminiKeySource = effectiveKey ? 'CUSTOM_STORE' : 'NONE';
+  const effectiveKey = trimmedCandidate || (keys[provider] || '').trim();
+  const source: GeminiKeySource = effectiveKey
+    ? 'CUSTOM_STORE'
+    : provider === 'gemini'
+    ? 'DEFAULT_ENV'
+    : 'NONE';
 
-  if (!effectiveKey && provider === 'gemini') {
-    const envKey = getDefaultEnvGeminiApiKey();
-    if (envKey) {
-      effectiveKey = envKey;
-      source = 'DEFAULT_ENV';
-    }
-  }
-
-  if (!effectiveKey) {
+  if (!effectiveKey && provider !== 'gemini') {
     return {
       ok: false,
       provider,
@@ -1059,10 +1143,11 @@ export async function testAiByokConnection(
     maxTokens: 16,
   });
 
+  const resolvedSource = ping.source || source;
   const sourceLabel =
-    source === 'CUSTOM_STORE'
+    resolvedSource === 'CUSTOM_STORE'
       ? `CUSTOM ${providerMeta.badgeCode}`
-      : 'DEFAULT DEMO (VITE_GEMINI_API_KEY)';
+      : 'SERVER GEMINI API (DEFAULT)';
 
   if (ping.ok) {
     return {

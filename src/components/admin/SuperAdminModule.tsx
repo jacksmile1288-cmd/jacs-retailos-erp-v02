@@ -140,6 +140,9 @@ import { AiSmartMapperModal } from '../master/AiSmartMapperModal';
 import { SuperAdminMaintenance } from './SuperAdminMaintenance';
 import { JacsSystemDiagnostics } from '../dev/JacsSystemDiagnostics';
 import { FieldChaosTestRunnerPanel } from './FieldChaosTestRunnerPanel';
+import { MultiAgentSimulatorTab } from './MultiAgentSimulatorTab';
+import { AiPromoGeneratorPanel } from '../executive/AiPromoGeneratorPanel';
+import { AiCashierAuditPanel } from '../executive/AiCashierAuditPanel';
 import { JacsSOPManualTab } from './JacsSOPManualTab';
 import { JacsBranchManagementTab } from './JacsBranchManagementTab';
 import { MasterDataModule } from '../master/MasterDataModule';
@@ -1431,6 +1434,7 @@ export const SuperAdminModule: React.FC = () => {
     | 'credentials'
     | 'ai-tools'
     | 'test-hub'
+    | 'multi-agent-sim'
     | 'diagnostics'
     | 'terminals'
     | 'remote'
@@ -1448,6 +1452,8 @@ export const SuperAdminModule: React.FC = () => {
     }
     setSuperAdminTab(tab);
   };
+
+  const [aiSmartToolSubTab, setAiSmartToolSubTab] = useState<'fraud-audit' | 'promo-gen'>('fraud-audit');
 
   useEffect(() => {
     if (!superAdminTab || superAdminTab === 'overview' || (IS_CLIENT_TRIAL_MODE && superAdminTab !== 'legality')) {
@@ -2849,6 +2855,7 @@ export const SuperAdminModule: React.FC = () => {
             { id: 'credentials', label: 'Manajemen Kredensial', icon: KeyRound, color: '#ec4899' },
             { id: 'ai-tools', label: 'AI & Smart Tools', icon: Sparkles, color: '#a855f7' },
             { id: 'test-hub', label: 'Pusat Uji Sistem', icon: Activity, color: '#38bdf8' },
+            { id: 'multi-agent-sim', label: 'Simulasi Multi-Agen', icon: Cpu, color: '#10b981' },
             { id: 'sop', label: 'SOP & Petunjuk', icon: BookOpen, color: '#6366f1' },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -6096,7 +6103,48 @@ export const SuperAdminModule: React.FC = () => {
                 <span>Buka AI Smart Mapper</span>
               </button>
             </div>
+
+            <div className={`pt-3 border-t flex flex-wrap items-center gap-2 ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+              <button
+                type="button"
+                onClick={() => setAiSmartToolSubTab('fraud-audit')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition cursor-pointer ${
+                  aiSmartToolSubTab === 'fraud-audit'
+                    ? isLight
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-rose-500/20 text-rose-300 border-rose-500/45'
+                    : isLight
+                    ? 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    : 'bg-slate-900/60 text-slate-400 border-slate-800 hover:text-white'
+                }`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>AI Audit Anomali Kasir &amp; Anti-Fraud</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAiSmartToolSubTab('promo-gen')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition cursor-pointer ${
+                  aiSmartToolSubTab === 'promo-gen'
+                    ? isLight
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/45'
+                    : isLight
+                    ? 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    : 'bg-slate-900/60 text-slate-400 border-slate-800 hover:text-white'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>AI Promo &amp; Clearance Generator</span>
+              </button>
+            </div>
           </div>
+
+          {aiSmartToolSubTab === 'fraud-audit' ? (
+            <AiCashierAuditPanel isLight={isLight} />
+          ) : (
+            <AiPromoGeneratorPanel isLight={isLight} />
+          )}
         </div>
       )}
 
@@ -8124,6 +8172,13 @@ export const SuperAdminModule: React.FC = () => {
         <div className="space-y-6 animate-fadeIn">
           <FieldChaosTestRunnerPanel isLight={isLight} onNotify={showToast} />
           <JacsSystemDiagnostics />
+        </div>
+      )}
+
+      {/* TAB SIMULASI MULTI-AGEN */}
+      {adminTab === 'multi-agent-sim' && (
+        <div className="animate-fadeIn">
+          <MultiAgentSimulatorTab isLight={isLight} onNotify={showToast} />
         </div>
       )}
 

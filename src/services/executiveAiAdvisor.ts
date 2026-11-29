@@ -137,9 +137,9 @@ export async function fetchExecutiveAiAdvice(
 ): Promise<ExecutiveRecommendation[]> {
   const baselineRecs = buildDeterministicExecutiveRecommendations(snapshot);
 
-  // Prioritaskan Custom Store AI Engine Key (BYOK — OpenAI / Google Gemini) -> fallback VITE_GEMINI_API_KEY
+  // Prioritaskan Custom Store AI Engine Key (BYOK) -> otomatis gunakan Server-Side Gemini API
   const aiConfig = resolveEffectiveAiConfig();
-  if (!aiConfig.apiKey) {
+  if (aiConfig.source === 'NONE' && aiConfig.provider !== 'gemini') {
     return baselineRecs;
   }
 

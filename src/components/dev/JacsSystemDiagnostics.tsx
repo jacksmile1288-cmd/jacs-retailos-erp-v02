@@ -218,10 +218,10 @@ export const JacsSystemDiagnostics: React.FC = () => {
   const checkTerminalLatency = async () => {
     addLog('START: Check Terminal Latency & Dual-Backend HTTP Ping...');
     
-    // 1. Multi-Provider AI Engine Ping (6 Providers BYOK -> fallback VITE_GEMINI_API_KEY)
+    // 1. Multi-Provider AI Engine Ping (6 Providers BYOK -> Server-Side Gemini API)
     const resolvedAi = resolveEffectiveAiConfig();
-    if (!resolvedAi.apiKey || resolvedAi.apiKey.length < 10) {
-      addLog('WARN: API Key AI tidak terdeteksi (Custom Toko maupun Default VITE_GEMINI_API_KEY kosong).');
+    if (!resolvedAi.apiKey && resolvedAi.provider !== 'gemini') {
+      addLog('WARN: API Key AI kustom belum diisi untuk provider non-Gemini.');
     } else {
       const providerName = getAiProviderDisplayName(resolvedAi.provider);
       const backupInfo =

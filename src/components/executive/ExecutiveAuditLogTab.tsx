@@ -13,7 +13,9 @@ import {
   FileCheck,
   Wallet,
   Activity,
+  ShieldAlert,
 } from 'lucide-react';
+import { AiCashierAuditPanel } from './AiCashierAuditPanel';
 
 interface ExecutiveAuditLogTabProps {
   isDark: boolean;
@@ -119,6 +121,7 @@ const formatTimestamp = (raw: string): string => {
 
 export const ExecutiveAuditLogTab: React.FC<ExecutiveAuditLogTabProps> = ({ isDark }) => {
   const { auditLogs } = useApp();
+  const [auditViewMode, setAuditViewMode] = useState<'ai-fraud' | 'sensitive-log'>('ai-fraud');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<AuditCategoryFilter>('ALL');
 
@@ -202,6 +205,46 @@ export const ExecutiveAuditLogTab: React.FC<ExecutiveAuditLogTabProps> = ({ isDa
           : 'bg-white border-slate-200 shadow-xs'
       }`}
     >
+      {/* Mode Switcher: AI Audit Anomali Kasir & Anti-Fraud vs Audit Log Sensitif */}
+      <div className={`flex flex-wrap items-center gap-2 pb-3 border-b ${isDark ? 'border-white/[0.08]' : 'border-slate-200'}`}>
+        <button
+          type="button"
+          onClick={() => setAuditViewMode('ai-fraud')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition cursor-pointer ${
+            auditViewMode === 'ai-fraud'
+              ? isDark
+                ? 'bg-rose-500/20 border-rose-500/45 text-rose-300'
+                : 'bg-slate-900 border-slate-900 text-white'
+              : isDark
+              ? 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-white'
+              : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <ShieldAlert className="w-3.5 h-3.5" />
+          <span>AI Audit Anomali Kasir &amp; Anti-Fraud</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setAuditViewMode('sensitive-log')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition cursor-pointer ${
+            auditViewMode === 'sensitive-log'
+              ? isDark
+                ? 'bg-purple-500/20 border-purple-500/45 text-purple-300'
+                : 'bg-slate-900 border-slate-900 text-white'
+              : isDark
+              ? 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-white'
+              : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>Audit Log Aktivitas Sensitif</span>
+        </button>
+      </div>
+
+      {auditViewMode === 'ai-fraud' ? (
+        <AiCashierAuditPanel isLight={!isDark} />
+      ) : (
+        <>
       {/* Header + Read-Only Badge */}
       <div
         className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b ${
@@ -403,6 +446,8 @@ export const ExecutiveAuditLogTab: React.FC<ExecutiveAuditLogTabProps> = ({ isDa
           </table>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

@@ -15,6 +15,7 @@ import {
   Image as ImageIcon,
 } from 'lucide-react';
 import { PromoPosterStudioModal, scrollWorkspaceToTop } from './PromoPosterStudioModal';
+import { AiPromoGeneratorPanel } from './AiPromoGeneratorPanel';
 import { getEffectiveBusinessDomainConfig } from '../../utils/businessDomainConfig';
 import { BUILDING_HARDWARE_PRODUCTS, FASHION_APPAREL_PRODUCTS } from '../../data/industryTerminalProducts';
 import { FNB_PRODUCTS } from '../../data/fnbData';
@@ -196,9 +197,14 @@ export const PromoCampaignCenterTab: React.FC<PromoCampaignCenterTabProps> = ({ 
       });
     };
     window.addEventListener('storage', syncFromStorage);
-    return () => window.removeEventListener('storage', syncFromStorage);
+    window.addEventListener('jacs_promo_campaigns_updated', syncFromStorage);
+    return () => {
+      window.removeEventListener('storage', syncFromStorage);
+      window.removeEventListener('jacs_promo_campaigns_updated', syncFromStorage);
+    };
   }, []);
 
+  const [workspaceMode, setWorkspaceMode] = useState<'campaigns' | 'ai-generator'>('campaigns');
   const [activeFilter, setActiveFilter] = useState<string>('ALL');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
   const [selectedLabelPreview, setSelectedLabelPreview] = useState<PromoCampaign | null>(null);
@@ -906,9 +912,59 @@ export const PromoCampaignCenterTab: React.FC<PromoCampaignCenterTabProps> = ({ 
   const fnbCategories = ['Kopi', 'Non-Kopi / Segar', 'Makanan Utama', 'Pastry & Bakery', 'Paket Hemat'];
 
   return (
-    <div className={`p-5 rounded-2xl border transition-all space-y-6 ${
+    <div className={`p-5 rounded-2xl border transition-all space-y-5 ${
       isDark ? 'bg-slate-900/40 border-cyan-500/35 backdrop-blur-xl shadow-[0_0_16px_rgba(6,182,212,0.1)]' : 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.16)]'
     }`}>
+      {/* Mode Switcher: Kampanye Promo vs AI Promo & Clearance Generator */}
+      <div className={`flex flex-wrap items-center justify-between gap-3 pb-3 border-b ${
+        isDark ? 'border-white/[0.08]' : 'border-slate-200'
+      }`}>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setWorkspaceMode('campaigns')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 border ${
+              workspaceMode === 'campaigns'
+                ? isDark
+                  ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-300'
+                  : 'bg-slate-900 border-slate-900 text-white'
+                : isDark
+                ? 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-white'
+                : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <ShoppingBag className="w-3.5 h-3.5" />
+            <span>Kampanye Promo &amp; Poster</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setWorkspaceMode('ai-generator')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 border ${
+              workspaceMode === 'ai-generator'
+                ? isDark
+                  ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                  : 'bg-cyan-600 border-cyan-600 text-white'
+                : isDark
+                ? 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-white'
+                : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>AI Promo &amp; Clearance Generator</span>
+          </button>
+        </div>
+        <span className={`text-[11px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+          {domainCampaigns.filter((c) => c.status === 'AKTIF').length} Promo Aktif di POS
+        </span>
+      </div>
+
+      {workspaceMode === 'ai-generator' ? (
+        <AiPromoGeneratorPanel
+          isLight={!isDark}
+          onPromoApplied={() => setCampaigns(loadPromoCampaigns())}
+        />
+      ) : (
+        <>
       {/* Header Modul */}
       <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4 ${
         isDark ? 'border-white/[0.06]' : 'border-slate-200'
@@ -1963,6 +2019,8 @@ export const PromoCampaignCenterTab: React.FC<PromoCampaignCenterTabProps> = ({ 
           onClose={() => setSelectedPosterCampaign(null)}
           showToast={showToast}
         />
+      )}
+        </>
       )}
     </div>
   );
