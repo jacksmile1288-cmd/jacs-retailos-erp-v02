@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
+  getAiProviderDisplayName,
+  resolveEffectiveAiConfig,
+  testAiByokConnection,
+} from '../../services/geminiByokService';
+import {
   Sparkles,
   Package,
   RefreshCw,
@@ -213,27 +218,26 @@ export const JacsSystemDiagnostics: React.FC = () => {
   const checkTerminalLatency = async () => {
     addLog('START: Check Terminal Latency & Dual-Backend HTTP Ping...');
     
-    // 1. Google Gemini API Ping
-    const apiKey = localStorage.getItem('jacs_gemini_api_key');
-    if (!apiKey || apiKey.length < 10) {
-      addLog('WARN: API Key Gemini tidak terdeteksi atau kosong di LocalStorage.');
+    // 1. Multi-Provider AI Engine Ping (6 Providers BYOK -> fallback VITE_GEMINI_API_KEY)
+    const resolvedAi = resolveEffectiveAiConfig();
+    if (!resolvedAi.apiKey || resolvedAi.apiKey.length < 10) {
+      addLog('WARN: API Key AI tidak terdeteksi (Custom Toko maupun Default VITE_GEMINI_API_KEY kosong).');
     } else {
-      const startGemini = performance.now();
+      const providerName = getAiProviderDisplayName(resolvedAi.provider);
+      const backupInfo =
+        resolvedAi.autoFailoverEnabled && resolvedAi.backupProvidersReady.length > 0
+          ? ` (+${resolvedAi.backupProvidersReady.length} Cadangan Auto-Failover)`
+          : '';
+      addLog(`FETCH: Menguji koneksi ${providerName}${backupInfo}...`);
       try {
-        addLog(`FETCH: Mengirim ping request ke Google Gemini API...`);
-        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`, {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' }
-        });
-        const latencyGemini = Math.round(performance.now() - startGemini);
-        if (response.status === 200) {
-          addLog(`OK: Gemini API LIVE | HTTP 200 | Latensi: ${latencyGemini}ms`);
+        const testRes = await testAiByokConnection(resolvedAi.apiKey, resolvedAi.provider);
+        if (testRes.ok) {
+          addLog(`OK: ${testRes.message}`);
         } else {
-          addLog(`FAIL: Gemini API Invalid | HTTP ${response.status} | Latensi: ${latencyGemini}ms`);
+          addLog(`FAIL: ${testRes.message}`);
         }
       } catch (err: any) {
-        const latencyGemini = Math.round(performance.now() - startGemini);
-        addLog(`FAIL: Gemini Connection Error | ${err.message} | Latensi: ${latencyGemini}ms`);
+        addLog(`FAIL: ${providerName} Connection Error | ${err.message}`);
       }
     }
 

@@ -35,6 +35,7 @@ import {
   FileJson,
   Sparkles,
   CloudCog,
+  Bot,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 
@@ -113,13 +114,30 @@ MODUL 10: LARANGAN & KEPATUHAN STAF TOKO
 4. DILARANG menutup aplikasi langsung dengan tombol [X] tanpa Tutup Shift (Z-Report) / Keluar.
 5. DILARANG mengubah isi file backup .json bertanda tangan SHA-256 secara manual.
 
+MODUL 11: SOP KONFIGURASI MULTI-PROVIDER AI ENGINE (BYOK) & AUTO-FAILOVER
+- 6 Provider AI yang Didukung (SuperAdmin -> AI & Smart Tools):
+  1. Google Gemini (Gratis via Google AI Studio — Prefix: AIza... / AQ...) — Direkomendasikan sebagai Engine Utama.
+  2. OpenAI / ChatGPT (GPT-4o Mini — Prefix: sk-...)
+  3. Anthropic Claude (Claude 3.5 Haiku/Sonnet — Prefix: sk-ant-...)
+  4. DeepSeek (DeepSeek Chat Ekonomis — Prefix: sk-...)
+  5. Groq (Gratis & Super Cepat Llama 3.3 — Prefix: gsk_...)
+  6. OpenRouter (Multi-Model Gateway — Prefix: sk-or-...)
+- Pengaturan & Penyimpanan Independen:
+  * Pilih provider dari dropdown "Pilih Provider AI Utama" di menu SuperAdmin -> AI & Smart Tools.
+  * Setiap provider memiliki slot penyimpanan kunci terpisah di browser & snapshot cloud Supabase (jacs_erp_snapshots), sehingga mengisi kunci baru tidak menghapus kunci provider lain.
+- Mode Kerja Bersama (Auto-Failover):
+  * Isi lebih dari 1 provider (misal Google Gemini sebagai Utama + Groq atau OpenAI sebagai Cadangan) lalu aktifkan centang Auto-Failover.
+  * Jika Engine Utama mencapai batas kuota (HTTP 429) atau gangguan koneksi, sistem otomatis mengalihkan permintaan JacS Assistant, AI Executive Advisor, dan AI Smart Mapper ke provider cadangan tanpa menghentikan operasional.
+- Verifikasi & Keamanan:
+  * Selalu klik "Tes Koneksi [Provider]" sebelum menekan "Simpan Konfigurasi", dan jangan pernah membagikan API Key kepada pihak luar atau kasir reguler.
+
 ================================================================================
 JacS RetailOS ERP SOP V4.0 — EDISI FINAL PRODUCTION READY (NOVEMBER 2026)
     `.trim();
 
     try {
       await navigator.clipboard.writeText(summary);
-      showToast('Ringkasan SOP V4.0 (10 Modul) berhasil disalin ke clipboard.', 'success');
+      showToast('Ringkasan SOP V4.0 (11 Modul) berhasil disalin ke clipboard.', 'success');
     } catch {
       showToast('Gagal menyalin otomatis. Pastikan izin clipboard browser aktif.', 'warning');
     }
@@ -281,9 +299,9 @@ JacS RetailOS ERP SOP V4.0 — EDISI FINAL PRODUCTION READY (NOVEMBER 2026)
             }`}
           >
             <strong className={isLight ? 'text-slate-800' : 'text-slate-200'}>
-              EDISI PRODUCTION READY &amp; MULTI-INDUSTRI (10 MODUL TERSTRUKTUR):
+              EDISI PRODUCTION READY &amp; MULTI-INDUSTRI (11 MODUL TERSTRUKTUR):
             </strong>{' '}
-            Panduan lengkap Self-Healing &amp; 6 Strict Guardrails, Onboarding Klien Baru, Keamanan Gerbang Publik &amp; Mode Demo, Kasir Ritel vs F&amp;B Split-Screen, Sewa Tenant &amp; Pemasaran Digital, Sinkronisasi Multi-Kasir UUID, serta Audit QA JSON Chaos.
+            Panduan lengkap Self-Healing &amp; 6 Strict Guardrails, Onboarding Klien Baru, Keamanan Gerbang Publik &amp; Mode Demo, Kasir Ritel vs F&amp;B Split-Screen, Sewa Tenant &amp; Pemasaran Digital, Sinkronisasi Multi-Kasir UUID, Audit QA JSON Chaos, serta Konfigurasi Multi-Provider AI Engine (BYOK) &amp; Auto-Failover.
           </p>
         </div>
 
@@ -297,7 +315,7 @@ JacS RetailOS ERP SOP V4.0 — EDISI FINAL PRODUCTION READY (NOVEMBER 2026)
                 : 'bg-slate-800/80 hover:bg-slate-700 border-slate-700 text-slate-200'
             }`}
           >
-            {expandAll ? 'Lipat Semua' : 'Buka 10 Modul'}
+            {expandAll ? 'Lipat Semua' : 'Buka 11 Modul'}
           </button>
           <button
             type="button"
@@ -939,6 +957,169 @@ JacS RetailOS ERP SOP V4.0 — EDISI FINAL PRODUCTION READY (NOVEMBER 2026)
               <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
                 Setiap file snapshot backup dilindungi tanda tangan kriptografi <strong>SHA-256</strong>. Modifikasi manual akan merusak checksum dan menyebabkan proses Restore ditolak oleh Security Shield.
               </p>
+            </div>
+          </div>
+        </AccordionItem>
+
+        {/* MODUL 11: SOP KONFIGURASI MULTI-PROVIDER AI ENGINE (BYOK) & AUTO-FAILOVER */}
+        <AccordionItem
+          id="modul-11"
+          moduleLabel="Modul 11"
+          title="SOP Konfigurasi Multi-Provider AI Engine (BYOK) & Auto-Failover"
+          badge="6 Provider AI"
+          badgeTone="cyan"
+          icon={Bot}
+        >
+          <div className="space-y-5 mt-4">
+            {/* Bagian A: Daftar 6 Provider AI yang Didukung */}
+            <div>
+              <h4 className="text-[11px] uppercase tracking-widest font-mono font-bold text-cyan-500 mb-3">
+                A. Daftar 6 Provider AI yang Didukung, Kegunaan &amp; Format Kunci
+              </h4>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                <div className={`p-3.5 rounded-xl border ${isLight ? 'bg-emerald-50/70 border-emerald-300' : 'bg-emerald-500/10 border-emerald-500/30'}`}>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className={`text-xs font-bold ${isLight ? 'text-emerald-950' : 'text-emerald-300'}`}>
+                      1. Google Gemini
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase bg-emerald-500/20 text-emerald-500 border border-emerald-500/35">
+                      Rekomendasi Utama
+                    </span>
+                  </div>
+                  <p className={`text-[11px] leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    Gratis via <strong>Google AI Studio</strong> (<span className="font-mono">gemini-2.5-flash</span> / <span className="font-mono">gemini-4-hydrogen</span>). Direkomendasikan sebagai <strong>Engine Utama</strong>.
+                  </p>
+                  <div className={`mt-2 text-[10px] font-mono font-semibold ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`}>
+                    Prefix: AIza... / AQ...
+                  </div>
+                </div>
+
+                <div className={`p-3.5 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-800/40 border-slate-700/80'}`}>
+                  <div className={`text-xs font-bold mb-1 ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>
+                    2. OpenAI / ChatGPT
+                  </div>
+                  <p className={`text-[11px] leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                    Menggunakan model <strong>GPT-4o Mini</strong> untuk analisis eksekutif dan pemetaan kolom CSV presisi tinggi.
+                  </p>
+                  <div className={`mt-2 text-[10px] font-mono font-semibold ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`}>
+                    Prefix: sk-...
+                  </div>
+                </div>
+
+                <div className={`p-3.5 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-800/40 border-slate-700/80'}`}>
+                  <div className={`text-xs font-bold mb-1 ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>
+                    3. Anthropic Claude
+                  </div>
+                  <p className={`text-[11px] leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                    Menggunakan <strong>Claude 3.5 Haiku / Sonnet</strong> untuk penalaran laporan bisnis &amp; jawaban asisten yang terstruktur.
+                  </p>
+                  <div className={`mt-2 text-[10px] font-mono font-semibold ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`}>
+                    Prefix: sk-ant-...
+                  </div>
+                </div>
+
+                <div className={`p-3.5 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-800/40 border-slate-700/80'}`}>
+                  <div className={`text-xs font-bold mb-1 ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>
+                    4. DeepSeek
+                  </div>
+                  <p className={`text-[11px] leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                    Menggunakan <strong>DeepSeek Chat Ekonomis</strong> dengan biaya token sangat rendah untuk penggunaan operasional harian.
+                  </p>
+                  <div className={`mt-2 text-[10px] font-mono font-semibold ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`}>
+                    Prefix: sk-...
+                  </div>
+                </div>
+
+                <div className={`p-3.5 rounded-xl border ${isLight ? 'bg-cyan-50/60 border-cyan-200' : 'bg-cyan-500/10 border-cyan-500/30'}`}>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className={`text-xs font-bold ${isLight ? 'text-cyan-950' : 'text-cyan-300'}`}>
+                      5. Groq
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase bg-cyan-500/20 text-cyan-500 border border-cyan-500/35">
+                      Cadangan Cepat
+                    </span>
+                  </div>
+                  <p className={`text-[11px] leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    <strong>Gratis &amp; Super Cepat</strong> dengan <strong>Llama 3.3</strong> (<span className="font-mono">llama-3.3-70b-versatile</span>), ideal sebagai cadangan Auto-Failover.
+                  </p>
+                  <div className={`mt-2 text-[10px] font-mono font-semibold ${isLight ? 'text-cyan-800' : 'text-cyan-400'}`}>
+                    Prefix: gsk_...
+                  </div>
+                </div>
+
+                <div className={`p-3.5 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-800/40 border-slate-700/80'}`}>
+                  <div className={`text-xs font-bold mb-1 ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>
+                    6. OpenRouter
+                  </div>
+                  <p className={`text-[11px] leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                    <strong>Multi-Model Gateway</strong> terpadu (<span className="font-mono">google/gemini-2.5-flash</span>) untuk akses lintas-vendor dari satu saldo akun.
+                  </p>
+                  <div className={`mt-2 text-[10px] font-mono font-semibold ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`}>
+                    Prefix: sk-or-...
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Bagian B & C: Pengaturan Independen & Mode Kerja Bersama (Auto-Failover) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className={`p-4 rounded-xl border space-y-2 ${isLight ? 'bg-indigo-50/60 border-indigo-200' : 'bg-indigo-500/10 border-indigo-500/30'}`}>
+                <div className="flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-indigo-500 shrink-0" />
+                  <span className={`text-[13px] font-bold ${isLight ? 'text-indigo-950' : 'text-indigo-300'}`}>
+                    B. Cara Pengaturan &amp; Penyimpanan Independen
+                  </span>
+                </div>
+                <ul className={`space-y-1.5 text-xs list-disc pl-4 leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  <li>
+                    Buka menu <strong>SuperAdmin → AI &amp; Smart Tools</strong> lalu pilih provider melalui dropdown <strong>&quot;Pilih Provider AI Utama&quot;</strong>.
+                  </li>
+                  <li>
+                    Setiap provider memiliki slot penyimpanan kunci terpisah di browser (<code className="font-mono text-[11px]">apiKeysByProvider</code>) dan ikut tersinkronisasi di snapshot cloud Supabase (<code className="font-mono text-[11px]">jacs_erp_snapshots</code>).
+                  </li>
+                  <li>
+                    Mengisi atau mengubah kunci pada provider baru <strong>tidak akan menghapus</strong> kunci provider lain yang sudah tersimpan sebelumnya.
+                  </li>
+                </ul>
+              </div>
+
+              <div className={`p-4 rounded-xl border space-y-2 ${isLight ? 'bg-emerald-50/60 border-emerald-200' : 'bg-emerald-500/10 border-emerald-500/30'}`}>
+                <div className="flex items-center gap-2">
+                  <RefreshCw className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span className={`text-[13px] font-bold ${isLight ? 'text-emerald-950' : 'text-emerald-300'}`}>
+                    C. Cara Kerja &quot;Mode Kerja Bersama (Auto-Failover)&quot;
+                  </span>
+                </div>
+                <ul className={`space-y-1.5 text-xs list-disc pl-4 leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  <li>
+                    Toko dapat mengisi lebih dari 1 provider AI (contoh: <strong>Google Gemini</strong> sebagai Engine Utama, serta <strong>Groq</strong> atau <strong>OpenAI</strong> sebagai Cadangan), lalu mencentang <strong>Mode Kerja Bersama (Auto-Failover)</strong>.
+                  </li>
+                  <li>
+                    Jika Engine Utama mengalami batas kuota (<span className="font-mono text-[11px] font-bold">HTTP 429</span>) atau gangguan jaringan, sistem otomatis mengalihkan permintaan <strong>JacS Assistant</strong>, <strong>AI Executive Advisor</strong>, dan <strong>AI Smart Mapper</strong> ke provider cadangan yang tersedia tanpa menghentikan operasional kasir maupun manajer.
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            {/* Bagian D: Langkah Verifikasi & Keamanan */}
+            <div className={`p-4 rounded-xl border ${isLight ? 'bg-amber-50/70 border-amber-300' : 'bg-amber-500/10 border-amber-500/30'}`}>
+              <div className="flex items-center gap-2 mb-1.5">
+                <ShieldCheck className="w-4 h-4 text-amber-500 shrink-0" />
+                <span className={`text-[13px] font-bold ${isLight ? 'text-amber-950' : 'text-amber-300'}`}>
+                  D. Langkah Verifikasi &amp; Keamanan API Key Toko
+                </span>
+              </div>
+              <ol className={`space-y-1.5 text-xs list-decimal pl-5 leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                <li>
+                  Setelah menempelkan API Key pada provider terpilih, <strong>selalu klik tombol &quot;Tes Koneksi [Provider]&quot;</strong> terlebih dahulu hingga muncul notifikasi hijau berhasil sebelum menekan <strong>&quot;Simpan Konfigurasi&quot;</strong>.
+                </li>
+                <li>
+                  Pantau badge status pada header kartu (contoh: <code className="font-mono text-[11px] font-bold text-emerald-500">UTAMA: GEMINI • 2 CADANGAN SIAP</code>) untuk memastikan engine utama dan cadangan Auto-Failover siap pakai.
+                </li>
+                <li>
+                  <strong>Jaga kerahasiaan kredensial:</strong> Jangan pernah membagikan API Key toko kepada pihak luar, grup publik, atau kasir reguler. Gunakan fitur ikon mata (Show/Hide) hanya saat verifikasi internal oleh SuperAdmin/Owner.
+                </li>
+              </ol>
             </div>
           </div>
         </AccordionItem>

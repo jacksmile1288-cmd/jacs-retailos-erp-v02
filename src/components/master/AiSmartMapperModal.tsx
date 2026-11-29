@@ -15,6 +15,11 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { Product } from '../../types';
+import {
+  callAiDirect,
+  getAiProviderDisplayName,
+  resolveEffectiveAiConfig,
+} from '../../services/geminiByokService';
 
 interface AiSmartMapperModalProps {
   isOpen: boolean;
@@ -152,6 +157,8 @@ export const AiSmartMapperModal: React.FC<AiSmartMapperModalProps> = ({
   const [rawText, setRawText] = useState(SAMPLE_EXTERNAL_STORE_CSV);
   const [fileName, setFileName] = useState('contoh_toko_lain.csv');
   const [customMappings, setCustomMappings] = useState<Record<string, CanonicalField>>({});
+  const [isGeminiMapping, setIsGeminiMapping] = useState(false);
+  const [geminiMapStatus, setGeminiMapStatus] = useState<string | null>(null);
 
   // Handle Raw CSV parsing into headers and rows
   const parsedData = useMemo(() => {
@@ -226,6 +233,74 @@ export const AiSmartMapperModal: React.FC<AiSmartMapperModalProps> = ({
       ...prev,
       [header]: field,
     }));
+  };
+
+  // Multi-Provider AI Column Auto-Mapper (Custom Store BYOK: OpenAI / Google Gemini -> fallback VITE_GEMINI_API_KEY)
+  const handleRunGeminiSmartMap = async () => {
+    if (parsedData.headers.length === 0) return;
+    setIsGeminiMapping(true);
+    setGeminiMapStatus(null);
+    try {
+      const sampleRows = parsedData.rows.slice(0, 2);
+      const validFields: CanonicalField[] = [
+        'barcode',
+        'name',
+        'category',
+        'brand',
+        'cost_price',
+        'sell_price',
+        'stock',
+        'unit',
+        'ignore',
+      ];
+      const aiRes = await callAiDirect({
+        systemPrompt:
+          `Anda adalah AI Smart Column Mapper untuk ERP JacS RetailOS. Petakan setiap nama kolom CSV ke tepat satu field kanonik dari daftar berikut: ${validFields.join(', ')}. Kembalikan HANYA objek JSON murni berbentuk {"Nama Kolom Asli": "canonical_field"}.`,
+        userPrompt: JSON.stringify({
+          headers: parsedData.headers,
+          sampleRows,
+        }),
+        responseMimeType: 'application/json',
+        responseJsonObject: true,
+      });
+
+      if (aiRes.ok && aiRes.text) {
+        const cleaned = aiRes.text
+          .replace(/^```json\s*/i, '')
+          .replace(/^```\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+        const parsed = JSON.parse(cleaned);
+        if (parsed && typeof parsed === 'object') {
+          const nextMap: Record<string, CanonicalField> = {};
+          parsedData.headers.forEach((h) => {
+            const candidate = String((parsed as any)[h] || '').trim() as CanonicalField;
+            if (validFields.includes(candidate)) {
+              nextMap[h] = candidate;
+            }
+          });
+          setCustomMappings(nextMap);
+          const providerLabel = getAiProviderDisplayName(aiRes.providerUsed);
+          const keyLabel =
+            aiRes.source === 'CUSTOM_STORE'
+              ? aiRes.usedFailover
+                ? `FAILOVER ${providerLabel.toUpperCase()}`
+                : `CUSTOM ${providerLabel.toUpperCase()}`
+              : 'API Key Default (Demo)';
+          setGeminiMapStatus(
+            `${providerLabel} (${keyLabel} • ${aiRes.modelUsed}) berhasil memetakan ${Object.keys(nextMap).length} kolom.`
+          );
+          return;
+        }
+      }
+      setGeminiMapStatus(
+        aiRes.error || 'Pemetaan otomatis lokal aktif (API Key AI belum dikonfigurasi).'
+      );
+    } catch {
+      setGeminiMapStatus('Pemetaan otomatis lokal tetap aktif.');
+    } finally {
+      setIsGeminiMapping(false);
+    }
   };
 
   // Upload File Handler
@@ -455,7 +530,7 @@ export const AiSmartMapperModal: React.FC<AiSmartMapperModalProps> = ({
 
           {/* AI Column Mapping Table */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
                 isLight ? 'text-cyan-800' : 'text-[#00f2fe]'
               }`}>
@@ -466,10 +541,44 @@ export const AiSmartMapperModal: React.FC<AiSmartMapperModalProps> = ({
                     : 'Hasil Pemetaan Kolom Otomatis oleh AI'}
                 </span>
               </span>
-              <span className={`text-[11px] font-mono ${isLight ? 'text-slate-600 font-semibold' : 'text-slate-400'}`}>
-                {parsedData.headers.length} Kolom Terbaca
-              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isGeminiMapping || parsedData.headers.length === 0}
+                  onClick={handleRunGeminiSmartMap}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50 ${
+                    isLight
+                      ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-300'
+                      : 'bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border-indigo-500/35'
+                  }`}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isGeminiMapping ? 'animate-spin' : ''}`} />
+                  <span>
+                    {(() => {
+                      const activeAi = resolveEffectiveAiConfig();
+                      const providerName = getAiProviderDisplayName(activeAi.provider);
+                      if (isGeminiMapping) {
+                        return `Memetakan via ${providerName}...`;
+                      }
+                      if (activeAi.hasCustomKey) {
+                        return `Auto-Map ${providerName} (Custom)`;
+                      }
+                      return 'Auto-Map AI Engine';
+                    })()}
+                  </span>
+                </button>
+                <span className={`text-[11px] font-mono ${isLight ? 'text-slate-600 font-semibold' : 'text-slate-400'}`}>
+                  {parsedData.headers.length} Kolom Terbaca
+                </span>
+              </div>
             </div>
+            {geminiMapStatus && (
+              <div className={`text-[11px] px-3 py-1.5 rounded-lg border ${
+                isLight ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+              }`}>
+                {geminiMapStatus}
+              </div>
+            )}
 
             <div
               className={`rounded-xl border overflow-x-auto ${

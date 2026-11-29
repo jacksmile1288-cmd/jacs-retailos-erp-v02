@@ -10,6 +10,22 @@ import {
   recordLiveSupplierDebitNote,
 } from '../utils/fieldChaosEngine';
 import {
+  AI_PROVIDER_ORDER,
+  AiEngineProvider,
+  ApiKeysByProvider,
+  detectAiProviderFromKey,
+  getAiAutoFailoverEnabled,
+  getApiKeysByProvider,
+  getCustomStoreAiProvider,
+  getCustomStoreGeminiApiKey,
+  normalizeAiProvider,
+  normalizeApiKeysByProvider,
+  setAiAutoFailoverEnabled,
+  setApiKeysByProvider,
+  setCustomStoreAiProvider,
+  setCustomStoreGeminiApiKey,
+} from '../services/geminiByokService';
+import {
   Product,
   Sale,
   User,
@@ -797,6 +813,18 @@ export interface AppContextType {
   switchDemoBusinessType: (bType: string) => void;
   publicDemoLockEnabled: boolean;
   setPublicDemoLockEnabled: (enabled: boolean) => void;
+  customGeminiApiKey: string;
+  setCustomGeminiApiKey: (key: string) => void;
+  customAiProvider: AiEngineProvider;
+  setCustomAiProvider: (provider: AiEngineProvider) => void;
+  apiKeysByProvider: ApiKeysByProvider;
+  aiAutoFailoverEnabled: boolean;
+  setCustomAiEngineConfig: (key: string, provider: AiEngineProvider) => void;
+  saveAiEngineSettings: (params: {
+    primaryProvider: AiEngineProvider;
+    apiKeysByProvider: Partial<ApiKeysByProvider>;
+    autoFailoverEnabled: boolean;
+  }) => void;
   launchInteractiveDemoSession: (businessType: string, targetModule?: ActiveNavModule) => void;
   exitDemoSandboxSession: () => void;
   resetDemoSandboxSession: () => {
@@ -1787,6 +1815,88 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     } catch {}
   }, [isSupabaseConfigured]);
+
+  const [apiKeysByProvider, setApiKeysByProviderState] = useState<ApiKeysByProvider>(() =>
+    getApiKeysByProvider()
+  );
+  const [customAiProvider, setCustomAiProviderState] = useState<AiEngineProvider>(() =>
+    getCustomStoreAiProvider()
+  );
+  const [aiAutoFailoverEnabled, setAiAutoFailoverEnabledState] = useState<boolean>(() =>
+    getAiAutoFailoverEnabled()
+  );
+  const [customGeminiApiKey, setCustomGeminiApiKeyState] = useState<string>(() =>
+    getCustomStoreGeminiApiKey()
+  );
+
+  const triggerAiConfigCloudSync = useCallback(() => {
+    try {
+      if (dualBackendSync.getConfig().supabaseUrl || isSupabaseConfigured) {
+        executeCloudSyncRef.current?.().catch(() => {});
+      }
+    } catch {}
+  }, [isSupabaseConfigured]);
+
+  const setCustomGeminiApiKey = useCallback(
+    (rawKey: string) => {
+      const cleaned = setCustomStoreGeminiApiKey(rawKey);
+      const refreshedKeys = getApiKeysByProvider();
+      setApiKeysByProviderState(refreshedKeys);
+      setCustomGeminiApiKeyState(cleaned);
+      const detected = detectAiProviderFromKey(cleaned);
+      if (detected) {
+        setCustomStoreAiProvider(detected);
+        setCustomAiProviderState(detected);
+      }
+      triggerAiConfigCloudSync();
+    },
+    [triggerAiConfigCloudSync]
+  );
+
+  const setCustomAiProvider = useCallback(
+    (provider: AiEngineProvider) => {
+      const normalized = setCustomStoreAiProvider(provider);
+      setCustomAiProviderState(normalized);
+      setCustomGeminiApiKeyState(getCustomStoreGeminiApiKey());
+      triggerAiConfigCloudSync();
+    },
+    [triggerAiConfigCloudSync]
+  );
+
+  const setCustomAiEngineConfig = useCallback(
+    (rawKey: string, provider: AiEngineProvider) => {
+      const normalizedProvider = normalizeAiProvider(provider);
+      const nextKeys = setApiKeysByProvider({
+        ...getApiKeysByProvider(),
+        [normalizedProvider]: String(rawKey || '').trim(),
+      });
+      const effectiveProvider = setCustomStoreAiProvider(normalizedProvider);
+      setApiKeysByProviderState(nextKeys);
+      setCustomAiProviderState(effectiveProvider);
+      setCustomGeminiApiKeyState(nextKeys[effectiveProvider] || nextKeys.gemini || '');
+      triggerAiConfigCloudSync();
+    },
+    [triggerAiConfigCloudSync]
+  );
+
+  const saveAiEngineSettings = useCallback(
+    (params: {
+      primaryProvider: AiEngineProvider;
+      apiKeysByProvider: Partial<ApiKeysByProvider>;
+      autoFailoverEnabled: boolean;
+    }) => {
+      const normalizedProvider = setCustomStoreAiProvider(params.primaryProvider);
+      const mergedKeys = setApiKeysByProvider(params.apiKeysByProvider);
+      const failoverFlag = setAiAutoFailoverEnabled(params.autoFailoverEnabled);
+
+      setCustomAiProviderState(normalizedProvider);
+      setApiKeysByProviderState(mergedKeys);
+      setAiAutoFailoverEnabledState(failoverFlag);
+      setCustomGeminiApiKeyState(mergedKeys[normalizedProvider] || mergedKeys.gemini || '');
+      triggerAiConfigCloudSync();
+    },
+    [triggerAiConfigCloudSync]
+  );
 
   const setBusinessType = useCallback((bType: string) => {
     const normalizedType = String(bType || 'RETAIL').trim().toUpperCase();
@@ -11559,6 +11669,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         journalEntries: journalEntries?.length || 0,
       };
 
+      const persistedAiKeys = getApiKeysByProvider();
       const snapshot: CloudSyncSnapshot = {
         products: products || [],
         transactions: sales || [],
@@ -11566,6 +11677,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         journalEntries: journalEntries || [],
         businessProfile: businessProfile || DEFAULT_BUSINESS_PROFILE,
         publicDemoLockEnabled,
+        customGeminiApiKey: persistedAiKeys.gemini || undefined,
+        customAiProvider: getCustomStoreAiProvider(),
+        apiKeysByProvider: persistedAiKeys,
+        aiAutoFailoverEnabled: getAiAutoFailoverEnabled(),
         timestamp: nowIso,
         txUuid,
         appVersion: '2.5.0-ENTERPRISE',
@@ -11993,6 +12108,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setPublicDemoLockEnabledState(false);
           localStorage.setItem('jacs_public_demo_lock', 'false');
           localStorage.setItem('jacs_public_demo_lock_enabled_v1', 'false');
+        }
+
+        // 7. Sinkronisasi Custom AI Engine (6 Providers apiKeysByProvider, Primary Provider, & Auto-Failover)
+        const cloudKeysObj =
+          pulled.apiKeysByProvider && typeof pulled.apiKeysByProvider === 'object'
+            ? pulled.apiKeysByProvider
+            : pulled.businessProfile?.apiKeysByProvider &&
+              typeof pulled.businessProfile.apiKeysByProvider === 'object'
+            ? pulled.businessProfile.apiKeysByProvider
+            : null;
+        const cloudGeminiKey =
+          typeof pulled.customGeminiApiKey === 'string'
+            ? pulled.customGeminiApiKey.trim()
+            : typeof pulled.businessProfile?.customGeminiApiKey === 'string'
+            ? pulled.businessProfile.customGeminiApiKey.trim()
+            : '';
+        const cloudAiProviderRaw =
+          typeof pulled.customAiProvider === 'string'
+            ? pulled.customAiProvider
+            : typeof pulled.businessProfile?.customAiProvider === 'string'
+            ? pulled.businessProfile.customAiProvider
+            : '';
+        const cloudFailover =
+          typeof pulled.aiAutoFailoverEnabled === 'boolean'
+            ? pulled.aiAutoFailoverEnabled
+            : typeof pulled.businessProfile?.aiAutoFailoverEnabled === 'boolean'
+            ? pulled.businessProfile.aiAutoFailoverEnabled
+            : undefined;
+
+        const currentLocalKeys = getApiKeysByProvider();
+        const nextMergedKeys: ApiKeysByProvider = { ...currentLocalKeys };
+        let hasKeyUpdate = false;
+
+        if (cloudKeysObj) {
+          const normalizedCloudKeys = normalizeApiKeysByProvider(cloudKeysObj);
+          for (const p of AI_PROVIDER_ORDER) {
+            if (normalizedCloudKeys[p]) {
+              nextMergedKeys[p] = normalizedCloudKeys[p];
+              hasKeyUpdate = true;
+            }
+          }
+        }
+        if (cloudGeminiKey) {
+          const detectedSlot = detectAiProviderFromKey(cloudGeminiKey) || 'gemini';
+          if (!nextMergedKeys[detectedSlot]) {
+            nextMergedKeys[detectedSlot] = cloudGeminiKey;
+            hasKeyUpdate = true;
+          }
+        }
+
+        if (hasKeyUpdate) {
+          const savedKeys = setApiKeysByProvider(nextMergedKeys);
+          setApiKeysByProviderState(savedKeys);
+          setCustomGeminiApiKeyState(getCustomStoreGeminiApiKey());
+        }
+        if (cloudAiProviderRaw) {
+          const normalizedProvider = normalizeAiProvider(cloudAiProviderRaw);
+          setCustomStoreAiProvider(normalizedProvider);
+          setCustomAiProviderState(normalizedProvider);
+        }
+        if (cloudFailover !== undefined) {
+          const savedFlag = setAiAutoFailoverEnabled(cloudFailover);
+          setAiAutoFailoverEnabledState(savedFlag);
         }
 
         const transportLabel =
@@ -13206,6 +13384,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     switchDemoBusinessType,
     publicDemoLockEnabled,
     setPublicDemoLockEnabled,
+    customGeminiApiKey,
+    setCustomGeminiApiKey,
+    customAiProvider,
+    setCustomAiProvider,
+    apiKeysByProvider,
+    aiAutoFailoverEnabled,
+    setCustomAiEngineConfig,
+    saveAiEngineSettings,
     launchInteractiveDemoSession,
     exitDemoSandboxSession,
     resetDemoSandboxSession,

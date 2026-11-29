@@ -1,3 +1,5 @@
+import { callAiDirect, resolveEffectiveAiConfig } from './geminiByokService';
+
 export const CLOUVIA_DEFAULT_API_KEY = "clv_live_wrhnkUi6OMSHOVXlwt9Z1Obs7F3k9wu5A8E7qzt7XF7";
 const STORAGE_KEY = "jacs_clouvia_api_key";
 
@@ -21,9 +23,24 @@ export interface AIPromptParams {
 export async function callRouterAI({
   systemPrompt,
   userPrompt,
-  model = "gemini-2.5-flash",
-  maxTokens = 300,
+  model,
+  maxTokens = 450,
 }: AIPromptParams): Promise<string> {
+  // 1. Prioritaskan Multi-Provider BYOK API Key Toko (OpenAI / Google Gemini) -> fallback VITE_GEMINI_API_KEY
+  const aiConfig = resolveEffectiveAiConfig();
+  if (aiConfig.apiKey) {
+    const directRes = await callAiDirect({
+      systemPrompt,
+      userPrompt,
+      model: model || aiConfig.defaultModel,
+      maxTokens,
+    });
+    if (directRes.ok && directRes.text) {
+      return directRes.text;
+    }
+  }
+
+  // 2. Fallback ke Router AI bila Direct AI Engine tidak tersedia
   try {
     const response = await fetch(PROXY_URL, {
       method: "POST",
@@ -32,7 +49,7 @@ export async function callRouterAI({
         Authorization: `Bearer ${getEffectiveApiKey()}`,
       },
       body: JSON.stringify({
-        model: model,
+        model: model || "gemini-4-hydrogen",
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },
@@ -48,8 +65,8 @@ export async function callRouterAI({
 
     const data = await response.json();
     return data.choices?.[0]?.message?.content?.trim() || "Tidak ada respons.";
-  } catch (err: any) {
-    // Graceful fallback to mock response if CORS/Network fails
+  } catch {
+    // Graceful fallback to local diagnostic engine if network fails
     return "[Offline/Simulasi] Jalur Cloud AI sibuk, beralih ke engine diagnosa lokal JacS.";
   }
 }

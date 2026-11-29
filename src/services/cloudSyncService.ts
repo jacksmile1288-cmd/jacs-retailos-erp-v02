@@ -14,6 +14,17 @@ export interface CloudSyncSnapshot {
   journalEntries: any[];
   businessProfile: any;
   publicDemoLockEnabled?: boolean;
+  customGeminiApiKey?: string;
+  customAiProvider?: 'gemini' | 'openai' | 'anthropic' | 'deepseek' | 'groq' | 'openrouter';
+  apiKeysByProvider?: {
+    gemini?: string;
+    openai?: string;
+    anthropic?: string;
+    deepseek?: string;
+    groq?: string;
+    openrouter?: string;
+  };
+  aiAutoFailoverEnabled?: boolean;
   timestamp?: string;
   txUuid?: string;
   sourceTerminalId?: string;

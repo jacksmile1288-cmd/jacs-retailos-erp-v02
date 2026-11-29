@@ -67,6 +67,14 @@ export const JACS_QUICK_QA_PRESETS: QuickQaItem[] = [
     detailedAnswer: 'Pusat Reset Bertingkat di Konsol SuperAdmin melindungi data sesuai kebutuhan:\n\n• Level 1 (Reset Transaksi & Jurnal): Menghapus penjualan, PO, kasir shifts, dan mutasi stok, namun mempertahankan profil usaha & katalog produk.\n• Level 2 (Kosongkan Master Produk & Kontak): Menghapus seluruh data demo produk/pelanggan/supplier dummy agar siap diisi barang riil klien.\n• Level 3 (Reset Saldo Keuangan Rp 0): Mengembalikan saldo seluruh akun COA buku besar ke Rp 0.\n• Level 4 (Factory Reset Total 100%): Menghapus seluruh memori sistem ke kondisi fresh onboarding awal.\n• Tombol "Muat Ulang Data Simulasi Demo" siap memulihkan dataset demo kapan saja.',
     tags: ['reset', 'factory reset', 'level', 'wipe', 'demo data'],
   },
+  {
+    id: 'qa-ai-byok-failover',
+    category: 'AI ENGINE BYOK',
+    question: 'Bagaimana konfigurasi 6 Provider AI (BYOK) & Auto-Failover?',
+    shortAnswer: 'Atur hingga 6 provider AI (Gemini, OpenAI, Claude, DeepSeek, Groq, OpenRouter) secara independen di SuperAdmin → AI & Smart Tools lengkap dengan Auto-Failover.',
+    detailedAnswer: 'SOP Konfigurasi Multi-Provider AI Engine (BYOK) & Auto-Failover:\n\n1. Buka Konsol SuperAdmin → tab "AI & Smart Tools" → pilih provider di dropdown "Pilih Provider AI Utama":\n   • Google Gemini (Gratis via Google AI Studio • Prefix AIza... / AQ...) — Rekomendasi Engine Utama\n   • OpenAI / ChatGPT (GPT-4o Mini • Prefix sk-...)\n   • Anthropic Claude (Claude 3.5 Haiku/Sonnet • Prefix sk-ant-...)\n   • DeepSeek (DeepSeek Chat Ekonomis • Prefix sk-...)\n   • Groq (Gratis & Super Cepat Llama 3.3 • Prefix gsk_...)\n   • OpenRouter (Multi-Model Gateway • Prefix sk-or-...)\n2. Penyimpanan Independen: Setiap provider punya slot kunci terpisah di browser & snapshot Supabase (jacs_erp_snapshots), jadi menambah kunci baru tidak menimpa kunci provider lain.\n3. Mode Kerja Bersama (Auto-Failover): Isi >1 provider (misal Gemini Utama + Groq/OpenAI Cadangan) lalu centang Auto-Failover. Bila Engine Utama kena limit kuota (HTTP 429) atau gangguan koneksi, JacS Assistant, AI Executive Advisor, dan AI Smart Mapper otomatis beralih ke provider cadangan.\n4. Selalu klik "Tes Koneksi [Provider]" sebelum menekan "Simpan Konfigurasi", dan jangan pernah membagikan API Key ke pihak luar atau kasir reguler.',
+    tags: ['ai', 'byok', 'api key', 'gemini', 'openai', 'claude', 'deepseek', 'groq', 'openrouter', 'failover'],
+  },
 ];
 
 /**
@@ -85,6 +93,7 @@ function findBestLocalAnswer(query: string): string | null {
       if (q.includes('bom') || q.includes('resep') || q.includes('fnb') || q.includes('makanan')) return preset.detailedAnswer;
       if (q.includes('backup') || q.includes('restore') || q.includes('sha') || q.includes('keamanan')) return preset.detailedAnswer;
       if (q.includes('reset') || q.includes('hapus') || q.includes('wipe') || q.includes('factory')) return preset.detailedAnswer;
+      if (q.includes('byok') || q.includes('api key') || q.includes('failover') || q.includes('gemini') || q.includes('openai') || q.includes('claude') || q.includes('deepseek') || q.includes('groq') || q.includes('openrouter')) return preset.detailedAnswer;
     }
   }
 
@@ -128,7 +137,7 @@ export async function askJacsAssistant(
   // 1. Cek jawaban cerdas lokal terlebih dahulu jika pertanyaan cocok dengan topik umum
   const localAnswer = findBestLocalAnswer(trimmed);
 
-  // 2. Jika ada koneksi AI Router Clouvia/Gemini, coba hubungi AI untuk jawaban yang fleksibel
+  // 2. Prioritaskan AI Engine Toko BYOK (Google Gemini / OpenAI ChatGPT) -> fallback VITE_GEMINI_API_KEY
   try {
     const systemPrompt = `Anda adalah "JacS Assistant", asisten pintar dan konsultan teknis resmi untuk JacS RetailOS ERP & POS Architect.
 Informasi sistem aktif:

@@ -9,6 +9,16 @@ import {
 } from '../../services/dualBackendSync';
 import { CloverSyncResult } from '../../services/cloverSyncService';
 import { CloudSyncResult, CloudConnectionPingResult, CloudPullResult } from '../../services/cloudSyncService';
+import {
+  AI_PROVIDER_CATALOG,
+  AI_PROVIDER_ORDER,
+  AiConnectionTestResult,
+  AiEngineProvider,
+  ApiKeysByProvider,
+  getAiActiveStatusBadgeLabel,
+  getConfiguredBackupProviders,
+  testAiByokConnection,
+} from '../../services/geminiByokService';
 import { OperationalTopologyMode, Terminal, UserRole } from '../../types';
 import {
   clearBoundPosStation,
@@ -429,6 +439,10 @@ export const SuperAdminModule: React.FC = () => {
     isIntegratedDemoMode,
     publicDemoLockEnabled,
     setPublicDemoLockEnabled,
+    customAiProvider,
+    apiKeysByProvider,
+    aiAutoFailoverEnabled,
+    saveAiEngineSettings,
     fnbToppings,
     serviceStylists,
     idleAutoLockMinutes,
@@ -1886,18 +1900,115 @@ export const SuperAdminModule: React.FC = () => {
   const [showNewUserPin, setShowNewUserPin] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // AI Smart Tools States
+  // AI Smart Tools States (6-Provider Independent BYOK + Auto-Failover)
   const [isAiSmartMapOpen, setIsAiSmartMapOpen] = useState(false);
-  const [geminiApiKeyInput, setGeminiApiKeyInput] = useState(() => {
-    return localStorage.getItem('jacs_gemini_api_key') || '';
-  });
+  const [aiProviderInput, setAiProviderInput] = useState<AiEngineProvider>(() => customAiProvider || 'gemini');
+  const [apiKeysDraft, setApiKeysDraft] = useState<ApiKeysByProvider>(() => ({ ...apiKeysByProvider }));
+  const [aiAutoFailoverInput, setAiAutoFailoverInput] = useState<boolean>(() => aiAutoFailoverEnabled);
   const [showGeminiApiKey, setShowGeminiApiKey] = useState(false);
+  const [isTestingGeminiKey, setIsTestingGeminiKey] = useState(false);
+  const [geminiTestResult, setGeminiTestResult] = useState<AiConnectionTestResult | null>(null);
   const [geminiModelSelected, setGeminiModelSelected] = useState(() => {
-    return localStorage.getItem('jacs_gemini_model') || 'gemini-3.8-flash';
+    return localStorage.getItem('jacs_gemini_model') || 'gemini-2.5-flash';
   });
   const [isAiRunningAudit, setIsAiRunningAudit] = useState(false);
   const [aiAuditReport, setAiAuditReport] = useState<string | null>(null);
   const [aiStockRestockCount, setAiStockRestockCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (document.activeElement?.id !== 'input-byok-gemini-api-key') {
+      setApiKeysDraft({ ...apiKeysByProvider });
+    }
+  }, [apiKeysByProvider]);
+
+  useEffect(() => {
+    if (
+      document.activeElement?.id !== 'input-byok-gemini-api-key' &&
+      document.activeElement?.id !== 'select-byok-ai-provider'
+    ) {
+      setAiProviderInput(customAiProvider || 'gemini');
+    }
+  }, [customAiProvider]);
+
+  useEffect(() => {
+    setAiAutoFailoverInput(aiAutoFailoverEnabled);
+  }, [aiAutoFailoverEnabled]);
+
+  const selectedProviderMeta = AI_PROVIDER_CATALOG[aiProviderInput];
+  const currentSelectedProviderKey = apiKeysDraft[aiProviderInput] || '';
+
+  const activeAiBadge = useMemo(
+    () =>
+      getAiActiveStatusBadgeLabel({
+        primaryProvider: customAiProvider,
+        apiKeysByProvider,
+        autoFailoverEnabled: aiAutoFailoverEnabled,
+      }),
+    [customAiProvider, apiKeysByProvider, aiAutoFailoverEnabled]
+  );
+
+  const draftBackupProviders = useMemo(
+    () => getConfiguredBackupProviders(aiProviderInput, apiKeysDraft),
+    [aiProviderInput, apiKeysDraft]
+  );
+
+  const handleTestGeminiByok = async () => {
+    setIsTestingGeminiKey(true);
+    setGeminiTestResult(null);
+    try {
+      const res = await testAiByokConnection(
+        currentSelectedProviderKey.trim() || undefined,
+        aiProviderInput
+      );
+      setGeminiTestResult(res);
+      showToast(res.message, res.ok ? 'success' : 'error');
+    } catch (err: any) {
+      const fallbackErr: AiConnectionTestResult = {
+        ok: false,
+        provider: aiProviderInput,
+        source: currentSelectedProviderKey.trim() ? 'CUSTOM_STORE' : 'DEFAULT_ENV',
+        modelUsed: selectedProviderMeta.defaultModel,
+        latencyMs: 0,
+        message: `Gagal menguji koneksi ${selectedProviderMeta.shortName}: ${err?.message || 'Jaringan tidak tersedia.'}`,
+      };
+      setGeminiTestResult(fallbackErr);
+      showToast(fallbackErr.message, 'error');
+    } finally {
+      setIsTestingGeminiKey(false);
+    }
+  };
+
+  const handleSaveGeminiByok = () => {
+    const cleanedDraft: ApiKeysByProvider = {
+      gemini: (apiKeysDraft.gemini || '').trim(),
+      openai: (apiKeysDraft.openai || '').trim(),
+      anthropic: (apiKeysDraft.anthropic || '').trim(),
+      deepseek: (apiKeysDraft.deepseek || '').trim(),
+      groq: (apiKeysDraft.groq || '').trim(),
+      openrouter: (apiKeysDraft.openrouter || '').trim(),
+    };
+    saveAiEngineSettings({
+      primaryProvider: aiProviderInput,
+      apiKeysByProvider: cleanedDraft,
+      autoFailoverEnabled: aiAutoFailoverInput,
+    });
+    setApiKeysDraft(cleanedDraft);
+    const configuredBackups = getConfiguredBackupProviders(aiProviderInput, cleanedDraft).length;
+    const providerLabel = selectedProviderMeta.shortName;
+    addAuditLog(
+      `Simpan Konfigurasi AI Engine Toko (Utama: ${providerLabel} • ${configuredBackups} Cadangan • Auto-Failover: ${
+        aiAutoFailoverInput ? 'ON' : 'OFF'
+      }) & Sinkronisasi ke Supabase Snapshot`,
+      'SUPER_ADMIN',
+      'INFO'
+    );
+    showToast(
+      `Konfigurasi AI Engine (Utama: ${providerLabel}, ${configuredBackups} cadangan siap, Auto-Failover ${
+        aiAutoFailoverInput ? 'Aktif' : 'Nonaktif'
+      }) berhasil disimpan & disinkronkan ke snapshot Supabase.`,
+      'success'
+    );
+  };
 
   // AI Smart Mapper Products Import Handler
   const handleAiSmartMapImport = (
@@ -5647,6 +5758,323 @@ export const SuperAdminModule: React.FC = () => {
       {/* TAB 4: AI SMART TOOLS */}
       {adminTab === 'ai-tools' && (
         <div className="space-y-6 animate-fadeIn">
+          {/* KONFIGURASI AI ENGINE TOKO (BYOK — 6 MULTI-PROVIDER & AUTO-FAILOVER) */}
+          <div className={`p-6 rounded-2xl border space-y-5 transition-all duration-200 ${
+            isLight
+              ? 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.18)] hover:border-cyan-500 hover:shadow-[0_0_22px_rgba(6,182,212,0.32)]'
+              : 'bg-[#161b22] border-cyan-500/35 shadow-[0_0_16px_rgba(6,182,212,0.08)] hover:border-cyan-400/60 hover:shadow-[0_0_20px_rgba(6,182,212,0.16)]'
+          }`}>
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-cyan-500/20">
+              <div className="flex items-start gap-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-cyan-500/15 border border-cyan-500/35 text-cyan-400 flex items-center justify-center shrink-0">
+                  <KeyRound className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className={`text-lg font-bold tracking-wide ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                      Konfigurasi AI Engine Toko (BYOK)
+                    </h2>
+                    <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider border flex items-center gap-1.5 ${
+                      activeAiBadge.isCustom
+                        ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
+                        : 'bg-amber-500/15 text-amber-400 border-amber-500/40'
+                    }`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${
+                        activeAiBadge.isCustom ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                      }`} />
+                      {activeAiBadge.label}
+                    </span>
+                  </div>
+                  <p className={`text-xs mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
+                    Atur hingga <strong>6 Provider AI</strong> secara independen dengan dukungan <strong>Auto-Failover</strong> otomatis untuk <strong>JacS Assistant</strong>, <strong>AI Executive Advisor</strong>, dan <strong>AI Smart Mapper</strong>. Tersimpan lokal &amp; tersinkron otomatis ke snapshot Supabase (<code className="font-mono text-[11px]">jacs_erp_snapshots</code>).
+                  </p>
+                </div>
+              </div>
+
+              <a
+                href={selectedProviderMeta.keyPortalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-2 shrink-0 transition active:scale-95 shadow-md shadow-indigo-500/25"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Ambil API Key {selectedProviderMeta.shortName} ↗</span>
+              </a>
+            </div>
+
+            {/* Dropdown Pilih Provider AI Utama (6 Provider) */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="select-byok-ai-provider"
+                  className={`text-xs font-semibold ${isLight ? 'text-slate-700' : 'text-gray-300'}`}
+                >
+                  Pilih Provider AI Utama
+                </label>
+                <span className={`text-[11px] font-mono ${isLight ? 'text-slate-500' : 'text-gray-400'}`}>
+                  Endpoint: {selectedProviderMeta.endpointLabel}
+                </span>
+              </div>
+
+              <select
+                id="select-byok-ai-provider"
+                value={aiProviderInput}
+                onChange={(e) => {
+                  setAiProviderInput(e.target.value as AiEngineProvider);
+                  setGeminiTestResult(null);
+                }}
+                className={`w-full py-2.5 px-3.5 rounded-xl border text-xs font-semibold outline-none cursor-pointer transition ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-cyan-500'
+                    : 'bg-[#0d1117] border-gray-700 text-white focus:border-cyan-500'
+                }`}
+              >
+                {AI_PROVIDER_ORDER.map((providerId) => {
+                  const meta = AI_PROVIDER_CATALOG[providerId];
+                  const hasKey = Boolean((apiKeysDraft[providerId] || '').trim());
+                  return (
+                    <option
+                      key={providerId}
+                      value={providerId}
+                      className={isLight ? 'bg-white text-slate-900' : 'bg-[#0d1117] text-white'}
+                    >
+                      {meta.dropdownLabel}
+                      {hasKey ? '  ✓ [Key Tersimpan]' : ''}
+                    </option>
+                  );
+                })}
+              </select>
+
+              {/* Ringkasan Status Penyimpanan 6 Provider (Independen) */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {AI_PROVIDER_ORDER.map((providerId) => {
+                  const meta = AI_PROVIDER_CATALOG[providerId];
+                  const isSelected = providerId === aiProviderInput;
+                  const hasKey = Boolean((apiKeysDraft[providerId] || '').trim());
+                  return (
+                    <button
+                      key={providerId}
+                      type="button"
+                      onClick={() => {
+                        setAiProviderInput(providerId);
+                        setGeminiTestResult(null);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border flex items-center gap-1.5 cursor-pointer transition ${
+                        isSelected
+                          ? isLight
+                            ? 'bg-cyan-50 border-cyan-500 text-cyan-800'
+                            : 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                          : hasKey
+                          ? isLight
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:border-emerald-400'
+                            : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300 hover:border-emerald-400'
+                          : isLight
+                          ? 'bg-slate-50 border-slate-200 text-slate-500 hover:border-slate-300'
+                          : 'bg-[#0d1117] border-gray-800 text-gray-500 hover:border-gray-700'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          hasKey ? 'bg-emerald-400' : isSelected ? 'bg-cyan-400' : 'bg-gray-600'
+                        }`}
+                      />
+                      <span>{meta.badgeCode}</span>
+                      {isSelected && <span className="opacity-80">(UTAMA)</span>}
+                      {!isSelected && hasKey && <span className="opacity-80">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Input Password Khusus Provider Terpilih + Show/Hide + Actions */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="input-byok-gemini-api-key"
+                  className={`block text-xs font-semibold ${isLight ? 'text-slate-700' : 'text-gray-300'}`}
+                >
+                  API Key {selectedProviderMeta.shortName} (Prefix: <code className="font-mono text-[11px]">{selectedProviderMeta.prefixHint}</code> — tersimpan terpisah &amp; tidak menimpa provider lain)
+                </label>
+                {currentSelectedProviderKey.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setApiKeysDraft((prev) => ({ ...prev, [aiProviderInput]: '' }));
+                      setGeminiTestResult(null);
+                    }}
+                    className={`text-[11px] font-semibold cursor-pointer transition ${
+                      isLight ? 'text-rose-600 hover:text-rose-700' : 'text-rose-400 hover:text-rose-300'
+                    }`}
+                  >
+                    Kosongkan Key {selectedProviderMeta.shortName}
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <div className="relative flex-1">
+                  <input
+                    id="input-byok-gemini-api-key"
+                    type={showGeminiApiKey ? 'text' : 'password'}
+                    value={currentSelectedProviderKey}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setApiKeysDraft((prev) => ({
+                        ...prev,
+                        [aiProviderInput]: nextVal,
+                      }));
+                      setGeminiTestResult(null);
+                    }}
+                    placeholder={selectedProviderMeta.placeholder}
+                    autoComplete="off"
+                    className={`w-full py-2.5 pl-3.5 pr-11 rounded-xl border font-mono text-xs outline-none transition ${
+                      isLight
+                        ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-cyan-500'
+                        : 'bg-[#0d1117] border-gray-700 text-white focus:border-cyan-500'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowGeminiApiKey((prev) => !prev)}
+                    aria-label={showGeminiApiKey ? 'Sembunyikan API Key' : 'Tampilkan API Key'}
+                    title={showGeminiApiKey ? 'Sembunyikan API Key' : 'Tampilkan API Key'}
+                    className={`absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg cursor-pointer transition ${
+                      isLight ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70' : 'text-gray-400 hover:text-cyan-400 hover:bg-gray-800'
+                    }`}
+                  >
+                    {showGeminiApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isTestingGeminiKey}
+                    onClick={handleTestGeminiByok}
+                    className={`px-4 py-2.5 rounded-xl text-xs font-bold border flex items-center gap-2 cursor-pointer transition active:scale-95 disabled:opacity-50 ${
+                      isLight
+                        ? 'bg-cyan-50 hover:bg-cyan-100 border-cyan-400 text-cyan-800'
+                        : 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/40 text-cyan-300'
+                    }`}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isTestingGeminiKey ? 'animate-spin' : ''}`} />
+                    <span>
+                      {isTestingGeminiKey
+                        ? 'Menguji...'
+                        : `Tes Koneksi ${selectedProviderMeta.shortName}`}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveGeminiByok}
+                    className="px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-2 cursor-pointer transition active:scale-95 shadow-md shadow-emerald-600/25"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Simpan Konfigurasi</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Mode Kerja Bersama (Auto-Failover) Checkbox */}
+              <label
+                htmlFor="toggle-ai-auto-failover"
+                className={`p-3.5 rounded-xl border flex items-start gap-3 cursor-pointer transition ${
+                  aiAutoFailoverInput
+                    ? isLight
+                      ? 'bg-emerald-50/70 border-emerald-300 text-slate-800'
+                      : 'bg-emerald-500/10 border-emerald-500/35 text-gray-200'
+                    : isLight
+                    ? 'bg-slate-50 border-slate-200 text-slate-700'
+                    : 'bg-[#0d1117] border-gray-800 text-gray-400'
+                }`}
+              >
+                <input
+                  id="toggle-ai-auto-failover"
+                  type="checkbox"
+                  checked={aiAutoFailoverInput}
+                  onChange={(e) => setAiAutoFailoverInput(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded accent-emerald-500 cursor-pointer shrink-0"
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`text-xs font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                      Mode Kerja Bersama (Auto-Failover)
+                    </span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                      aiAutoFailoverInput
+                        ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
+                        : 'bg-slate-500/15 text-slate-400 border-slate-500/30'
+                    }`}>
+                      {aiAutoFailoverInput
+                        ? `${draftBackupProviders.length} CADANGAN SIAP`
+                        : 'NONAKTIF'}
+                    </span>
+                  </div>
+                  <p className={`text-[11px] mt-0.5 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
+                    Jalankan <strong>{selectedProviderMeta.shortName}</strong> sebagai Engine Utama. Jika Engine Utama gagal atau mencapai batas kuota (HTTP 429/Error), permintaan dari <strong>JacS Assistant</strong>, <strong>AI Executive Advisor</strong>, dan <strong>AI Smart Mapper</strong> otomatis diteruskan ke provider cadangan yang memiliki API Key tersimpan
+                    {draftBackupProviders.length > 0
+                      ? ` (${draftBackupProviders.map((p) => AI_PROVIDER_CATALOG[p].shortName).join(', ')}).`
+                      : ' (isi minimal 1 provider lain sebagai cadangan).'}
+                  </p>
+                </div>
+              </label>
+
+              {geminiTestResult && (
+                <div
+                  className={`p-3 rounded-xl border text-xs flex items-center gap-2.5 ${
+                    geminiTestResult.ok
+                      ? isLight
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                        : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                      : isLight
+                      ? 'bg-rose-50 border-rose-300 text-rose-800'
+                      : 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                  }`}
+                >
+                  {geminiTestResult.ok ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-rose-500" />
+                  )}
+                  <span className="font-medium">{geminiTestResult.message}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Panduan Singkat 3 Langkah (Menyesuaikan Provider Terpilih) */}
+            <div
+              className={`p-4 rounded-xl border ${
+                isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#0d1117] border-gray-800'
+              }`}
+            >
+              <div className={`text-[11px] font-mono font-bold uppercase tracking-wider mb-2.5 flex items-center gap-1.5 ${
+                isLight ? 'text-cyan-700' : 'text-cyan-400'
+              }`}>
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  Panduan Singkat 3 Langkah Memasang API Key {selectedProviderMeta.shortName}
+                </span>
+              </div>
+              <ol className={`grid grid-cols-1 md:grid-cols-3 gap-3 text-xs ${isLight ? 'text-slate-700' : 'text-gray-300'}`}>
+                {selectedProviderMeta.guideSteps.map((stepText, idx) => (
+                  <li
+                    key={`${selectedProviderMeta.id}-step-${idx}`}
+                    className={`p-3 rounded-lg border ${
+                      isLight ? 'bg-white border-slate-200' : 'bg-[#161b22] border-gray-800'
+                    }`}
+                  >
+                    <span className="font-mono font-bold text-cyan-500 block mb-0.5">
+                      Langkah {idx + 1}
+                    </span>
+                    <span>{stepText}</span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </div>
+
           <div className={`p-6 rounded-2xl border space-y-4 transition-all duration-200 ${
             isLight
               ? 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.18)] hover:border-cyan-500 hover:shadow-[0_0_22px_rgba(6,182,212,0.32)]'
