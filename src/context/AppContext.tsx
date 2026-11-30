@@ -81,6 +81,8 @@ import {
   FashionExchangePayload,
   FnbToppingMaster,
   ServiceStylistMaster,
+  InternalChatMessage,
+  ActiveInternalChatRoomInfo,
 } from '../types';
 import {
   ALL_SERVICE_SECTOR_SEEDS,
@@ -749,6 +751,17 @@ export interface AppContextType {
   sheetConfig: SheetConfig;
   updateSheetConfig: (cfg: Partial<SheetConfig>) => void;
   testSheetConnection: () => Promise<boolean>;
+
+  internalChatMessages: InternalChatMessage[];
+  activeInternalChatRoom: ActiveInternalChatRoomInfo | null;
+  setActiveInternalChatRoom: React.Dispatch<React.SetStateAction<ActiveInternalChatRoomInfo | null>>;
+  sendInternalChatMessage: (
+    payload: Omit<InternalChatMessage, 'id' | 'createdAt' | 'reactions'> & {
+      reactions?: Record<string, string[]>;
+    }
+  ) => InternalChatMessage;
+  toggleInternalChatReaction: (messageId: string, emoji: string, reactorKey: string) => void;
+  markInternalChatThreadRead: (threadId: string, readerKey: string) => void;
 
   calculateFBMenuHPP: (recipe: any[], operationalCost?: number, targetMarginPercent?: number, wastePercentage?: number) => import('../types').FBMenuCosting;
   handleSaveRecipeCosting: (productId: string, recipeOrCosting: any, operationalCostOrUpdatePrice?: number | boolean, targetMarginPercent?: number, wastePercentage?: number) => void;
@@ -2122,6 +2135,209 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const cashierShiftsRef = useRef<CashierShift[]>(cashierShifts);
   cashierShiftsRef.current = cashierShifts;
+
+  const DEFAULT_INTERNAL_CHAT_SEED = useMemo<InternalChatMessage[]>(() => {
+    const baseTime = new Date(Date.now() - 1000 * 60 * 50).toISOString();
+    const midTime = new Date(Date.now() - 1000 * 60 * 26).toISOString();
+    const recentTime = new Date(Date.now() - 1000 * 60 * 9).toISOString();
+    return [
+      {
+        id: 'chat-seed-umum-1',
+        mode: 'PUBLIC',
+        threadId: '#umum-operasional',
+        senderId: 'owner-01',
+        senderName: 'Owner / SuperAdmin',
+        senderRole: 'OWNER',
+        senderDivision: 'Manajemen Pusat',
+        content:
+          'Selamat datang di Chat Umum Operasional PC/Laptop JacS RetailOS ERP (Jacs Enterprise). Ruang ini digunakan bersama oleh Owner, Supervisor, Gudang, Purchasing, Finance, dan Back-Office — terminal Kasir dikecualikan agar transaksi POS tetap cepat.',
+        createdAt: baseTime,
+        reactions: { '👍': ['manager-01', 'warehouse-01'], '✅': ['finance-01'] },
+        readBy: ['owner-01', 'manager-01'],
+      },
+      {
+        id: 'chat-seed-div-warehouse-1',
+        mode: 'DIVISION',
+        threadId: 'div:warehouse',
+        divisionKey: 'WAREHOUSE',
+        isPrivateDivision: true,
+        senderId: 'warehouse-01',
+        senderName: 'Admin Gudang',
+        senderRole: 'WAREHOUSE',
+        senderDivision: 'Divisi Gudang & Logistik',
+        content:
+          '[Privat Divisi Gudang] Pengiriman batch barang sore dijadwalkan masuk pukul 14.00 WIB. Mohon cek tanggal kedaluwarsa, fisik kemasan, dan siapkan cetak label rak 60x35mm setelah barang diterima.',
+        createdAt: midTime,
+        reactions: { '👍': ['owner-01'], '✅': ['manager-01'] },
+        readBy: ['warehouse-01'],
+      },
+      {
+        id: 'chat-seed-div-purchasing-1',
+        mode: 'DIVISION',
+        threadId: 'div:purchasing',
+        divisionKey: 'PURCHASING',
+        isPrivateDivision: true,
+        senderId: 'purchasing-01',
+        senderName: 'Staf Purchasing',
+        senderRole: 'WAREHOUSE',
+        senderDivision: 'Divisi Pembelian / PO',
+        content:
+          '[Privat Divisi Pembelian] Daftar restock SKU fast-moving minggu ini sudah dirangkum ke draf PO. Menunggu konfirmasi harga beli terbaru dari supplier utama sebelum penerbitan final.',
+        createdAt: midTime,
+        reactions: { '🔥': ['owner-01'] },
+        readBy: ['purchasing-01'],
+      },
+      {
+        id: 'chat-seed-div-finance-1',
+        mode: 'DIVISION',
+        threadId: 'div:finance',
+        divisionKey: 'FINANCE',
+        isPrivateDivision: true,
+        senderId: 'finance-01',
+        senderName: 'Staf Finance',
+        senderRole: 'MANAGER',
+        senderDivision: 'Divisi Keuangan & Akuntansi',
+        content:
+          '[Privat Divisi Keuangan] Pengingat rekonsiliasi: cocokkan Z-Report tutup shift kasir dengan arus kas masuk, verifikasi jurnal akuntansi, dan pastikan Cloud Sync ke 5 tab Google Sheets & Supabase berstatus SYNCED.',
+        createdAt: recentTime,
+        reactions: { '✅': ['owner-01', 'manager-01'] },
+        readBy: ['finance-01'],
+      },
+      {
+        id: 'chat-seed-div-management-1',
+        mode: 'DIVISION',
+        threadId: 'div:management',
+        divisionKey: 'MANAGEMENT',
+        isPrivateDivision: true,
+        senderId: 'owner-01',
+        senderName: 'Owner / SuperAdmin',
+        senderRole: 'OWNER',
+        senderDivision: 'Divisi Supervisor & Manajemen',
+        content:
+          '[Privat Manajemen] Ruang evaluasi khusus Owner & Supervisor untuk audit void/diskon manual, target margin bulanan, serta pengawasan kebijakan PIN Otorisasi.',
+        createdAt: recentTime,
+        reactions: { '👍': ['manager-01'] },
+        readBy: ['owner-01'],
+      },
+      {
+        id: 'chat-seed-dm-warehouse-1',
+        mode: 'DIRECT',
+        threadId: 'dm:warehouse-01',
+        senderId: 'warehouse-01',
+        senderName: 'Admin Gudang',
+        senderRole: 'WAREHOUSE',
+        senderDivision: 'Divisi Gudang & Logistik',
+        content:
+          'Halo Pak/Bu, label rak 60x35mm untuk batch barang baru sudah siap dicetak. Jika ada penyesuaian harga jual di Master Data, mohon kabari di chat ini.',
+        createdAt: recentTime,
+        reactions: { '👍': ['owner-01'] },
+        readBy: ['warehouse-01'],
+      },
+      {
+        id: 'chat-seed-info-1',
+        mode: 'INFO',
+        threadId: 'info-assistant',
+        senderId: 'jacs-info-bot',
+        senderName: 'Asisten Info Internal JacS',
+        senderRole: 'SYSTEM',
+        senderDivision: 'Pusat Bantuan Jacs Enterprise',
+        isInfoBot: true,
+        content:
+          'Halo Tim Back-Office! Pilih salah satu chip informasi cepat di atas atau ketik pertanyaan tentang:\n• Format kolom Master Data (Barcode/ID/CAT/NOCAT/SATUAN/HARGA/SUPLIER)\n• 5 Tab Google Sheets & Supabase Cloud Sync\n• Aturan PIN Supervisor, Privasi Divisi & RBAC 4 Tingkat\n• SOP Kerja per Divisi & Alur Publish GitHub/Vercel',
+        createdAt: baseTime,
+        reactions: { '👍': ['owner-01'] },
+        readBy: ['owner-01', 'manager-01', 'warehouse-01'],
+      },
+    ];
+  }, []);
+
+  const [internalChatMessages, setInternalChatMessages] = useState<InternalChatMessage[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${STORAGE_PREFIX}internal_team_chat`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const hasDivisionSeeds = parsed.some((m: InternalChatMessage) => m?.mode === 'DIVISION');
+          if (!hasDivisionSeeds) {
+            const divisionSeeds = DEFAULT_INTERNAL_CHAT_SEED.filter((m) => m.mode === 'DIVISION');
+            return [...parsed, ...divisionSeeds];
+          }
+          return parsed;
+        }
+      }
+      return DEFAULT_INTERNAL_CHAT_SEED;
+    } catch {
+      return DEFAULT_INTERNAL_CHAT_SEED;
+    }
+  });
+  const internalChatMessagesRef = useRef<InternalChatMessage[]>(internalChatMessages);
+  internalChatMessagesRef.current = internalChatMessages;
+
+  const [activeInternalChatRoom, setActiveInternalChatRoom] =
+    useState<ActiveInternalChatRoomInfo | null>(null);
+
+  const sendInternalChatMessage = useCallback(
+    (
+      payload: Omit<InternalChatMessage, 'id' | 'createdAt' | 'reactions'> & {
+        reactions?: Record<string, string[]>;
+      }
+    ): InternalChatMessage => {
+      const newMsg: InternalChatMessage = {
+        ...payload,
+        id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        createdAt: new Date().toISOString(),
+        reactions: payload.reactions || {},
+        readBy: payload.readBy && payload.readBy.length > 0 ? payload.readBy : [payload.senderId],
+      };
+      setInternalChatMessages((prev) => [...prev, newMsg]);
+      return newMsg;
+    },
+    []
+  );
+
+  const toggleInternalChatReaction = useCallback(
+    (messageId: string, emoji: string, reactorKey: string) => {
+      if (!messageId || !emoji || !reactorKey) return;
+      setInternalChatMessages((prev) =>
+        prev.map((msg) => {
+          if (msg.id !== messageId) return msg;
+          const currentReactions: Record<string, string[]> = { ...(msg.reactions || {}) };
+          const existingUsers = Array.isArray(currentReactions[emoji]) ? [...currentReactions[emoji]] : [];
+          const idx = existingUsers.indexOf(reactorKey);
+          if (idx >= 0) {
+            existingUsers.splice(idx, 1);
+          } else {
+            existingUsers.push(reactorKey);
+          }
+          if (existingUsers.length === 0) {
+            delete currentReactions[emoji];
+          } else {
+            currentReactions[emoji] = existingUsers;
+          }
+          return {
+            ...msg,
+            reactions: currentReactions,
+          };
+        })
+      );
+    },
+    []
+  );
+
+  const markInternalChatThreadRead = useCallback((threadId: string, readerKey: string) => {
+    if (!threadId || !readerKey) return;
+    setInternalChatMessages((prev) => {
+      let changed = false;
+      const next = prev.map((msg) => {
+        if (msg.threadId !== threadId) return msg;
+        const readBy = Array.isArray(msg.readBy) ? msg.readBy : [];
+        if (readBy.includes(readerKey)) return msg;
+        changed = true;
+        return { ...msg, readBy: [...readBy, readerKey] };
+      });
+      return changed ? next : prev;
+    });
+  }, []);
 
   const [brands, setBrands] = useState<BrandMaster[]>(INITIAL_BRANDS);
   const [categoriesMaster, setCategoriesMaster] = useState<CategoryMaster[]>(INITIAL_CATEGORIES);
@@ -4881,8 +5097,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     safeSave(`${STORAGE_PREFIX}fnb_toppings`, fnbToppings);
     safeSave(`${STORAGE_PREFIX}service_stylists`, serviceStylists);
     safeSave(`${STORAGE_PREFIX}audit_logs`, auditLogs);
+    safeSave(`${STORAGE_PREFIX}internal_team_chat`, internalChatMessages);
     safeSave(`${STORAGE_PREFIX}products`, products);
-  }, [products, sales, financeEntries, cashierShifts, journalEntries, purchaseOrders, purchaseRequests, goodsReceipts, invoicesDue, supplierRebateClaims, branches, employees, suppliers, customers, stockMutations, attendance, leaves, auditLogs, sheetConfig, fnbToppings, serviceStylists]);
+  }, [products, sales, financeEntries, cashierShifts, journalEntries, purchaseOrders, purchaseRequests, goodsReceipts, invoicesDue, supplierRebateClaims, branches, employees, suppliers, customers, stockMutations, attendance, leaves, auditLogs, sheetConfig, fnbToppings, serviceStylists, internalChatMessages]);
 
   const addFnbTopping = useCallback(
     (topping: Omit<FnbToppingMaster, 'id' | 'sku'> & { id?: string; sku?: string }) => {
@@ -5229,6 +5446,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           financeEntries: financeEntriesRef.current || [],
           journalEntries: journalEntriesRef.current || [],
           businessProfile: businessProfileRef.current || DEFAULT_BUSINESS_PROFILE,
+          internalChatMessages: internalChatMessagesRef.current || [],
           timestamp: nowIso,
           txUuid,
           appVersion: '2.5.0-ENTERPRISE',
@@ -5548,6 +5766,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (Array.isArray(snapshot.auditLogs)) {
           setAuditLogs(snapshot.auditLogs);
           restoredKeys.push(`auditLogs (${snapshot.auditLogs.length})`);
+        }
+        if (Array.isArray(snapshot.internalChatMessages) && snapshot.internalChatMessages.length > 0) {
+          setInternalChatMessages(snapshot.internalChatMessages);
+          restoredKeys.push(`internalChatMessages (${snapshot.internalChatMessages.length})`);
         }
 
         // Hapus flag pembersihan demo agar data yang baru dipulihkan langsung tampil penuh
@@ -11470,6 +11692,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           cashierShifts,
           purchaseOrders,
           auditLogs,
+          internalChatMessages,
           businessProfile,
           systemSettings: {
             businessProfile,
@@ -11713,6 +11936,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         financeEntries: financeEntries || [],
         journalEntries: journalEntries || [],
         businessProfile: businessProfile || DEFAULT_BUSINESS_PROFILE,
+        internalChatMessages: internalChatMessages || [],
         publicDemoLockEnabled,
         customGeminiApiKey: persistedAiKeys.gemini || undefined,
         customAiProvider: getCustomStoreAiProvider(),
@@ -13536,6 +13760,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     sheetConfig,
     updateSheetConfig,
     testSheetConnection,
+
+    internalChatMessages,
+    activeInternalChatRoom,
+    setActiveInternalChatRoom,
+    sendInternalChatMessage,
+    toggleInternalChatReaction,
+    markInternalChatThreadRead,
 
     calculateFBMenuHPP,
     handleSaveRecipeCosting,

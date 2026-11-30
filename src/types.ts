@@ -1388,6 +1388,7 @@ export type ActiveNavModule =
   | 'hr'
   | 'pos'
   | 'master-data'
+  | 'team-chat'
   | 'admin'
   | 'security';
 
@@ -1757,4 +1758,47 @@ export interface SystemError {
   lineNumber?: number;
   columnNumber?: number;
   type: 'CRITICAL' | 'WARNING';
+}
+
+export type InternalChatMode = 'PUBLIC' | 'DIVISION' | 'DIRECT' | 'INFO';
+
+export type InternalChatDivisionKey =
+  | 'WAREHOUSE'
+  | 'PURCHASING'
+  | 'FINANCE'
+  | 'MANAGEMENT';
+
+export interface ActiveInternalChatRoomInfo {
+  mode: InternalChatMode;
+  threadId: string;
+  label: string;
+  shortLabel: string;
+  divisionKey?: InternalChatDivisionKey;
+  isPrivateDivision: boolean;
+  openedAt: string;
+}
+
+export interface InternalChatReplyRef {
+  messageId: string;
+  senderName: string;
+  senderDivision: string;
+  snippet: string;
+}
+
+export interface InternalChatMessage {
+  id: string;
+  mode: InternalChatMode;
+  threadId: string;
+  divisionKey?: InternalChatDivisionKey;
+  isPrivateDivision?: boolean;
+  senderId: string;
+  senderName: string;
+  senderRole: string;
+  senderDivision: string;
+  isInfoBot?: boolean;
+  content: string;
+  createdAt: string;
+  replyTo?: InternalChatReplyRef;
+  reactions: Record<string, string[]>;
+  readBy?: string[];
 }

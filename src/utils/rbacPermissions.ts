@@ -1,4 +1,4 @@
-import { User } from '../types';
+import { InternalChatDivisionKey, User } from '../types';
 
 export type RbacRole = 'OWNER' | 'MANAGER' | 'WAREHOUSE' | 'CASHIER';
 
@@ -11,6 +11,7 @@ export type RbacModuleId =
   | 'warehouse'
   | 'hr'
   | 'master-data'
+  | 'team-chat'
   | 'security';
 
 export type SupervisorActionType =
@@ -52,6 +53,9 @@ export interface RbacRoleMeta {
 
 export const ACCESS_DENIED_HEADLINE =
   'Akses Ditolak — Modul ini khusus Owner / Supervisor';
+
+export const TEAM_CHAT_ACCESS_DENIED_HEADLINE =
+  'Akses Ditolak — Chat Internal khusus divisi PC/Laptop / Back-Office';
 
 export const DEFAULT_SUPERVISOR_PIN = '123456';
 export const RBAC_POLICY_STORAGE_KEY = 'jacs_rbac_supervisor_policy_v1';
@@ -148,6 +152,7 @@ export const RBAC_ALLOWED_MODULES: Record<RbacRole, RbacModuleId[]> = {
     'warehouse',
     'hr',
     'master-data',
+    'team-chat',
     'security',
   ],
   MANAGER: [
@@ -158,8 +163,9 @@ export const RBAC_ALLOWED_MODULES: Record<RbacRole, RbacModuleId[]> = {
     'master-data',
     'hr',
     'finance',
+    'team-chat',
   ],
-  WAREHOUSE: ['warehouse', 'master-data', 'purchasing'],
+  WAREHOUSE: ['warehouse', 'master-data', 'purchasing', 'team-chat'],
   CASHIER: ['pos'],
 };
 
@@ -405,6 +411,46 @@ export function canEditSuperAdminCloudAndOwnerPin(role: RbacRole): boolean {
 
 export function canUseExecutiveAi(role: RbacRole): boolean {
   return role === 'OWNER' || role === 'MANAGER';
+}
+
+export function canAccessInternalTeamChat(role: RbacRole): boolean {
+  return role !== 'CASHIER';
+}
+
+export function getDivisionKeyFromThreadId(threadId: string): InternalChatDivisionKey | null {
+  switch (threadId) {
+    case 'div:warehouse':
+      return 'WAREHOUSE';
+    case 'div:purchasing':
+      return 'PURCHASING';
+    case 'div:finance':
+      return 'FINANCE';
+    case 'div:management':
+      return 'MANAGEMENT';
+    default:
+      return null;
+  }
+}
+
+export function canAccessPrivateChatDivision(
+  divisionKey: InternalChatDivisionKey,
+  role: RbacRole,
+  user?: User | null
+): boolean {
+  if (role === 'CASHIER') return false;
+  if (role === 'OWNER' || role === 'MANAGER') return true;
+
+  const descriptor = `${user?.role || ''} ${user?.name || ''}`.toLowerCase();
+  const isFinanceStaff = /finance|keuangan|akuntansi|accounting|audit/.test(descriptor);
+  const isPurchasingOnly =
+    /purchasing|pembelian|procurement/.test(descriptor) &&
+    !/gudang|warehouse|logistik/.test(descriptor);
+
+  if (divisionKey === 'MANAGEMENT') return false;
+  if (divisionKey === 'FINANCE') return isFinanceStaff;
+  if (divisionKey === 'PURCHASING') return !isFinanceStaff;
+  if (divisionKey === 'WAREHOUSE') return !isFinanceStaff && !isPurchasingOnly;
+  return false;
 }
 
 export function isSupervisorOrOwner(role: RbacRole): boolean {

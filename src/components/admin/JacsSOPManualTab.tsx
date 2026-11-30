@@ -36,14 +36,16 @@ import {
   Sparkles,
   CloudCog,
   Bot,
+  ClipboardCheck,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { OperationalSopGuide } from '../common/OperationalSopGuide';
+import { DivisionSopHandbookTab } from '../executive/DivisionSopHandbookTab';
 
 export const JacsSOPManualTab: React.FC = () => {
   const { theme, showToast } = useApp();
   const isLight = theme === 'light';
-  const [sopViewMode, setSopViewMode] = useState<'operational' | 'technical'>('operational');
+  const [sopViewMode, setSopViewMode] = useState<'operational' | 'divisions' | 'technical'>('operational');
   const [openAccordion, setOpenAccordion] = useState<string | null>('modul-1');
   const [expandAll, setExpandAll] = useState<boolean>(false);
 
@@ -299,6 +301,21 @@ JacS RetailOS ERP SOP V4.1 — EDISI PRODUCTION READY (JACS ENTERPRISE)
           </button>
           <button
             type="button"
+            id="btn-sop-tab-divisions"
+            onClick={() => setSopViewMode('divisions')}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              sopViewMode === 'divisions'
+                ? 'bg-cyan-600 text-white shadow-xs'
+                : isLight
+                  ? 'text-slate-700 hover:bg-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <ClipboardCheck className="w-3.5 h-3.5" />
+            <span>SOP Standar Kerja per Divisi (6 Divisi)</span>
+          </button>
+          <button
+            type="button"
             id="btn-sop-tab-technical"
             onClick={() => setSopViewMode('technical')}
             className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
@@ -320,6 +337,8 @@ JacS RetailOS ERP SOP V4.1 — EDISI PRODUCTION READY (JACS ENTERPRISE)
 
       {sopViewMode === 'operational' ? (
         <OperationalSopGuide />
+      ) : sopViewMode === 'divisions' ? (
+        <DivisionSopHandbookTab isDark={!isLight} hideFeatureModeSwitch />
       ) : (
         <div className="space-y-6">
           {/* Header & Export Tools (V4.0) */}

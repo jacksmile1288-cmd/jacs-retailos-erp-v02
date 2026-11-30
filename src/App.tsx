@@ -31,6 +31,7 @@ import {
   FlaskConical,
   UserCog,
   BookOpen,
+  MessageSquare,
 } from 'lucide-react';
 import { AuditProvider } from './AuditProvider';
 import { AppProvider, useApp } from './context/AppContext';
@@ -44,6 +45,7 @@ import { ReceiptModal } from './components/pos/ReceiptModal';
 import { ModuleErrorBoundary } from './components/common/ModuleErrorBoundary';
 import { SupervisorPinModal } from './components/common/SupervisorPinModal';
 import { OperationalSopGuide, SopTargetRole } from './components/common/OperationalSopGuide';
+import { DivisionSopHandbookTab } from './components/executive/DivisionSopHandbookTab';
 import { JacsAiAssistantDrawer } from './components/ai/JacsAiAssistantDrawer';
 import SystemHealthNotificationBanner from './components/common/SystemHealthNotificationBanner';
 import { ActiveNavModule, User } from './types';
@@ -53,15 +55,19 @@ import {
 } from './utils/terminalConfigUtils';
 import {
   ACCESS_DENIED_HEADLINE,
+  TEAM_CHAT_ACCESS_DENIED_HEADLINE,
   RBAC_POLICY_UPDATED_EVENT,
   RBAC_ROLE_LIST,
   RBAC_ROLE_META,
   RbacRole,
   SupervisorApprovalResult,
   buildSupervisorAuditMessage,
+  canAccessInternalTeamChat,
+  canAccessPrivateChatDivision,
   canUseExecutiveAi,
   createRoleProfileUser,
   getAllowedModulesForRbacRole,
+  getDivisionKeyFromThreadId,
   requiresRoleEscalationPin,
   resolveRbacRole,
   saveActiveRoleOverride,
@@ -85,6 +91,7 @@ const WarehouseModule = lazyWithRetry(() => import('./components/warehouse/Wareh
 const PurchasingModule = lazyWithRetry(() => import('./components/purchasing/PurchasingModule'));
 const FinanceModule = lazyWithRetry(() => import('./components/finance/FinanceModule'));
 const HRModule = lazyWithRetry(() => import('./components/hr/HrModule'));
+const InternalTeamChatModule = lazyWithRetry(() => import('./components/chat/InternalTeamChatModule'));
 
 const IS_CLIENT_TRIAL_MODE = import.meta.env.VITE_CLIENT_TRIAL_MODE === 'true';
 
@@ -113,6 +120,7 @@ const HYBRID_MANAGEMENT_PILLARS: Array<{
   { id: 'warehouse', label: 'Warehouse & Inventory', shortLabel: 'Warehouse', icon: Boxes },
   { id: 'hr', label: 'Human Resources (HR)', shortLabel: 'HR', icon: Users },
   { id: 'master-data', label: 'Master Data Katalog', shortLabel: 'Master Data', icon: Database },
+  { id: 'team-chat', label: 'Chat Internal Tim (PC/Laptop)', shortLabel: 'Chat Tim', icon: MessageSquare },
 ];
 
 const ToastOverlay: React.FC = () => {
@@ -190,6 +198,8 @@ const MainLayout: React.FC = () => {
     isDemoSandbox,
     resetDemoSandboxSession,
     exitDemoSandboxSession,
+    internalChatMessages,
+    activeInternalChatRoom,
   } = useApp();
 
   const [moduleResetCounter, setModuleResetCounter] = useState(0);
@@ -198,6 +208,7 @@ const MainLayout: React.FC = () => {
   const [isCashierStatusMenuOpen, setIsCashierStatusMenuOpen] = useState(false);
   const [isRoleSwitcherOpen, setIsRoleSwitcherOpen] = useState(false);
   const [isSopModalOpen, setIsSopModalOpen] = useState(false);
+  const [globalSopTab, setGlobalSopTab] = useState<'features' | 'divisions'>('features');
   const [pendingRoleEscalation, setPendingRoleEscalation] = useState<RbacRole | null>(null);
   const [rbacRevision, setRbacRevision] = useState(0);
 
@@ -216,6 +227,7 @@ const MainLayout: React.FC = () => {
   const cashierStatusMenuRef = useRef<HTMLDivElement>(null);
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const roleSwitcherMenuRef = useRef<HTMLDivElement>(null);
+  const lastNonChatModuleRef = useRef<ActiveNavModule>('executive');
 
   useEffect(() => {
     const onPolicyUpdate = () => setRbacRevision((r) => r + 1);
@@ -1159,7 +1171,7 @@ const MainLayout: React.FC = () => {
                   <span>RBAC • PERAN AKTIF: {activeRbacRole}</span>
                 </div>
                 <h2 className="text-base sm:text-lg font-black tracking-tight text-rose-500">
-                  {ACCESS_DENIED_HEADLINE}
+                  {currentModule === 'team-chat' ? TEAM_CHAT_ACCESS_DENIED_HEADLINE : ACCESS_DENIED_HEADLINE}
                 </h2>
                 <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                   Akun Anda saat ini berstatus <span className="font-bold text-cyan-500">{activeRoleMeta.label} ({activeRbacRole})</span> dan tidak memiliki hak akses untuk membuka modul{' '}
@@ -1217,6 +1229,7 @@ const MainLayout: React.FC = () => {
               {currentModule === 'purchasing' && <PurchasingModule />}
               {currentModule === 'finance' && <FinanceModule />}
               {currentModule === 'hr' && <HRModule />}
+              {currentModule === 'team-chat' && <InternalTeamChatModule />}
               {currentModule === 'admin' && <SuperAdminModule />}
             </Suspense>
           </ModuleErrorBoundary>
@@ -1464,29 +1477,212 @@ const MainLayout: React.FC = () => {
           }}
         >
           <div
-            className={`w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-2xl border p-4 sm:p-5 shadow-2xl ${
+            className={`w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-2xl border p-4 sm:p-5 shadow-2xl space-y-4 ${
               isLight
                 ? 'bg-slate-50 border-slate-200 text-slate-900'
                 : 'bg-[#0b1120] border-slate-800 text-slate-100'
             }`}
           >
-            <OperationalSopGuide
-              compactHeader
-              initialRoleFilter={
-                (activeRbacRole === 'CASHIER'
-                  ? 'CASHIER'
-                  : activeRbacRole === 'MANAGER'
-                    ? 'SUPERVISOR'
-                    : 'ALL') as SopTargetRole
-              }
-              onCloseModal={() => setIsSopModalOpen(false)}
-            />
+            <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+              <div
+                className={`inline-flex items-center p-1 rounded-lg border ${
+                  isLight ? 'bg-slate-200/70 border-slate-300' : 'bg-slate-900 border-slate-800'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setGlobalSopTab('features')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                    globalSopTab === 'features'
+                      ? 'bg-cyan-600 text-white'
+                      : isLight
+                        ? 'text-slate-700 hover:bg-white'
+                        : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  SOP Per Fitur (6 Kategori)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGlobalSopTab('divisions')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                    globalSopTab === 'divisions'
+                      ? 'bg-cyan-600 text-white'
+                      : isLight
+                        ? 'text-slate-700 hover:bg-white'
+                        : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  SOP Per Divisi (Siap Teruskan)
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSopModalOpen(false)}
+                className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                  isLight
+                    ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+                    : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                }`}
+                aria-label="Tutup Pusat SOP"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {globalSopTab === 'features' ? (
+              <OperationalSopGuide
+                compactHeader
+                initialRoleFilter={
+                  (activeRbacRole === 'CASHIER'
+                    ? 'CASHIER'
+                    : activeRbacRole === 'MANAGER'
+                      ? 'SUPERVISOR'
+                      : 'ALL') as SopTargetRole
+                }
+              />
+            ) : (
+              <DivisionSopHandbookTab isDark={!isLight} hideFeatureModeSwitch />
+            )}
           </div>
         </div>
       )}
 
       {/* Modal Sukses Pembayaran & Struk POS Global (Terhubung dengan ThermalReceiptPrintModal 58mm/80mm) */}
       <ReceiptModal />
+
+      {/* Floating Action Button Chat Internal Divisi (Pojok Kanan Bawah — Khusus PC/Laptop Non-Kasir) */}
+      {canAccessInternalTeamChat(activeRbacRole) && (() => {
+        const readerKey = currentUser?.id ? `user:${currentUser.id}` : `role:${activeRbacRole}`;
+        const unreadAuthorizedCount = (internalChatMessages || []).filter((m) => {
+          if (m.senderId === readerKey) return false;
+          if (Array.isArray(m.readBy) && m.readBy.includes(readerKey)) return false;
+          if (m.mode === 'DIVISION' || m.isPrivateDivision) {
+            const divKey = m.divisionKey || getDivisionKeyFromThreadId(m.threadId);
+            if (divKey && !canAccessPrivateChatDivision(divKey, activeRbacRole, currentUser)) {
+              return false;
+            }
+          }
+          return true;
+        }).length;
+
+        const isChatOpen = currentModule === 'team-chat';
+        const hasActiveRoom = Boolean(activeInternalChatRoom);
+        const hasActivity = isChatOpen || unreadAuthorizedCount > 0;
+
+        if (!isChatOpen) {
+          lastNonChatModuleRef.current = currentModule;
+        }
+
+        const handleToggleFloatingChat = () => {
+          if (isChatOpen) {
+            const fallback =
+              lastNonChatModuleRef.current && lastNonChatModuleRef.current !== 'team-chat'
+                ? lastNonChatModuleRef.current
+                : defaultAllowedModule;
+            handleWorkspaceSwitch(fallback);
+          } else {
+            handleWorkspaceSwitch('team-chat');
+          }
+        };
+
+        return (
+          <div className="fixed bottom-5 right-5 z-[60] print:hidden flex items-center gap-2">
+            <button
+              type="button"
+              id="btn-app-floating-team-chat"
+              onClick={handleToggleFloatingChat}
+              className={`group flex items-center gap-2.5 pl-2.5 pr-3.5 py-2 rounded-2xl border shadow-xl transition-all cursor-pointer ${
+                isChatOpen
+                  ? 'bg-cyan-500 border-cyan-300 text-slate-950 shadow-cyan-500/35 ring-2 ring-cyan-400/45'
+                  : isLight
+                  ? 'bg-white hover:bg-cyan-50 border-slate-200 hover:border-cyan-300 text-slate-900 shadow-slate-900/15'
+                  : 'bg-[#111827] hover:bg-slate-800 border-cyan-500/40 text-slate-100 shadow-black/50'
+              }`}
+              title={
+                isChatOpen
+                  ? `Chat Terbuka (${activeInternalChatRoom?.label || 'Chat Internal'}) — Klik untuk kembali`
+                  : 'Buka Chat Internal Divisi PC/Laptop (Non-Kasir)'
+              }
+              aria-label="Chat Internal Divisi"
+            >
+              {/* Ikon Aktif Menyala + Titik Status Aktif */}
+              <span
+                className={`relative w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-all ${
+                  isChatOpen
+                    ? 'bg-slate-950 text-cyan-400 shadow-inner'
+                    : hasActivity
+                    ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/35 ring-2 ring-cyan-400/40'
+                    : isLight
+                    ? 'bg-cyan-100 text-cyan-700'
+                    : 'bg-cyan-500/20 text-cyan-400'
+                }`}
+              >
+                <MessageSquare className="w-4 h-4" />
+                {hasActivity && (
+                  <span
+                    className={`absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 ring-2 ${
+                      isChatOpen
+                        ? 'ring-cyan-500'
+                        : isLight
+                        ? 'ring-white'
+                        : 'ring-[#111827]'
+                    }`}
+                  />
+                )}
+              </span>
+
+              <div className="text-left leading-tight">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold whitespace-nowrap">
+                    {isChatOpen && activeInternalChatRoom
+                      ? activeInternalChatRoom.shortLabel
+                      : 'Chat Divisi'}
+                  </span>
+                  {isChatOpen ? (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950/90 text-emerald-400 text-[9.5px] font-mono font-bold">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                      TERBUKA
+                    </span>
+                  ) : unreadAuthorizedCount > 0 ? (
+                    <span className="px-1.5 py-0.5 rounded-full bg-cyan-500 text-slate-950 text-[10px] font-mono font-bold leading-none">
+                      {unreadAuthorizedCount}
+                    </span>
+                  ) : hasActiveRoom ? (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-500 text-[9px] font-mono font-bold">
+                      AKTIF
+                    </span>
+                  ) : null}
+                </div>
+                <div
+                  className={`text-[10px] flex items-center gap-1 mt-0.5 whitespace-nowrap ${
+                    isChatOpen
+                      ? 'text-slate-900/80 font-semibold'
+                      : isLight
+                      ? 'text-slate-500'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {activeInternalChatRoom?.isPrivateDivision && (
+                    <Lock className="w-2.5 h-2.5 shrink-0" />
+                  )}
+                  <span>
+                    {isChatOpen
+                      ? activeInternalChatRoom?.isPrivateDivision
+                        ? 'Privat Divisi · Aktif'
+                        : 'Ruang Chat Aktif'
+                      : unreadAuthorizedCount > 0
+                      ? `${unreadAuthorizedCount} pesan baru`
+                      : activeInternalChatRoom
+                      ? `Terakhir: ${activeInternalChatRoom.shortLabel}`
+                      : 'PC/Laptop · Non-Kasir'}
+                  </span>
+                </div>
+              </div>
+            </button>
+          </div>
+        );
+      })()}
     </div>
   );
 };

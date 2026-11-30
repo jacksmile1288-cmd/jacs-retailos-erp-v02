@@ -5,6 +5,7 @@ import MasterDataModule from '../master/MasterDataModule';
 import { AbcMarginMatrixTab } from './AbcMarginMatrixTab';
 import { PromoCampaignCenterTab } from './PromoCampaignCenterTab';
 import { ExecutiveAuditLogTab } from './ExecutiveAuditLogTab';
+import { DivisionSopHandbookTab } from './DivisionSopHandbookTab';
 import {
   BUSINESS_MECHANISM_FAMILIES,
   CANONICAL_SECTOR_META,
@@ -71,6 +72,7 @@ import {
   ShoppingBag,
   Award,
   ShieldCheck,
+  BookOpen,
 } from 'lucide-react';
 import { fetchExecutiveAiAdvice, ExecutiveRecommendation } from '../../services/executiveAiAdvisor';
 import { extractLaundryOrderMetrics } from '../../utils/laundryCommission';
@@ -1900,6 +1902,13 @@ export const ExecutiveModule: React.FC = () => {
       label: 'Audit Log',
       icon: ShieldCheck,
       directTabId: 'audit_log',
+      badge: null,
+    },
+    {
+      id: 'division_sop',
+      label: 'SOP Divisi',
+      icon: BookOpen,
+      directTabId: 'division_sop',
       badge: null,
     },
   ];
@@ -5664,6 +5673,11 @@ export const ExecutiveModule: React.FC = () => {
       {/* TAB 11: AUDIT LOG AKTIVITAS SENSITIF (READ-ONLY) */}
       {activeTab === 'audit_log' && (
         <ExecutiveAuditLogTab isDark={isDark} />
+      )}
+
+      {/* TAB 12: SOP STANDAR PEKERJAAN & CARA KERJA PER DIVISI (SIAP TERUSKAN KE KARYAWAN) */}
+      {activeTab === 'division_sop' && (
+        <DivisionSopHandbookTab isDark={isDark} />
       )}
 
       {/* MODAL: DETIL AUDIT SKU */}

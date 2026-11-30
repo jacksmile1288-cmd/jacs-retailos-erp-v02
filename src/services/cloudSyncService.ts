@@ -869,6 +869,7 @@ export interface CloudSyncSnapshot {
     openrouter?: string;
   };
   aiAutoFailoverEnabled?: boolean;
+  internalChatMessages?: any[];
   timestamp?: string;
   txUuid?: string;
   sourceTerminalId?: string;
