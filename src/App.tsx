@@ -30,6 +30,7 @@ import {
   Sparkles,
   FlaskConical,
   UserCog,
+  BookOpen,
 } from 'lucide-react';
 import { AuditProvider } from './AuditProvider';
 import { AppProvider, useApp } from './context/AppContext';
@@ -42,6 +43,7 @@ import POSModule from './components/pos/PosModule';
 import { ReceiptModal } from './components/pos/ReceiptModal';
 import { ModuleErrorBoundary } from './components/common/ModuleErrorBoundary';
 import { SupervisorPinModal } from './components/common/SupervisorPinModal';
+import { OperationalSopGuide, SopTargetRole } from './components/common/OperationalSopGuide';
 import { JacsAiAssistantDrawer } from './components/ai/JacsAiAssistantDrawer';
 import SystemHealthNotificationBanner from './components/common/SystemHealthNotificationBanner';
 import { ActiveNavModule, User } from './types';
@@ -195,6 +197,7 @@ const MainLayout: React.FC = () => {
   const [isWorkspaceMenuOpen, setIsWorkspaceMenuOpen] = useState(false);
   const [isCashierStatusMenuOpen, setIsCashierStatusMenuOpen] = useState(false);
   const [isRoleSwitcherOpen, setIsRoleSwitcherOpen] = useState(false);
+  const [isSopModalOpen, setIsSopModalOpen] = useState(false);
   const [pendingRoleEscalation, setPendingRoleEscalation] = useState<RbacRole | null>(null);
   const [rbacRevision, setRbacRevision] = useState(0);
 
@@ -952,8 +955,24 @@ const MainLayout: React.FC = () => {
           <DualBackendStatusWidget />
         </div>
 
-        {/* ZONA KANAN: Utilitas & Profil (Tanya AI · Bahasa ID · Tema · Keluar) */}
+        {/* ZONA KANAN: Utilitas & Profil (Panduan SOP · Tanya AI · Bahasa ID · Tema · Keluar) */}
         <div className="flex items-center justify-end gap-1.5 shrink-0">
+          <button
+            type="button"
+            id="btn-app-topbar-sop-center"
+            onClick={() => setIsSopModalOpen(true)}
+            className={`h-[34px] w-[34px] lg:w-auto lg:px-2.5 rounded-lg border text-[11.5px] font-semibold font-['Plus_Jakarta_Sans'] flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              isLight
+                ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
+            }`}
+            title="Buka Pusat Panduan SOP Operasional (Owner, Supervisor & Kasir)"
+            aria-label="Panduan SOP"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+            <span className="hidden lg:inline">SOP</span>
+          </button>
+
           {isAiFeatureAuthorized && (
             <button
               type="button"
@@ -1431,6 +1450,37 @@ const MainLayout: React.FC = () => {
                 <span>{isUnlockingIdle ? 'Memverifikasi PIN...' : 'Buka Kunci Layar Terminal'}</span>
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Pusat Panduan SOP Operasional (Akses Universal: Owner, Supervisor & Kasir) */}
+      {isSopModalOpen && (
+        <div
+          id="modal-global-sop-center"
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-5 overflow-y-auto"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsSopModalOpen(false);
+          }}
+        >
+          <div
+            className={`w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-2xl border p-4 sm:p-5 shadow-2xl ${
+              isLight
+                ? 'bg-slate-50 border-slate-200 text-slate-900'
+                : 'bg-[#0b1120] border-slate-800 text-slate-100'
+            }`}
+          >
+            <OperationalSopGuide
+              compactHeader
+              initialRoleFilter={
+                (activeRbacRole === 'CASHIER'
+                  ? 'CASHIER'
+                  : activeRbacRole === 'MANAGER'
+                    ? 'SUPERVISOR'
+                    : 'ALL') as SopTargetRole
+              }
+              onCloseModal={() => setIsSopModalOpen(false)}
+            />
           </div>
         </div>
       )}

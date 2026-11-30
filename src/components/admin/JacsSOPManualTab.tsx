@@ -38,10 +38,12 @@ import {
   Bot,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { OperationalSopGuide } from '../common/OperationalSopGuide';
 
 export const JacsSOPManualTab: React.FC = () => {
   const { theme, showToast } = useApp();
   const isLight = theme === 'light';
+  const [sopViewMode, setSopViewMode] = useState<'operational' | 'technical'>('operational');
   const [openAccordion, setOpenAccordion] = useState<string | null>('modul-1');
   const [expandAll, setExpandAll] = useState<boolean>(false);
 
@@ -131,13 +133,21 @@ MODUL 11: SOP KONFIGURASI MULTI-PROVIDER AI ENGINE (BYOK) & AUTO-FAILOVER
 - Verifikasi & Keamanan:
   * Selalu klik "Tes Koneksi [Provider]" sebelum menekan "Simpan Konfigurasi", dan jangan pernah membagikan API Key kepada pihak luar atau kasir reguler.
 
+MODUL 12: SOP OPERASIONAL SETIAP FITUR (SUPERADMIN, POS, THERMAL, RBAC, WHATSAPP & CLOUD)
+- Pengembang Tunggal: Jacs Enterprise | Profil Toko: INDONESIA MIDI (alamat, kontak, NPWP), ukuran kertas 58mm/80mm, toggle Auto-Print, toggle Struk WA Otomatis di Layar Sukses POS, Nomor WhatsApp Owner (Penerima Z-Report), & Live Preview Kop Struk POS.
+- Cloud Dual-Backend (Supabase + Google Apps Script): Uji Koneksi & Sync Sekarang / Pull Sync -> jacs_erp_snapshots & 5 tab spreadsheet (SNAPSHOT_SYSTEM, MASTER_PRODUK, TRANSAKSI_POS, ARUS_KEUANGAN, JURNAL_AKUNTANSI), Salin Magic Link Auto-Connect Toko (?jacs_autoconnect=...), lalu klik Kunci Kembali Akses Kunci.
+- RBAC 4 Tingkat & PIN Supervisor: default 123456, wajib PIN untuk Void Nota, Hapus Item Keranjang, Diskon Manual, Buka Laci Kas via SupervisorPinModal (tanpa membagikan PIN ke kasir); peran CASHIER terkunci dari SuperAdmin, Keuangan, Pembelian, Executive AI, HPP/Margin, & nilai aset gudang; semua tercatat di Audit Trail Log.
+- Kasir POS, Thermal & Label Rak: Cetak Struk 58mm/80mm & Auto-Print di ReceiptModal atau cetak ulang dari Riwayat Transaksi; cetak label rak/barcode (60x35mm, 70x40mm, 40x25mm) dengan jumlah copy sesuai kebutuhan.
+- WhatsApp Pelanggan & Z-Report Owner: Normalisasi 0812... -> 62812..., Kirim Struk ke WA Pelanggan / Salin Teks Struk WA; Tutup Shift dengan Saldo Kas Fisik Aktual -> Simpan Tutup Shift & Kirim Z-Report ke WA Owner.
+- Rilis Produksi: tsc --noEmit lulus, status build Built, klik Publish di Google AI Studio -> GitHub (jacksmile1288-cmd/jacs-retailos-erp-v02) & Vercel, lalu uji di tab/perangkat terpisah.
+
 ================================================================================
-JacS RetailOS ERP SOP V4.0 — EDISI FINAL PRODUCTION READY (NOVEMBER 2026)
+JacS RetailOS ERP SOP V4.1 — EDISI PRODUCTION READY (JACS ENTERPRISE)
     `.trim();
 
     try {
       await navigator.clipboard.writeText(summary);
-      showToast('Ringkasan SOP V4.0 (11 Modul) berhasil disalin ke clipboard.', 'success');
+      showToast('Ringkasan SOP Operasional & Teknis berhasil disalin ke clipboard.', 'success');
     } catch {
       showToast('Gagal menyalin otomatis. Pastikan izin clipboard browser aktif.', 'warning');
     }
@@ -264,15 +274,62 @@ JacS RetailOS ERP SOP V4.0 — EDISI FINAL PRODUCTION READY (NOVEMBER 2026)
   };
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto font-sans">
-      {/* Header & Export Tools (V4.0) */}
+    <div className="space-y-5 max-w-6xl mx-auto font-sans">
+      {/* Pemilih Mode Tampilan SOP */}
       <div
-        className={`flex flex-col md:flex-row justify-between items-start md:items-center gap-4 p-5 rounded-2xl border transition-all duration-200 ${
-          isLight
-            ? 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.18)] hover:border-cyan-500 hover:shadow-[0_0_22px_rgba(6,182,212,0.32)]'
-            : 'bg-slate-900/90 border-cyan-500/35 shadow-[0_0_16px_rgba(6,182,212,0.08)] hover:border-cyan-400/60 hover:shadow-[0_0_20px_rgba(6,182,212,0.16)]'
+        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-2 rounded-xl border print:hidden ${
+          isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-900 border-slate-800'
         }`}
       >
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          <button
+            type="button"
+            id="btn-sop-tab-operational"
+            onClick={() => setSopViewMode('operational')}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              sopViewMode === 'operational'
+                ? 'bg-cyan-600 text-white shadow-xs'
+                : isLight
+                  ? 'text-slate-700 hover:bg-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>SOP Operasional Setiap Fitur (6 Kategori)</span>
+          </button>
+          <button
+            type="button"
+            id="btn-sop-tab-technical"
+            onClick={() => setSopViewMode('technical')}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              sopViewMode === 'technical'
+                ? 'bg-cyan-600 text-white shadow-xs'
+                : isLight
+                  ? 'text-slate-700 hover:bg-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Manual Teknis &amp; Arsitektur (11 Modul)</span>
+          </button>
+        </div>
+        <div className="px-2 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+          Jacs Enterprise · Owner, Supervisor &amp; Kasir
+        </div>
+      </div>
+
+      {sopViewMode === 'operational' ? (
+        <OperationalSopGuide />
+      ) : (
+        <div className="space-y-6">
+          {/* Header & Export Tools (V4.0) */}
+          <div
+            className={`flex flex-col md:flex-row justify-between items-start md:items-center gap-4 p-5 rounded-2xl border transition-all duration-200 ${
+              isLight
+                ? 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.18)] hover:border-cyan-500 hover:shadow-[0_0_22px_rgba(6,182,212,0.32)]'
+                : 'bg-slate-900/90 border-cyan-500/35 shadow-[0_0_16px_rgba(6,182,212,0.08)] hover:border-cyan-400/60 hover:shadow-[0_0_20px_rgba(6,182,212,0.16)]'
+            }`}
+          >
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2
@@ -1130,13 +1187,15 @@ JacS RetailOS ERP SOP V4.0 — EDISI FINAL PRODUCTION READY (NOVEMBER 2026)
         <div className="flex flex-wrap items-center justify-center gap-2 mb-2">
           <ShieldCheck className="w-4 h-4 text-cyan-500 shrink-0" />
           <span className="text-[11px] uppercase tracking-widest font-mono font-bold text-slate-500 dark:text-slate-400">
-            JACS RETAILOS ERP SOP V4.0 — EDISI FINAL PRODUCTION READY (NOVEMBER 2026)
+            JACS RETAILOS ERP SOP V4.1 — JACS ENTERPRISE PRODUCTION READY
           </span>
         </div>
         <p className="text-[11px] font-normal tracking-wide text-slate-500 max-w-xl mx-auto leading-relaxed">
           Dokumen standar operasional ini bersifat resmi dan konfidensial, diperuntukkan bagi SuperAdmin, Manajemen Operasional, dan Tim Implementasi Produksi Multi-Industri.
         </p>
       </div>
+        </div>
+      )}
     </div>
   );
 };
