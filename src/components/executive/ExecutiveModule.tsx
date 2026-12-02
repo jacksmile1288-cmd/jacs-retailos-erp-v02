@@ -13,6 +13,7 @@ import {
   getEffectiveBusinessDomainConfig,
   resolveCanonicalSector,
 } from '../../utils/businessDomainConfig';
+import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
 import { filterProductsByBusinessDomain } from '../../utils/buildingDomainIsolation';
 import {
   BUILDING_HARDWARE_PRODUCTS,
@@ -81,9 +82,10 @@ import {
 } from '../../utils/fashionAnalytics';
 
 export const ExecutiveModule: React.FC = () => {
-  const { theme } = useApp();
+  const { theme, language } = useApp();
   const { recordAudit } = useAudit();
   const isDark = theme === 'dark';
+  const isEn = language === 'en';
 
   const {
     products,
@@ -119,6 +121,7 @@ export const ExecutiveModule: React.FC = () => {
     currentUser,
     businessProfile,
     businessDomainConfig,
+    businessType,
     activeSector: ctxActiveSector,
     isFnb: ctxIsFnb,
     isFashion: ctxIsFashion,
@@ -204,9 +207,19 @@ export const ExecutiveModule: React.FC = () => {
   // Strict Gatekeeper: Cockpit Fashion & Butik HANYA aktif saat isFashion === true
   const isFashionActive = isFashion;
 
-  const enterpriseHeaderBadge =
-    CANONICAL_SECTOR_META[activeSector as keyof typeof CANONICAL_SECTOR_META]?.enterpriseBadge ||
-    'RETAIL ENTERPRISE';
+  const executiveHeaderSpec = useMemo(
+    () =>
+      resolveModuleHeaderSpec('executive', {
+        businessProfile,
+        businessDomainConfig: effectiveDomainConfig,
+        activeSector,
+        activeBusinessType: businessType,
+        language,
+      }),
+    [businessProfile, effectiveDomainConfig, activeSector, businessType, language]
+  );
+
+  const enterpriseHeaderBadge = executiveHeaderSpec.lineBadge;
 
   // 1. Deteksi Multi-Cabang Otomatis
   const registeredBranchIds = Array.from(new Set([
@@ -1766,14 +1779,14 @@ export const ExecutiveModule: React.FC = () => {
   const navigationMenuGroups: NavMenuGroup[] = [
     {
       id: 'overview',
-      label: 'Ringkasan & Alokasi Kas',
+      label: isEn ? 'Overview & Cash Allocation' : 'Ringkasan & Alokasi Kas',
       icon: Activity,
       directTabId: 'overview',
       badge: null,
     },
     {
       id: 'ops_stock',
-      label: 'Operasional & Stok',
+      label: isEn ? 'Operations & Inventory' : 'Operasional & Stok',
       icon: Archive,
       badge: opsTotalBadge > 0 ? opsTotalBadge : null,
       badgeTone: 'rose',
@@ -1782,7 +1795,7 @@ export const ExecutiveModule: React.FC = () => {
           ? [
               {
                 id: 'logistics_shrinkage',
-                label: 'Logistik Armada, DO & Susut Curah',
+                label: isEn ? 'Fleet Logistics, DO & Bulk Shrinkage' : 'Logistik Armada, DO & Susut Curah',
                 icon: Truck,
                 badge: activeDoPendingCount > 0 ? activeDoPendingCount : null,
                 badgeTone: 'amber' as const,
@@ -1792,10 +1805,20 @@ export const ExecutiveModule: React.FC = () => {
         {
           id: 'expiry',
           label:
-            businessVertical === 'FNB'
-              ? 'Waste & Spoilage Bahan'
-              : activeFamily === 'BUILDING_BULK'
-              ? 'Alert Kadaluarsa Semen/Cat'
+            executiveHeaderSpec.businessLineId === 'FNB'
+              ? isEn
+                ? 'Ingredient Waste & Spoilage'
+                : 'Waste & Spoilage Bahan'
+              : executiveHeaderSpec.businessLineId === 'BUILDING'
+              ? isEn
+                ? 'Cement / Paint Expiry Alerts'
+                : 'Alert Kadaluarsa Semen/Cat'
+              : executiveHeaderSpec.businessLineId === 'WORKSHOP'
+              ? isEn
+                ? 'Oil & Fluid Shelf-Life Check'
+                : 'Cek Masa Simpan Oli & Cairan'
+              : isEn
+              ? 'Expiry Alerts'
               : 'Alert Kadaluarsa',
           icon: AlertTriangle,
           badge: expiryAlertsReal.length > 0 ? expiryAlertsReal.length : null,
@@ -1804,19 +1827,42 @@ export const ExecutiveModule: React.FC = () => {
         {
           id: 'deadstock',
           label:
-            activeFamily === 'BUILDING_BULK'
-              ? 'Material Mengendap & Margin'
-              : businessVertical === 'FASHION'
-              ? 'Deadstock Musiman'
-              : businessVertical === 'FNB'
-              ? 'Bahan Mengendap'
+            executiveHeaderSpec.businessLineId === 'BUILDING'
+              ? isEn
+                ? 'Slow-Moving Materials & Margin'
+                : 'Material Mengendap & Margin'
+              : executiveHeaderSpec.businessLineId === 'FASHION'
+              ? isEn
+                ? 'Seasonal Deadstock'
+                : 'Deadstock Musiman'
+              : executiveHeaderSpec.businessLineId === 'FNB'
+              ? isEn
+                ? 'Slow-Moving Ingredients'
+                : 'Bahan Mengendap'
+              : executiveHeaderSpec.businessLineId === 'WORKSHOP'
+              ? isEn
+                ? 'Slow-Moving Parts & Margin'
+                : 'Sparepart Mengendap & Margin'
+              : isEn
+              ? 'Deadstock & Rebalancing'
               : 'Deadstock & Rebalancing',
           icon: Archive,
           badge: null,
         },
         {
           id: 'traffic',
-          label: businessVertical === 'FNB' ? 'Jam Sibuk Dapur & POS' : 'Peak & Intervensi Jam Live',
+          label:
+            executiveHeaderSpec.businessLineId === 'FNB'
+              ? isEn
+                ? 'Kitchen & POS Peak Hours'
+                : 'Jam Sibuk Dapur & POS'
+              : executiveHeaderSpec.businessLineId === 'WORKSHOP'
+              ? isEn
+                ? 'Workshop & Service Peak Hours'
+                : 'Jam Sibuk Bengkel & Servis'
+              : isEn
+              ? 'Live Peak Hours & Intervention'
+              : 'Peak & Intervensi Jam Live',
           icon: BarChart3,
           badge: 'Live',
           badgeTone: 'cyan',
@@ -1825,7 +1871,7 @@ export const ExecutiveModule: React.FC = () => {
           ? [
               {
                 id: 'branches',
-                label: 'Kinerja Cabang & Rotasi',
+                label: isEn ? 'Branch Performance & Rotation' : 'Kinerja Cabang & Rotasi',
                 icon: Building2,
                 badge: null,
               },
@@ -1835,21 +1881,27 @@ export const ExecutiveModule: React.FC = () => {
     },
     {
       id: 'finance_auth',
-      label: 'Keuangan & Otorisasi',
+      label: isEn ? 'Finance & Approvals' : 'Keuangan & Otorisasi',
       icon: DollarSign,
       badge: financeTotalBadge > 0 ? financeTotalBadge : null,
       badgeTone: 'amber',
       items: [
         {
           id: 'approval',
-          label: isBuildingBulkActive ? 'Otorisasi PO, Kredit & Borongan' : 'Otorisasi PR & PO',
+          label: isBuildingBulkActive
+            ? isEn
+              ? 'PO, Credit & Contractor Approval'
+              : 'Otorisasi PO, Kredit & Borongan'
+            : isEn
+            ? 'PR & PO Authorization'
+            : 'Otorisasi PR & PO',
           icon: FileCheck,
           badge: totalApprovalPendingCount > 0 ? totalApprovalPendingCount : null,
           badgeTone: 'amber',
         },
         {
           id: 'cashflow',
-          label: 'Arus Kas & AP Aging',
+          label: isEn ? 'Cash Flow & AP Aging' : 'Arus Kas & AP Aging',
           icon: DollarSign,
           badge: combinedAPList.length > 0 ? combinedAPList.length : null,
           badgeTone: 'cyan',
@@ -1858,21 +1910,21 @@ export const ExecutiveModule: React.FC = () => {
     },
     {
       id: 'promo_campaign',
-      label: 'Promo & Harga Musiman',
+      label: isEn ? 'Promos & Seasonal Pricing' : 'Promo & Harga Musiman',
       icon: Sparkles,
       directTabId: 'promo_campaign',
       badge: null,
     },
     {
       id: 'master_data',
-      label: 'Data Master & Katalog',
+      label: isEn ? 'Master Data & Catalog' : 'Data Master & Katalog',
       icon: Database,
       directTabId: 'master_data',
       badge: null,
     },
     {
       id: 'audit_gov',
-      label: 'Audit & Tata Kelola',
+      label: isEn ? 'Audit & Governance' : 'Audit & Tata Kelola',
       icon: Shield,
       badge: fraudCount > 0 ? fraudCount : null,
       badgeTone: 'purple',
@@ -1881,9 +1933,15 @@ export const ExecutiveModule: React.FC = () => {
           id: 'fraud',
           label:
             businessVertical === 'FNB'
-              ? 'Audit Void & Matriks Menu'
+              ? isEn
+                ? 'Void Audit & Menu Matrix'
+                : 'Audit Void & Matriks Menu'
               : businessVertical === 'FASHION'
-              ? 'Audit & Matriks Varian'
+              ? isEn
+                ? 'Audit & Variant Matrix'
+                : 'Audit & Matriks Varian'
+              : isEn
+              ? 'Cashier Audit & SKU Matrix'
               : 'Audit Kasir & Matriks SKU',
           icon: ShieldAlert,
           badge: fraudCount > 0 ? fraudCount : null,
@@ -1891,7 +1949,7 @@ export const ExecutiveModule: React.FC = () => {
         },
         {
           id: 'governance',
-          label: 'Tata Kelola & Kredensial Staf',
+          label: isEn ? 'Governance & Staff Credentials' : 'Tata Kelola & Kredensial Staf',
           icon: Shield,
           badge: null,
         },
@@ -1899,14 +1957,14 @@ export const ExecutiveModule: React.FC = () => {
     },
     {
       id: 'audit_log',
-      label: 'Audit Log',
+      label: isEn ? 'Audit Log' : 'Audit Log',
       icon: ShieldCheck,
       directTabId: 'audit_log',
       badge: null,
     },
     {
       id: 'division_sop',
-      label: 'SOP Divisi',
+      label: isEn ? 'Division SOP' : 'SOP Divisi',
       icon: BookOpen,
       directTabId: 'division_sop',
       badge: null,
@@ -1956,62 +2014,36 @@ export const ExecutiveModule: React.FC = () => {
               ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20 shadow-[0_0_15px_rgba(6,182,212,0.2)]'
               : 'bg-cyan-50 text-cyan-700 border-cyan-200 shadow-xs'
           }`}>
-            {activeFamily === 'BUILDING_BULK' ? (
+            {executiveHeaderSpec.businessLineId === 'BUILDING' ? (
               <HardHat className="w-5 h-5" />
-            ) : activeFamily === 'FNB_CULINARY' ? (
+            ) : executiveHeaderSpec.businessLineId === 'FNB' ? (
               <UtensilsCrossed className="w-5 h-5" />
-            ) : activeFamily === 'SPECIALTY_SERVICE' ? (
-              effectiveDomainConfig.primaryBusinessModel === 'FASHION_BUTIK' ? (
-                <Shirt className="w-5 h-5" />
-              ) : effectiveDomainConfig.subFeatures?.hasSerialImei ? (
-                <Smartphone className="w-5 h-5" />
-              ) : (
-                <Wrench className="w-5 h-5" />
-              )
+            ) : executiveHeaderSpec.businessLineId === 'FASHION' ? (
+              <Shirt className="w-5 h-5" />
+            ) : executiveHeaderSpec.businessLineId === 'WORKSHOP' ? (
+              <Wrench className="w-5 h-5" />
+            ) : executiveHeaderSpec.businessLineId === 'ELECTRONICS' ? (
+              <Smartphone className="w-5 h-5" />
             ) : (
               <Building2 className="w-5 h-5" />
             )}
           </span>
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className={`text-xl leading-7 font-medium tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                Executive Board Cockpit
+                {executiveHeaderSpec.title}
               </h1>
-              <span className={`text-[11px] font-mono font-semibold uppercase px-2.5 py-0.5 rounded border ${
-                activeFamily === 'BUILDING_BULK'
-                  ? isDark
-                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 shadow-[0_0_8px_rgba(245,158,11,0.3)]'
-                    : 'bg-amber-100 text-amber-900 border-amber-300'
-                  : activeFamily === 'FNB_CULINARY'
-                  ? isDark
-                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 shadow-[0_0_8px_rgba(244,63,94,0.3)]'
-                    : 'bg-rose-100 text-rose-900 border-rose-300'
-                  : activeFamily === 'SPECIALTY_SERVICE'
-                  ? isDark
-                    ? 'bg-purple-500/20 text-purple-300 border-purple-500/40 shadow-[0_0_8px_rgba(168,85,247,0.3)]'
-                    : 'bg-purple-100 text-purple-900 border-purple-300'
-                  : isDark
-                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30 shadow-[0_0_8px_rgba(6,182,212,0.3)]'
-                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              }`}>
-                {enterpriseHeaderBadge}
-              </span>
-              <span className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
-                isDark
-                  ? 'bg-white/[0.04] text-slate-300 border-white/10'
-                  : 'bg-slate-100 text-slate-700 border-slate-300'
-              }`}>
-                {activeModelDef.label}
+              <span
+                className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-md border ${
+                  isDark ? executiveHeaderSpec.darkBadgeClassName : executiveHeaderSpec.badgeClassName
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${executiveHeaderSpec.dotClassName}`} />
+                <span>{executiveHeaderSpec.lineBadge}</span>
               </span>
             </div>
-            <p className={`text-xs mt-0.5 font-normal ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              {activeFamily === 'BUILDING_BULK'
-                ? 'Pusat Kendali Depo Material, Status Surat Jalan & Ritase Armada, Piutang Proyek, & Valuasi Stok Curah'
-                : activeFamily === 'FNB_CULINARY'
-                ? 'Pusat Kendali Operasional Kuliner, Food Cost BOM Bahan Baku, Audit Kasir, & Alokasi Modal'
-                : activeFamily === 'SPECIALTY_SERVICE'
-                ? `Pusat Kendali ${activeModelDef.shortLabel}, Margin Layanan/Varian, Audit Kasir, & Alokasi Modal`
-                : `Pusat Kendali Keputusan Finansial (${activeFamilyMeta.label}), Audit Kasir, Katalog Master, & Alokasi Modal`}
+            <p className={`text-xs mt-0.5 font-normal truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              {executiveHeaderSpec.subtitle}
             </p>
           </div>
         </div>
@@ -2021,7 +2053,7 @@ export const ExecutiveModule: React.FC = () => {
             <span className={`text-xs font-mono font-normal px-3 py-1.5 rounded-xl border ${
               isDark ? 'bg-white/[0.02] border-white/[0.06] text-cyan-400' : 'bg-slate-100 border-slate-200 text-slate-700'
             }`}>
-              Cabang: {selectedBranch}
+              {isEn ? 'Branch' : 'Cabang'}: {selectedBranch}
             </span>
           )}
 
@@ -2036,10 +2068,14 @@ export const ExecutiveModule: React.FC = () => {
                 ? 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/40 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.2)]'
                 : 'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 text-cyan-800 shadow-xs'
             }`}
-            title="Buka Tanya AI (Monitoring Kesehatan Bisnis, Penyusunan Kebijakan Usaha, & Analisis Masalah Operasional)"
+            title={
+              isEn
+                ? 'Open Ask AI (Business Health Monitoring, Policy Advisory, & Operational Diagnostics)'
+                : 'Buka Tanya AI (Monitoring Kesehatan Bisnis, Penyusunan Kebijakan Usaha, & Analisis Masalah Operasional)'
+            }
           >
             <Sparkles className="w-3.5 h-3.5 text-cyan-500 animate-pulse" />
-            <span>Tanya AI (Executive Advisor)</span>
+            <span>{isEn ? 'Ask AI (Executive Advisor)' : 'Tanya AI (Executive Advisor)'}</span>
           </button>
 
           <button
@@ -2050,7 +2086,7 @@ export const ExecutiveModule: React.FC = () => {
                 ? 'bg-white/[0.02] border-white/[0.06] text-slate-400 hover:text-white hover:border-cyan-400/40 hover:shadow-[0_0_10px_rgba(6,182,212,0.2)]'
                 : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900 shadow-xs hover:border-slate-300'
             }`}
-            title="Refresh Realtime Data"
+            title={isEn ? 'Refresh Realtime Data' : 'Segarkan Data Realtime'}
           >
             <RefreshCw className="w-4 h-4" />
           </button>
@@ -2457,23 +2493,22 @@ export const ExecutiveModule: React.FC = () => {
                   >
                     <Truck className="w-5 h-5" />
                   </span>
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className={`text-base leading-6 font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        Cockpit Operasional Material &amp; Pengiriman Depo
+                        {executiveHeaderSpec.cockpitTitle}
                       </h2>
                       <span
-                        className={`text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded border ${
-                          isDark
-                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                            : 'bg-amber-100 text-amber-900 border-amber-300'
+                        className={`inline-flex items-center gap-1 text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                          isDark ? executiveHeaderSpec.darkBadgeClassName : executiveHeaderSpec.badgeClassName
                         }`}
                       >
-                        SEKTOR: BUILDING
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${executiveHeaderSpec.dotClassName}`} />
+                        <span>{executiveHeaderSpec.lineBadge}</span>
                       </span>
                     </div>
-                    <p className={`text-xs mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                      Pemantauan khusus Surat Jalan &amp; Ritase Armada, Piutang Proyek/Kontraktor (Tempo &amp; DP), serta Valuasi Stok Curah vs Satuan.
+                    <p className={`text-xs mt-0.5 truncate ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                      {executiveHeaderSpec.cockpitSubtitle}
                     </p>
                   </div>
                 </div>
@@ -2983,12 +3018,22 @@ export const ExecutiveModule: React.FC = () => {
                   <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-cyan-500 shrink-0">
                     <Shirt className="w-5 h-5" />
                   </div>
-                  <div>
-                    <h2 className={`text-base leading-6 font-medium flex items-center gap-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      Cockpit Eksekutif Operasional &amp; KPI Laundry
-                    </h2>
-                    <p className={`text-xs mt-0.5 font-normal ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      Ringkasan volume kiloan masuk, rasio SLA Express vs Reguler, Piutang Rak cucian siap ambil, dan kepatuhan waktu produksi.
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className={`text-base leading-6 font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                        {executiveHeaderSpec.cockpitTitle}
+                      </h2>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                          isDark ? executiveHeaderSpec.darkBadgeClassName : executiveHeaderSpec.badgeClassName
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${executiveHeaderSpec.dotClassName}`} />
+                        <span>{executiveHeaderSpec.lineBadge}</span>
+                      </span>
+                    </div>
+                    <p className={`text-xs mt-0.5 font-normal truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {executiveHeaderSpec.cockpitSubtitle}
                     </p>
                   </div>
                 </div>
@@ -3199,12 +3244,22 @@ export const ExecutiveModule: React.FC = () => {
                   <div className="w-9 h-9 rounded-xl bg-fuchsia-500/15 border border-fuchsia-500/35 flex items-center justify-center text-fuchsia-500 shrink-0">
                     <ShoppingBag className="w-5 h-5" />
                   </div>
-                  <div>
-                    <h2 className={`text-base leading-6 font-medium flex items-center gap-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      Cockpit Eksekutif Operasional &amp; KPI Fashion &amp; Butik
-                    </h2>
-                    <p className={`text-xs mt-0.5 font-normal ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      Rasio penjualan harga normal vs promo/diskon (Akun 4-10004), kontribusi omzet Pramuniaga / Fashion Advisor, serta deteksi varian Ukuran × Warna Fast-Moving vs Slow-Moving.
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className={`text-base leading-6 font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                        {executiveHeaderSpec.cockpitTitle}
+                      </h2>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                          isDark ? executiveHeaderSpec.darkBadgeClassName : executiveHeaderSpec.badgeClassName
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${executiveHeaderSpec.dotClassName}`} />
+                        <span>{executiveHeaderSpec.lineBadge}</span>
+                      </span>
+                    </div>
+                    <p className={`text-xs mt-0.5 font-normal truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {executiveHeaderSpec.cockpitSubtitle}
                     </p>
                   </div>
                 </div>
@@ -3574,17 +3629,22 @@ export const ExecutiveModule: React.FC = () => {
                   <div className="w-9 h-9 rounded-xl bg-orange-500/15 border border-orange-500/35 flex items-center justify-center text-orange-500 shrink-0">
                     <UtensilsCrossed className="w-5 h-5" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className={`text-base leading-6 font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        Cockpit Operasional Kuliner &amp; Food Cost F&amp;B
+                        {executiveHeaderSpec.cockpitTitle}
                       </h2>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border bg-orange-500/15 border-orange-500/35 text-orange-600 dark:text-orange-300">
-                        SEKTOR: FNB
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                          isDark ? executiveHeaderSpec.darkBadgeClassName : executiveHeaderSpec.badgeClassName
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${executiveHeaderSpec.dotClassName}`} />
+                        <span>{executiveHeaderSpec.lineBadge}</span>
                       </span>
                     </div>
-                    <p className={`text-xs mt-0.5 font-normal ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      Ringkasan performa menu kuliner, rasio Food Cost resep BOM, komposisi Dine-In vs Takeaway/Delivery &amp; pemantauan stok bahan baku dapur.
+                    <p className={`text-xs mt-0.5 font-normal truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {executiveHeaderSpec.cockpitSubtitle}
                     </p>
                   </div>
                 </div>
@@ -3711,22 +3771,27 @@ export const ExecutiveModule: React.FC = () => {
                   <div className="w-9 h-9 rounded-xl bg-violet-500/15 border border-violet-500/35 flex items-center justify-center text-violet-500 shrink-0">
                     <Sparkles className="w-5 h-5" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className={`text-base leading-6 font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        Cockpit Operasional Layanan &amp; Antrean Jasa
+                        {executiveHeaderSpec.cockpitTitle}
                       </h2>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border bg-violet-500/15 border-violet-500/35 text-violet-600 dark:text-violet-300">
-                        SEKTOR: SERVICE
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                          isDark ? executiveHeaderSpec.darkBadgeClassName : executiveHeaderSpec.badgeClassName
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${executiveHeaderSpec.dotClassName}`} />
+                        <span>{executiveHeaderSpec.lineBadge}</span>
                       </span>
                     </div>
-                    <p className={`text-xs mt-0.5 font-normal ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      Pantauan transaksi jasa grooming/barbershop, layanan terlaris, estimasi komisi stylist &amp; kesiapan katalog layanan aktif.
+                    <p className={`text-xs mt-0.5 font-normal truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {executiveHeaderSpec.cockpitSubtitle}
                     </p>
                   </div>
                 </div>
                 <span className="px-2.5 py-1 rounded-full text-[10px] font-mono uppercase tracking-widest border bg-violet-500/10 border-violet-500/35 text-violet-600 dark:text-violet-300 self-start sm:self-auto">
-                  {activeModelDef.label.toUpperCase()}
+                  {executiveHeaderSpec.lineBadge}
                 </span>
               </div>
 
@@ -3777,36 +3842,55 @@ export const ExecutiveModule: React.FC = () => {
                   <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-cyan-500 shrink-0">
                     <Boxes className="w-5 h-5" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className={`text-base leading-6 font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        Cockpit Operasional Ritel &amp; Perputaran SKU
+                        {executiveHeaderSpec.cockpitTitle}
                       </h2>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border bg-cyan-500/15 border-cyan-500/35 text-cyan-600 dark:text-cyan-300">
-                        SEKTOR: RETAIL
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                          isDark ? executiveHeaderSpec.darkBadgeClassName : executiveHeaderSpec.badgeClassName
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${executiveHeaderSpec.dotClassName}`} />
+                        <span>{executiveHeaderSpec.lineBadge}</span>
                       </span>
                     </div>
-                    <p className={`text-xs mt-0.5 font-normal ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      Pantauan SKU terlaris, rata-rata margin kotor ritel, status stok menipis &amp; kesehatan katalog {activeModelDef.label}.
+                    <p className={`text-xs mt-0.5 font-normal truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {executiveHeaderSpec.cockpitSubtitle}
                     </p>
                   </div>
                 </div>
                 <span className="px-2.5 py-1 rounded-full text-[10px] font-mono uppercase tracking-widest border bg-cyan-500/10 border-cyan-500/35 text-cyan-600 dark:text-cyan-300 self-start sm:self-auto">
-                  {retailExecutiveAnalytics.totalSkus} SKU AKTIF • {retailExecutiveAnalytics.healthyRatioPct}% STOK SEHAT
+                  {retailExecutiveAnalytics.totalSkus} {isEn ? 'ACTIVE ITEMS' : 'ITEM AKTIF'} • {retailExecutiveAnalytics.healthyRatioPct}% {isEn ? 'HEALTHY STOCK' : 'STOK SEHAT'}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 <div className={`p-3.5 rounded-xl border ${isDark ? 'bg-slate-950/70 border-cyan-500/30' : 'bg-cyan-50/50 border-cyan-200'}`}>
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-[11px] font-mono uppercase tracking-wider text-cyan-700 dark:text-cyan-300">SKU Fast Moving</span>
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
+                      {executiveHeaderSpec.businessLineId === 'WORKSHOP'
+                        ? isEn
+                          ? 'Top Service / Sparepart'
+                          : 'Servis / Sparepart Terlaris'
+                        : isEn
+                        ? 'Fast-Moving SKU'
+                        : 'SKU Fast Moving'}
+                    </span>
                     <TrendingUp className="w-4 h-4 text-cyan-500" />
                   </div>
                   <div className={`text-sm font-bold line-clamp-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                    {retailExecutiveAnalytics.topRetailSku ? retailExecutiveAnalytics.topRetailSku.name : 'Belum Ada Penjualan'}
+                    {retailExecutiveAnalytics.topRetailSku
+                      ? retailExecutiveAnalytics.topRetailSku.name
+                      : isEn
+                      ? 'No Sales Yet'
+                      : 'Belum Ada Penjualan'}
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 mt-1 flex justify-between">
-                    <span>{retailExecutiveAnalytics.topRetailSku?.qty || 0} Unit Terjual</span>
+                    <span>
+                      {retailExecutiveAnalytics.topRetailSku?.qty || 0} {isEn ? 'Units Sold' : 'Unit Terjual'}
+                    </span>
                     <span className="text-cyan-600 dark:text-cyan-400 font-semibold">
                       {formatRupiah(retailExecutiveAnalytics.topRetailSku?.revenue || 0)}
                     </span>
@@ -3815,7 +3899,9 @@ export const ExecutiveModule: React.FC = () => {
 
                 <div className={`p-3.5 rounded-xl border ${isDark ? 'bg-slate-950/70 border-emerald-500/30' : 'bg-emerald-50/50 border-emerald-200'}`}>
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-[11px] font-mono uppercase tracking-wider text-emerald-700 dark:text-emerald-300">Rata-Rata Margin Ritel</span>
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                      {isEn ? 'Avg Gross Margin' : 'Rata-Rata Margin Kotor'}
+                    </span>
                     <BarChart3 className="w-4 h-4 text-emerald-500" />
                   </div>
                   <div className={`text-xl font-bold font-mono ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>

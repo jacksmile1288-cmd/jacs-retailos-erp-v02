@@ -110,17 +110,19 @@ function getAllowedModulesForUser(
 const HYBRID_MANAGEMENT_PILLARS: Array<{
   id: ActiveNavModule;
   label: string;
+  labelEn: string;
   shortLabel: string;
+  shortLabelEn: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'executive', label: 'Executive & Management', shortLabel: 'Executive', icon: Briefcase },
-  { id: 'finance', label: 'Finance & Accounting', shortLabel: 'Finance', icon: CreditCard },
-  { id: 'purchasing', label: 'Purchasing', shortLabel: 'Purchasing', icon: ShoppingBag },
-  { id: 'pos', label: 'Point of Sale (Kasir)', shortLabel: 'Kasir POS', icon: Store },
-  { id: 'warehouse', label: 'Warehouse & Inventory', shortLabel: 'Warehouse', icon: Boxes },
-  { id: 'hr', label: 'Human Resources (HR)', shortLabel: 'HR', icon: Users },
-  { id: 'master-data', label: 'Master Data Katalog', shortLabel: 'Master Data', icon: Database },
-  { id: 'team-chat', label: 'Chat Internal Tim (PC/Laptop)', shortLabel: 'Chat Tim', icon: MessageSquare },
+  { id: 'executive', label: 'Executive & Management', labelEn: 'Executive & Management', shortLabel: 'Executive', shortLabelEn: 'Executive', icon: Briefcase },
+  { id: 'finance', label: 'Finance & Accounting', labelEn: 'Finance & Accounting', shortLabel: 'Finance', shortLabelEn: 'Finance', icon: CreditCard },
+  { id: 'purchasing', label: 'Purchasing', labelEn: 'Purchasing', shortLabel: 'Purchasing', shortLabelEn: 'Purchasing', icon: ShoppingBag },
+  { id: 'pos', label: 'Point of Sale (Kasir)', labelEn: 'Point of Sale (Cashier)', shortLabel: 'Kasir POS', shortLabelEn: 'POS Cashier', icon: Store },
+  { id: 'warehouse', label: 'Warehouse & Inventory', labelEn: 'Warehouse & Inventory', shortLabel: 'Warehouse', shortLabelEn: 'Warehouse', icon: Boxes },
+  { id: 'hr', label: 'Human Resources (HR)', labelEn: 'Human Resources (HR)', shortLabel: 'HR', shortLabelEn: 'HR', icon: Users },
+  { id: 'master-data', label: 'Master Data Katalog', labelEn: 'Master Data Catalog', shortLabel: 'Master Data', shortLabelEn: 'Master Data', icon: Database },
+  { id: 'team-chat', label: 'Chat Tim', labelEn: 'Team Chat', shortLabel: 'Chat Tim', shortLabelEn: 'Team Chat', icon: MessageSquare },
 ];
 
 const ToastOverlay: React.FC = () => {
@@ -200,6 +202,7 @@ const MainLayout: React.FC = () => {
     exitDemoSandboxSession,
     internalChatMessages,
     activeInternalChatRoom,
+    setActiveInternalChatRoom,
   } = useApp();
 
   const [moduleResetCounter, setModuleResetCounter] = useState(0);
@@ -208,6 +211,7 @@ const MainLayout: React.FC = () => {
   const [isCashierStatusMenuOpen, setIsCashierStatusMenuOpen] = useState(false);
   const [isRoleSwitcherOpen, setIsRoleSwitcherOpen] = useState(false);
   const [isSopModalOpen, setIsSopModalOpen] = useState(false);
+  const [isTeamChatOpen, setIsTeamChatOpen] = useState(false);
   const [globalSopTab, setGlobalSopTab] = useState<'features' | 'divisions'>('features');
   const [pendingRoleEscalation, setPendingRoleEscalation] = useState<RbacRole | null>(null);
   const [rbacRevision, setRbacRevision] = useState(0);
@@ -227,7 +231,6 @@ const MainLayout: React.FC = () => {
   const cashierStatusMenuRef = useRef<HTMLDivElement>(null);
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const roleSwitcherMenuRef = useRef<HTMLDivElement>(null);
-  const lastNonChatModuleRef = useRef<ActiveNavModule>('executive');
 
   useEffect(() => {
     const onPolicyUpdate = () => setRbacRevision((r) => r + 1);
@@ -268,6 +271,13 @@ const MainLayout: React.FC = () => {
     () => resolveRbacRole(currentUser, isSuperAdminAuthenticated),
     [currentUser, isSuperAdminAuthenticated, rbacRevision]
   );
+
+  useEffect(() => {
+    if (!canAccessInternalTeamChat(activeRbacRole)) {
+      setIsTeamChatOpen(false);
+      setActiveInternalChatRoom(null);
+    }
+  }, [activeRbacRole, setActiveInternalChatRoom]);
 
   const allowedModules = useMemo(
     () => getAllowedModulesForUser(currentUser, isSuperAdminAuthenticated),
@@ -427,6 +437,11 @@ const MainLayout: React.FC = () => {
     setIsWorkspaceMenuOpen(false);
     setIsCashierStatusMenuOpen(false);
 
+    if (targetMod === 'team-chat' && canAccessInternalTeamChat(activeRbacRole)) {
+      setIsTeamChatOpen(true);
+      return;
+    }
+
     if (targetMod === 'pos') {
       setPendingAuthTarget(null);
       setIsCashierWorkspaceActive(false);
@@ -530,13 +545,14 @@ const MainLayout: React.FC = () => {
       >
         {/* ZONA KIRI: Identitas (Logo + Nama Toko + Sub-label Jacs Enterprise) */}
         {(() => {
-          const storeName = businessProfile?.name || businessProfile?.businessName || 'TOKO UTAMA';
+          const isEn = language === 'en';
+          const storeName = businessProfile?.name || businessProfile?.businessName || (isEn ? 'MAIN STORE' : 'TOKO UTAMA');
           const stationNumber = activeDeviceStationCode.replace(/^POS-/i, '').padStart(2, '0');
           const subIdentityLabel = isSuperAdminSession
             ? 'Jacs Enterprise'
             : currentModule === 'pos'
-            ? `Kasir ${stationNumber} · Jacs Enterprise`
-            : `${activePillarMeta?.shortLabel || currentUser.division || 'ERP'} · Jacs Enterprise`;
+            ? `${isEn ? 'Cashier' : 'Kasir'} ${stationNumber} · Jacs Enterprise`
+            : `${(isEn ? activePillarMeta?.shortLabelEn : activePillarMeta?.shortLabel) || currentUser.division || 'ERP'} · Jacs Enterprise`;
 
           return (
             <div
@@ -597,9 +613,13 @@ const MainLayout: React.FC = () => {
                 type="button"
                 onClick={exitDemoSandboxSession}
                 className="h-[32px] px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/45 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition shadow-sm"
-                title="Keluar dari sesi demo dan bersihkan sandbox"
+                title={
+                  language === 'en'
+                    ? 'Exit demo session and reset sandbox'
+                    : 'Keluar dari sesi demo dan bersihkan sandbox'
+                }
               >
-                Keluar Demo
+                {language === 'en' ? 'Exit Demo' : 'Keluar Demo'}
               </button>
             </div>
           )}
@@ -623,8 +643,16 @@ const MainLayout: React.FC = () => {
                     ? 'bg-amber-50 hover:bg-amber-100/90 border-amber-200/90 text-amber-800'
                     : 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/35 text-amber-300'
                 }`}
-                title={`${onlineCashierCount}/${totalStationCount} Kasir Online — Klik untuk rincian status loket`}
-                aria-label={`${onlineCashierCount} dari ${totalStationCount} Kasir Online`}
+                title={
+                  language === 'en'
+                    ? `${onlineCashierCount}/${totalStationCount} Cashiers Online — Click for station details`
+                    : `${onlineCashierCount}/${totalStationCount} Kasir Online — Klik untuk rincian status loket`
+                }
+                aria-label={
+                  language === 'en'
+                    ? `${onlineCashierCount} of ${totalStationCount} Cashiers Online`
+                    : `${onlineCashierCount} dari ${totalStationCount} Kasir Online`
+                }
               >
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
@@ -653,13 +681,17 @@ const MainLayout: React.FC = () => {
                 >
                   <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
                     <div>
-                      <div className="text-xs font-bold">Status Live Loket Kasir</div>
+                      <div className="text-xs font-bold">
+                        {language === 'en' ? 'Live Cashier Station Status' : 'Status Live Loket Kasir'}
+                      </div>
                       <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                        {onlineCashierCount} Online · {pausedCashierCount} Istirahat · {unopenedCashierCount} Belum Buka
+                        {language === 'en'
+                          ? `${onlineCashierCount} Online · ${pausedCashierCount} On Break · ${unopenedCashierCount} Closed`
+                          : `${onlineCashierCount} Online · ${pausedCashierCount} Istirahat · ${unopenedCashierCount} Belum Buka`}
                       </div>
                     </div>
                     <span className="px-2 py-0.5 rounded-md font-mono text-[10px] font-bold bg-cyan-500/15 text-cyan-600 dark:text-cyan-300 border border-cyan-500/30">
-                      {totalStationCount} LOKET
+                      {totalStationCount} {language === 'en' ? 'STATIONS' : 'LOKET'}
                     </span>
                   </div>
 
@@ -684,12 +716,14 @@ const MainLayout: React.FC = () => {
                               <span className="font-mono text-xs font-bold">{st.stationCode}</span>
                               {isCurrentDevice && (
                                 <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-cyan-500/20 text-cyan-700 dark:text-cyan-300">
-                                  PC INI
+                                  {language === 'en' ? 'THIS PC' : 'PC INI'}
                                 </span>
                               )}
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              {st.cashierName ? `Kasir: ${st.cashierName}` : st.posTypeLabel}
+                              {st.cashierName
+                                ? `${language === 'en' ? 'Cashier' : 'Kasir'}: ${st.cashierName}`
+                                : st.posTypeLabel}
                             </div>
                           </div>
 
@@ -701,12 +735,12 @@ const MainLayout: React.FC = () => {
                           ) : st.status === 'ISTIRAHAT' ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 shrink-0">
                               <Coffee className="w-3 h-3" />
-                              Istirahat
+                              {language === 'en' ? 'On Break' : 'Istirahat'}
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-500/15 text-slate-600 dark:text-slate-400 border border-slate-500/30 shrink-0">
                               <Clock className="w-3 h-3" />
-                              Belum Buka Shift
+                              {language === 'en' ? 'Shift Not Open' : 'Belum Buka Shift'}
                             </span>
                           )}
                         </div>
@@ -734,8 +768,8 @@ const MainLayout: React.FC = () => {
                   type="button"
                   id="btn-workspace-switcher-pos"
                   onClick={() => handleWorkspaceSwitch('pos')}
-                  title="Kasir POS"
-                  aria-label="Kasir POS"
+                  title={language === 'en' ? 'POS Cashier' : 'Kasir POS'}
+                  aria-label={language === 'en' ? 'POS Cashier' : 'Kasir POS'}
                   className={`h-[28px] px-2 sm:px-2.5 md:px-3 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
                     currentModule === 'pos'
                       ? 'bg-cyan-500 text-slate-950 shadow-sm'
@@ -745,7 +779,7 @@ const MainLayout: React.FC = () => {
                   }`}
                 >
                   <Store className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden md:inline">Kasir POS</span>
+                  <span className="hidden md:inline">{language === 'en' ? 'POS Cashier' : 'Kasir POS'}</span>
                 </button>
               )}
 
@@ -760,12 +794,18 @@ const MainLayout: React.FC = () => {
                   }}
                   title={
                     currentModule === 'admin'
-                      ? 'SuperAdmin — Klik untuk pindah modul'
+                      ? language === 'en'
+                        ? 'SuperAdmin — Click to switch module'
+                        : 'SuperAdmin — Klik untuk pindah modul'
                       : activePillarMeta && currentModule !== 'pos'
-                      ? `${activePillarMeta.label} — Klik untuk pindah modul`
+                      ? `${language === 'en' ? activePillarMeta.labelEn : activePillarMeta.label} — ${
+                          language === 'en' ? 'Click to switch module' : 'Klik untuk pindah modul'
+                        }`
+                      : language === 'en'
+                      ? 'Module Navigation by Access Role'
                       : 'Navigasi Modul Sesuai Hak Akses'
                   }
-                  aria-label="Navigasi Modul"
+                  aria-label={language === 'en' ? 'Module Navigation' : 'Navigasi Modul'}
                   className={`h-[28px] px-2 sm:px-2.5 md:px-3 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
                     currentModule !== 'pos'
                       ? 'bg-amber-500 text-slate-950 shadow-sm'
@@ -783,9 +823,13 @@ const MainLayout: React.FC = () => {
                     {currentModule === 'admin'
                       ? 'SuperAdmin'
                       : activePillarMeta && currentModule !== 'pos'
-                      ? activePillarMeta.shortLabel
+                      ? language === 'en'
+                        ? activePillarMeta.shortLabelEn
+                        : activePillarMeta.shortLabel
                       : activeRbacRole === 'OWNER'
                       ? 'SuperAdmin'
+                      : language === 'en'
+                      ? 'Modules'
                       : 'Modul'}
                   </span>
                   <ChevronDown
@@ -804,7 +848,9 @@ const MainLayout: React.FC = () => {
                     }`}
                   >
                     <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 text-[10px] font-mono uppercase tracking-wider text-amber-700 dark:text-amber-500 flex items-center justify-between">
-                      <span>Modul Aktif • {activeRbacRole}</span>
+                      <span>
+                        {language === 'en' ? 'Active Modules' : 'Modul Aktif'} • {activeRbacRole}
+                      </span>
                       <span
                         className={
                           isLight
@@ -833,7 +879,9 @@ const MainLayout: React.FC = () => {
                         >
                           <span className="flex items-center gap-2 min-w-0">
                             <PIcon className="w-3.5 h-3.5 shrink-0" />
-                            <span className="truncate">{pillar.label}</span>
+                            <span className="truncate">
+                              {language === 'en' ? pillar.labelEn : pillar.label}
+                            </span>
                           </span>
                         </button>
                       );
@@ -852,7 +900,9 @@ const MainLayout: React.FC = () => {
                       >
                         <span className="flex items-center gap-2 min-w-0">
                           <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                          <span>Konsol SuperAdmin (Owner)</span>
+                          <span>
+                            {language === 'en' ? 'SuperAdmin Console (Owner)' : 'Konsol SuperAdmin (Owner)'}
+                          </span>
                         </span>
                       </button>
                     )}
@@ -898,9 +948,13 @@ const MainLayout: React.FC = () => {
               >
                 <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                   <div>
-                    <div className="text-xs font-bold">Ganti Akun / Switch Role (RBAC)</div>
+                    <div className="text-xs font-bold">
+                      {language === 'en' ? 'Switch Account / Role (RBAC)' : 'Ganti Akun / Switch Role (RBAC)'}
+                    </div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Naik ke Manager / Owner wajib PIN Supervisor
+                      {language === 'en'
+                        ? 'Escalating to Manager / Owner requires Supervisor PIN'
+                        : 'Naik ke Manager / Owner wajib PIN Supervisor'}
                     </div>
                   </div>
                   <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-500/15 font-bold">
@@ -946,14 +1000,20 @@ const MainLayout: React.FC = () => {
                           <CheckCircle2 className="w-4 h-4 text-emerald-500" />
                         ) : needsPin ? (
                           <span
-                            title="Wajib PIN Supervisor / Owner"
+                            title={
+                              language === 'en'
+                                ? 'Requires Supervisor / Owner PIN'
+                                : 'Wajib PIN Supervisor / Owner'
+                            }
                             className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-500 text-[9px] font-bold"
                           >
                             <Lock className="w-2.5 h-2.5" />
                             PIN
                           </span>
                         ) : (
-                          <span className="text-[10px] text-slate-400 font-medium">Pilih</span>
+                          <span className="text-[10px] text-slate-400 font-medium">
+                            {language === 'en' ? 'Select' : 'Pilih'}
+                          </span>
                         )}
                       </div>
                     </button>
@@ -978,8 +1038,12 @@ const MainLayout: React.FC = () => {
                 ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
                 : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
             }`}
-            title="Buka Pusat Panduan SOP Operasional (Owner, Supervisor & Kasir)"
-            aria-label="Panduan SOP"
+            title={
+              language === 'en'
+                ? 'Open Operational SOP Guide Center (Owner, Supervisor & Cashier)'
+                : 'Buka Pusat Panduan SOP Operasional (Owner, Supervisor & Kasir)'
+            }
+            aria-label={language === 'en' ? 'SOP Guide' : 'Panduan SOP'}
           >
             <BookOpen className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
             <span className="hidden lg:inline">SOP</span>
@@ -1082,10 +1146,15 @@ const MainLayout: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Wrench className="w-4 h-4 shrink-0" />
                 <span>
-                  Remote Maintenance Lock AKTIF untuk target ({remoteMaintenanceLock.targetBranchId || 'ALL_BRANCHES'}): &ldquo;{remoteMaintenanceLock.message}&rdquo;
+                  {language === 'en'
+                    ? `Remote Maintenance Lock ACTIVE for target (${remoteMaintenanceLock.targetBranchId || 'ALL_BRANCHES'}):`
+                    : `Remote Maintenance Lock AKTIF untuk target (${remoteMaintenanceLock.targetBranchId || 'ALL_BRANCHES'}):`}{' '}
+                  &ldquo;{remoteMaintenanceLock.message}&rdquo;
                 </span>
               </div>
-              <span className="text-[10px] font-mono opacity-80">Konsol SuperAdmin tetap terbuka</span>
+              <span className="text-[10px] font-mono opacity-80">
+                {language === 'en' ? 'SuperAdmin console remains unlocked' : 'Konsol SuperAdmin tetap terbuka'}
+              </span>
             </div>
           )}
 
@@ -1114,7 +1183,7 @@ const MainLayout: React.FC = () => {
                   REMOTE_MAINTENANCE_LOCK • {activeBranchId}
                 </div>
                 <h2 className="text-lg font-black uppercase tracking-wide">
-                  Terminal Sedang Dalam Pemeliharaan
+                  {language === 'en' ? 'Terminal Under Maintenance' : 'Terminal Sedang Dalam Pemeliharaan'}
                 </h2>
                 <p
                   className={`text-sm font-medium p-3.5 rounded-xl border ${
@@ -1127,8 +1196,10 @@ const MainLayout: React.FC = () => {
                 </p>
                 {remoteMaintenanceLock.lockedAt && (
                   <p className="text-[11px] font-mono text-slate-400">
-                    Dikunci oleh {remoteMaintenanceLock.lockedBy || 'SuperAdmin Pusat'} pada{' '}
-                    {new Date(remoteMaintenanceLock.lockedAt).toLocaleString('id-ID')}
+                    {language === 'en' ? 'Locked by' : 'Dikunci oleh'}{' '}
+                    {remoteMaintenanceLock.lockedBy || (language === 'en' ? 'Central SuperAdmin' : 'SuperAdmin Pusat')}{' '}
+                    {language === 'en' ? 'at' : 'pada'}{' '}
+                    {new Date(remoteMaintenanceLock.lockedAt).toLocaleString(language === 'en' ? 'en-US' : 'id-ID')}
                   </p>
                 )}
               </div>
@@ -1137,12 +1208,17 @@ const MainLayout: React.FC = () => {
                   type="button"
                   onClick={async () => {
                     await triggerManualHeartbeatPoll();
-                    showToast('Status pemeliharaan diperiksa ke server pusat.', 'info');
+                    showToast(
+                      language === 'en'
+                        ? 'Maintenance status checked with central server.'
+                        : 'Status pemeliharaan diperiksa ke server pusat.',
+                      'info'
+                    );
                   }}
                   className="px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Periksa Status Pusat</span>
+                  <span>{language === 'en' ? 'Check Central Status' : 'Periksa Status Pusat'}</span>
                 </button>
                 <button
                   type="button"
@@ -1150,7 +1226,7 @@ const MainLayout: React.FC = () => {
                   className="px-4 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  <span>Kembali ke Gateway Login</span>
+                  <span>{language === 'en' ? 'Back to Login Gateway' : 'Kembali ke Gateway Login'}</span>
                 </button>
               </div>
             </div>
@@ -1168,14 +1244,29 @@ const MainLayout: React.FC = () => {
               <div className="space-y-2">
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-rose-500/15 text-rose-500 border border-rose-500/30">
                   <Lock className="w-3 h-3" />
-                  <span>RBAC • PERAN AKTIF: {activeRbacRole}</span>
+                  <span>{language === 'en' ? `RBAC • ACTIVE ROLE: ${activeRbacRole}` : `RBAC • PERAN AKTIF: ${activeRbacRole}`}</span>
                 </div>
                 <h2 className="text-base sm:text-lg font-black tracking-tight text-rose-500">
-                  {currentModule === 'team-chat' ? TEAM_CHAT_ACCESS_DENIED_HEADLINE : ACCESS_DENIED_HEADLINE}
+                  {currentModule === 'team-chat'
+                    ? language === 'en'
+                      ? 'Access Denied — Team Chat is for Non-Cashier Divisions Only'
+                      : TEAM_CHAT_ACCESS_DENIED_HEADLINE
+                    : language === 'en'
+                    ? 'Access Denied — Restricted Module'
+                    : ACCESS_DENIED_HEADLINE}
                 </h2>
                 <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                  Akun Anda saat ini berstatus <span className="font-bold text-cyan-500">{activeRoleMeta.label} ({activeRbacRole})</span> dan tidak memiliki hak akses untuk membuka modul{' '}
-                  <span className="font-mono font-bold uppercase">{currentModule}</span>.
+                  {language === 'en' ? (
+                    <>
+                      Your current account role is <span className="font-bold text-cyan-500">{activeRoleMeta.label} ({activeRbacRole})</span> and does not have permission to access module{' '}
+                      <span className="font-mono font-bold uppercase">{currentModule}</span>.
+                    </>
+                  ) : (
+                    <>
+                      Akun Anda saat ini berstatus <span className="font-bold text-cyan-500">{activeRoleMeta.label} ({activeRbacRole})</span> dan tidak memiliki hak akses untuk membuka modul{' '}
+                      <span className="font-mono font-bold uppercase">{currentModule}</span>.
+                    </>
+                  )}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
@@ -1185,7 +1276,7 @@ const MainLayout: React.FC = () => {
                   className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Kembali ke Modul Saya</span>
+                  <span>{language === 'en' ? 'Back to My Module' : 'Kembali ke Modul Saya'}</span>
                 </button>
                 <button
                   type="button"
@@ -1193,7 +1284,7 @@ const MainLayout: React.FC = () => {
                   className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <KeyRound className="w-3.5 h-3.5" />
-                  <span>Buka dengan PIN Owner</span>
+                  <span>{language === 'en' ? 'Unlock with Owner PIN' : 'Buka dengan PIN Owner'}</span>
                 </button>
                 <button
                   type="button"
@@ -1201,7 +1292,7 @@ const MainLayout: React.FC = () => {
                   className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  <span>Keluar</span>
+                  <span>{language === 'en' ? 'Logout' : 'Keluar'}</span>
                 </button>
               </div>
             </div>
@@ -1551,7 +1642,7 @@ const MainLayout: React.FC = () => {
       {/* Modal Sukses Pembayaran & Struk POS Global (Terhubung dengan ThermalReceiptPrintModal 58mm/80mm) */}
       <ReceiptModal />
 
-      {/* Floating Action Button Chat Internal Divisi (Pojok Kanan Bawah — Khusus PC/Laptop Non-Kasir) */}
+      {/* Chat Box Ringkas Melayang di Sudut Kanan Bawah (Tersembunyi untuk Kasir) */}
       {canAccessInternalTeamChat(activeRbacRole) && (() => {
         const readerKey = currentUser?.id ? `user:${currentUser.id}` : `role:${activeRbacRole}`;
         const unreadAuthorizedCount = (internalChatMessages || []).filter((m) => {
@@ -1566,68 +1657,96 @@ const MainLayout: React.FC = () => {
           return true;
         }).length;
 
-        const isChatOpen = currentModule === 'team-chat';
-        const hasActiveRoom = Boolean(activeInternalChatRoom);
-        const hasActivity = isChatOpen || unreadAuthorizedCount > 0;
+        const isChatActive = isTeamChatOpen;
+        const hasUnread = unreadAuthorizedCount > 0;
+        const isLitWithActivity = isChatActive || hasUnread;
 
-        if (!isChatOpen) {
-          lastNonChatModuleRef.current = currentModule;
-        }
+        const handleCloseFloatingChat = () => {
+          setIsTeamChatOpen(false);
+          setActiveInternalChatRoom(null);
+        };
 
         const handleToggleFloatingChat = () => {
-          if (isChatOpen) {
-            const fallback =
-              lastNonChatModuleRef.current && lastNonChatModuleRef.current !== 'team-chat'
-                ? lastNonChatModuleRef.current
-                : defaultAllowedModule;
-            handleWorkspaceSwitch(fallback);
+          if (isTeamChatOpen) {
+            handleCloseFloatingChat();
           } else {
-            handleWorkspaceSwitch('team-chat');
+            setIsTeamChatOpen(true);
           }
         };
 
+        const isEnChat = language === 'en';
+
         return (
-          <div className="fixed bottom-5 right-5 z-[60] print:hidden flex items-center gap-2">
+          <div className="fixed bottom-4 right-4 z-[70] print:hidden flex flex-col items-end gap-2.5">
+            {isChatActive && (
+              <Suspense
+                fallback={
+                  <div
+                    className={`w-[356px] h-[200px] rounded-2xl border shadow-2xl flex items-center justify-center text-xs ${
+                      isLight
+                        ? 'bg-white border-slate-200 text-slate-600'
+                        : 'bg-[#111722] border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    {isEnChat ? 'Loading Team Chat...' : 'Memuat Chat Tim...'}
+                  </div>
+                }
+              >
+                <InternalTeamChatModule
+                  compactFloating
+                  onMinimize={handleCloseFloatingChat}
+                />
+              </Suspense>
+            )}
+
             <button
               type="button"
               id="btn-app-floating-team-chat"
               onClick={handleToggleFloatingChat}
-              className={`group flex items-center gap-2.5 pl-2.5 pr-3.5 py-2 rounded-2xl border shadow-xl transition-all cursor-pointer ${
-                isChatOpen
-                  ? 'bg-cyan-500 border-cyan-300 text-slate-950 shadow-cyan-500/35 ring-2 ring-cyan-400/45'
+              className={`flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-full border shadow-lg transition-all cursor-pointer ${
+                isLitWithActivity
+                  ? isLight
+                    ? 'bg-emerald-50 border-emerald-400 text-emerald-950 shadow-emerald-500/25 ring-2 ring-emerald-400/40'
+                    : 'bg-[#111722] border-emerald-400/80 text-emerald-100 shadow-emerald-500/30 ring-2 ring-emerald-500/35'
                   : isLight
-                  ? 'bg-white hover:bg-cyan-50 border-slate-200 hover:border-cyan-300 text-slate-900 shadow-slate-900/15'
-                  : 'bg-[#111827] hover:bg-slate-800 border-cyan-500/40 text-slate-100 shadow-black/50'
+                  ? 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700 shadow-slate-900/10'
+                  : 'bg-[#111722] hover:bg-slate-800 border-slate-700 text-slate-300 shadow-black/40'
               }`}
               title={
-                isChatOpen
-                  ? `Chat Terbuka (${activeInternalChatRoom?.label || 'Chat Internal'}) — Klik untuk kembali`
-                  : 'Buka Chat Internal Divisi PC/Laptop (Non-Kasir)'
+                isChatActive
+                  ? isEnChat
+                    ? 'Close Team Chat'
+                    : 'Tutup Chat Tim'
+                  : isEnChat
+                  ? 'Open Team Chat'
+                  : 'Buka Chat Tim'
               }
-              aria-label="Chat Internal Divisi"
+              aria-label={isEnChat ? 'Team Chat' : 'Chat Tim'}
             >
-              {/* Ikon Aktif Menyala + Titik Status Aktif */}
+              {/* Ikon Warna Identik Menyala Saat Aktif/Ada Aktivitas + Badge Notifikasi Merah */}
               <span
-                className={`relative w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-all ${
-                  isChatOpen
-                    ? 'bg-slate-950 text-cyan-400 shadow-inner'
-                    : hasActivity
-                    ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/35 ring-2 ring-cyan-400/40'
+                className={`relative w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                  isLitWithActivity
+                    ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/45 ring-2 ring-emerald-400/50'
                     : isLight
-                    ? 'bg-cyan-100 text-cyan-700'
-                    : 'bg-cyan-500/20 text-cyan-400'
+                    ? 'bg-slate-200 text-slate-500'
+                    : 'bg-slate-800 text-slate-400'
                 }`}
               >
                 <MessageSquare className="w-4 h-4" />
-                {hasActivity && (
+                {hasUnread ? (
                   <span
-                    className={`absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 ring-2 ${
-                      isChatOpen
-                        ? 'ring-cyan-500'
-                        : isLight
-                        ? 'ring-white'
-                        : 'ring-[#111827]'
+                    className={`absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-red-500 text-white text-[9.5px] font-mono font-bold flex items-center justify-center shadow-sm shadow-red-500/50 ring-2 ${
+                      isLight ? 'ring-white' : 'ring-[#111722]'
                     }`}
+                  >
+                    {unreadAuthorizedCount > 99 ? '99+' : unreadAuthorizedCount}
+                  </span>
+                ) : (
+                  <span
+                    className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ${
+                      isChatActive ? 'bg-emerald-400' : 'bg-slate-400'
+                    } ${isLight ? 'ring-white' : 'ring-[#111722]'}`}
                   />
                 )}
               </span>
@@ -1635,47 +1754,48 @@ const MainLayout: React.FC = () => {
               <div className="text-left leading-tight">
                 <div className="flex items-center gap-1.5">
                   <span className="text-xs font-bold whitespace-nowrap">
-                    {isChatOpen && activeInternalChatRoom
+                    {isChatActive && activeInternalChatRoom
                       ? activeInternalChatRoom.shortLabel
-                      : 'Chat Divisi'}
+                      : isEnChat
+                      ? 'Team Chat'
+                      : 'Chat Tim'}
                   </span>
-                  {isChatOpen ? (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950/90 text-emerald-400 text-[9.5px] font-mono font-bold">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                      TERBUKA
+                  {hasUnread && (
+                    <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-red-500 text-white text-[10px] font-mono font-bold inline-flex items-center justify-center leading-none shadow-xs shadow-red-500/40">
+                      {unreadAuthorizedCount > 99 ? '99+' : unreadAuthorizedCount}
                     </span>
-                  ) : unreadAuthorizedCount > 0 ? (
-                    <span className="px-1.5 py-0.5 rounded-full bg-cyan-500 text-slate-950 text-[10px] font-mono font-bold leading-none">
-                      {unreadAuthorizedCount}
-                    </span>
-                  ) : hasActiveRoom ? (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-500 text-[9px] font-mono font-bold">
-                      AKTIF
-                    </span>
-                  ) : null}
-                </div>
-                <div
-                  className={`text-[10px] flex items-center gap-1 mt-0.5 whitespace-nowrap ${
-                    isChatOpen
-                      ? 'text-slate-900/80 font-semibold'
-                      : isLight
-                      ? 'text-slate-500'
-                      : 'text-slate-400'
-                  }`}
-                >
-                  {activeInternalChatRoom?.isPrivateDivision && (
-                    <Lock className="w-2.5 h-2.5 shrink-0" />
                   )}
-                  <span>
-                    {isChatOpen
-                      ? activeInternalChatRoom?.isPrivateDivision
-                        ? 'Privat Divisi · Aktif'
-                        : 'Ruang Chat Aktif'
-                      : unreadAuthorizedCount > 0
-                      ? `${unreadAuthorizedCount} pesan baru`
-                      : activeInternalChatRoom
-                      ? `Terakhir: ${activeInternalChatRoom.shortLabel}`
-                      : 'PC/Laptop · Non-Kasir'}
+                </div>
+                <div className="flex items-center gap-1 text-[10px] mt-0.5">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isChatActive
+                        ? 'bg-emerald-500'
+                        : hasUnread
+                        ? 'bg-red-500'
+                        : 'bg-slate-400'
+                    }`}
+                  />
+                  <span
+                    className={
+                      isChatActive
+                        ? 'text-emerald-500 font-semibold'
+                        : hasUnread
+                        ? 'text-red-500 font-semibold'
+                        : 'text-slate-400'
+                    }
+                  >
+                    {isChatActive
+                      ? isEnChat
+                        ? 'Active'
+                        : 'Aktif'
+                      : hasUnread
+                      ? isEnChat
+                        ? `${unreadAuthorizedCount} new`
+                        : `${unreadAuthorizedCount} pesan baru`
+                      : isEnChat
+                      ? 'Inactive'
+                      : 'Tidak Aktif'}
                   </span>
                 </div>
               </div>

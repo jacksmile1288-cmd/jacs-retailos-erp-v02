@@ -728,6 +728,56 @@ export const BUSINESS_MODEL_DEFINITIONS: BusinessModelDefinition[] = [
     recommendedFooterNote: 'Penukaran ukuran maksimal 3 hari dengan hangtag masih terpasang.',
     recommendedPosUnitCount: 1,
   },
+  {
+    id: 'BENGKEL_OTOMOTIF',
+    label: 'Bengkel & Otomotif',
+    shortLabel: 'Bengkel & Otomotif',
+    family: 'RETAIL_GENERAL',
+    defaultPosType: 'POS_RETAIL',
+    categoryValue: 'Bengkel & Otomotif',
+    legacyCategoryMatches: [
+      'BENGKEL_OTOMOTIF',
+      'WORKSHOP',
+      'Bengkel & Otomotif',
+      'Bengkel & Sparepart',
+      'Bengkel / Servis',
+      'Bengkel',
+      'Otomotif',
+      'Servis Kendaraan',
+    ],
+    description: 'Bengkel servis kendaraan, penjualan suku cadang/oli, work order mekanik & garansi jasa.',
+    defaultSubFeatures: {
+      ...EMPTY_SUB_FEATURES,
+      hasServiceOrder: true,
+    },
+    recommendedHeaderNote: 'Bengkel Servis & Suku Cadang Otomotif Terpercaya',
+    recommendedFooterNote: 'Simpan nota ini sebagai bukti garansi servis & suku cadang.',
+    recommendedPosUnitCount: 1,
+  },
+  {
+    id: 'ELEKTRONIK_GADGET',
+    label: 'Elektronik & Gadget',
+    shortLabel: 'Elektronik & Gadget',
+    family: 'RETAIL_GENERAL',
+    defaultPosType: 'POS_RETAIL',
+    categoryValue: 'Elektronik & Gadget',
+    legacyCategoryMatches: [
+      'ELEKTRONIK_GADGET',
+      'ELECTRONICS',
+      'Elektronik & Gadget',
+      'Toko Elektronik',
+      'Gadget',
+      'Elektronik',
+    ],
+    description: 'Penjualan gadget, perangkat elektronik & aksesoris dengan pelacakan Serial Number / IMEI dan garansi.',
+    defaultSubFeatures: {
+      ...EMPTY_SUB_FEATURES,
+      hasSerialImei: true,
+    },
+    recommendedHeaderNote: 'Pusat Elektronik & Gadget Bergaransi Resmi',
+    recommendedFooterNote: 'Periksa nomor seri / IMEI & kartu garansi resmi sebelum meninggalkan toko.',
+    recommendedPosUnitCount: 1,
+  },
 ];
 
 export const getBusinessModelDefinition = (modelId: BusinessModelId): BusinessModelDefinition => {
@@ -800,6 +850,23 @@ export const resolveBusinessModelId = (modelOrCategory?: string | null): Busines
   }
   if (lower.includes('fashion') || lower.includes('apparel') || lower.includes('butik') || lower.includes('busana')) {
     return 'FASHION_BUTIK';
+  }
+  if (
+    lower.includes('bengkel') ||
+    lower.includes('otomotif') ||
+    lower.includes('workshop') ||
+    lower.includes('sparepart') ||
+    lower.includes('servis kendaraan')
+  ) {
+    return 'BENGKEL_OTOMOTIF';
+  }
+  if (
+    lower.includes('elektronik') ||
+    lower.includes('gadget') ||
+    lower.includes('electronics') ||
+    lower.includes('imei')
+  ) {
+    return 'ELEKTRONIK_GADGET';
   }
 
   return 'MINIMARKET';

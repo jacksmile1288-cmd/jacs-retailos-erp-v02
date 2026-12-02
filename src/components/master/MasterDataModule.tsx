@@ -48,6 +48,7 @@ import {
   getEffectiveBusinessDomainConfig,
   resolveCanonicalSector,
 } from '../../utils/businessDomainConfig';
+import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
 
 export {
   toTitleCase,
@@ -120,6 +121,7 @@ export const MasterDataModule: React.FC = () => {
     language,
     businessProfile,
     businessDomainConfig,
+    businessType,
     activeSector,
     isFnb,
     isFashion,
@@ -1008,6 +1010,19 @@ export const MasterDataModule: React.FC = () => {
   };
 
   const isLight = theme === 'light';
+  const isEn = language === 'en';
+
+  const masterHeaderSpec = useMemo(
+    () =>
+      resolveModuleHeaderSpec('master-data', {
+        businessProfile,
+        businessDomainConfig: effectiveDomainConfig,
+        activeSector,
+        activeBusinessType: businessType,
+        language,
+      }),
+    [businessProfile, effectiveDomainConfig, activeSector, businessType, language]
+  );
 
   return (
     <div
@@ -1019,36 +1034,22 @@ export const MasterDataModule: React.FC = () => {
     >
       {/* Header Utama */}
       <div className={`flex flex-wrap justify-between items-center gap-4 mb-5 border-b pb-4 ${isLight ? 'border-cyan-500/20' : 'border-slate-800'}`}>
-        <div>
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className={`text-[10px] font-mono font-bold uppercase tracking-widest ${
-              isLight
-                ? 'bg-transparent border-0 shadow-none px-0 py-0 text-cyan-800'
-                : 'px-2 py-0.5 border rounded bg-cyan-500/15 border-cyan-500/35 text-cyan-300'
-            }`}>
-              JacS Enterprise
-            </span>
-            <h1 className={`text-lg md:text-xl font-medium tracking-wide ${isLight ? 'text-slate-900' : 'text-white'}`}>
-              Master Data &amp; AI Smart Category Center
+            <h1 className={`text-lg md:text-xl font-medium tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
+              {masterHeaderSpec.title}
             </h1>
-            <span className={`px-2 py-0.5 border text-[10px] font-mono font-medium rounded uppercase tracking-wider ${
-              isLight
-                ? 'bg-emerald-50 border-emerald-400/70 text-emerald-800'
-                : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-            }`}>
-              {activeSector} · {activeModelDef.shortLabel}
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 border text-[10px] font-mono font-semibold rounded-md uppercase tracking-wider ${
+                isLight ? masterHeaderSpec.badgeClassName : masterHeaderSpec.darkBadgeClassName
+              }`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${masterHeaderSpec.dotClassName}`} />
+              <span>{masterHeaderSpec.lineBadge}</span>
             </span>
           </div>
-          <p className={`text-xs font-normal tracking-wide mt-0.5 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-            {isFnb
-              ? 'Katalog Menu Jadi, Komposisi Resep BOM Bahan Baku, Master Topping & Add-on, & Kalkulator HPP Dapur'
-              : isBuilding
-              ? 'Master Material Bangunan, Konversi Curah m³/Ret Armada, Dimensi Custom, & Fraksi Timbang'
-              : isFashion || isService
-              ? `${activeFamilyMeta.label} — ${specialtyTabLabel} (${activeModelDef.label})`
-              : isRetail
-              ? 'Standar Katalog Ritel Modern (PC.2 – PC.471), Multi-Tier Pricing (+20%/+15%/+10%), & Barcode Shelf Studio'
-              : 'Standar Katalog Ritel Modern'}
+          <p className={`text-xs font-normal tracking-wide mt-0.5 truncate ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+            {masterHeaderSpec.subtitle}
           </p>
         </div>
 
@@ -1065,7 +1066,7 @@ export const MasterDataModule: React.FC = () => {
                   : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
               }`}
             >
-              Katalog SKU ({retailDomainProducts.length})
+              {isEn ? 'SKU Catalog' : 'Katalog SKU'} ({retailDomainProducts.length})
             </button>
           )}
           {visibleTabs.includes('migration') && (
@@ -1094,7 +1095,7 @@ export const MasterDataModule: React.FC = () => {
               }`}
             >
               <ShieldAlert className="w-3.5 h-3.5 text-rose-500" />
-              Karantina Data ({quarantineRows.length})
+              {isEn ? 'Data Quarantine' : 'Karantina Data'} ({quarantineRows.length})
             </button>
           )}
           {visibleTabs.includes('categories') && (
@@ -1108,7 +1109,7 @@ export const MasterDataModule: React.FC = () => {
                   : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
               }`}
             >
-              Kamus Kategori ({allStandardCategories.length})
+              {isEn ? 'Category Dictionary' : 'Kamus Kategori'} ({allStandardCategories.length})
             </button>
           )}
           {visibleTabs.includes('fnb_catalog') && (
@@ -1122,7 +1123,7 @@ export const MasterDataModule: React.FC = () => {
                   : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
               }`}
             >
-              Katalog Menu ({fnbCatalogMenus.length})
+              {isEn ? 'Menu Catalog' : 'Katalog Menu'} ({fnbCatalogMenus.length})
             </button>
           )}
           {visibleTabs.includes('fb_bom') && (
@@ -1136,7 +1137,7 @@ export const MasterDataModule: React.FC = () => {
                   : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
               }`}
             >
-              F&amp;B BOM &amp; HPP
+              {isEn ? 'F&B BOM & COGS' : 'F&B BOM & HPP'}
             </button>
           )}
           {visibleTabs.includes('fnb_toppings') && (
@@ -1151,7 +1152,7 @@ export const MasterDataModule: React.FC = () => {
                   : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
               }`}
             >
-              Master Topping &amp; Add-on ({fnbToppings.filter((t) => t.isActive).length}/{fnbToppings.length})
+              {isEn ? 'Toppings & Add-ons Master' : 'Master Topping & Add-on'} ({fnbToppings.filter((t) => t.isActive).length}/{fnbToppings.length})
             </button>
           )}
           {visibleTabs.includes('building') && (
@@ -1165,7 +1166,7 @@ export const MasterDataModule: React.FC = () => {
                   : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
               }`}
             >
-              Material Bangunan &amp; Curah
+              {isEn ? 'Building & Bulk Materials' : 'Material Bangunan & Curah'}
             </button>
           )}
           {visibleTabs.includes('specialty_catalog') && (
@@ -1193,7 +1194,7 @@ export const MasterDataModule: React.FC = () => {
                   : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
               }`}
             >
-              Master Stylist &amp; Petugas ({serviceStylists.filter((s) => s.isActive).length}/{serviceStylists.length})
+              {isEn ? 'Stylists & Specialists Master' : 'Master Stylist & Petugas'} ({serviceStylists.filter((s) => s.isActive).length}/{serviceStylists.length})
             </button>
           )}
         </div>

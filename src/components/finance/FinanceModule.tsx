@@ -48,6 +48,7 @@ import {
   canAccessModule,
   resolveRbacRole,
 } from '../../utils/rbacPermissions';
+import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
 
 export const FinanceModule: React.FC = () => {
   const {
@@ -73,6 +74,8 @@ export const FinanceModule: React.FC = () => {
     isSuperAdminAuthenticated,
     setActiveNav,
     businessDomainConfig,
+    businessType,
+    activeSector,
     laundryOrders,
     isLedgerReset,
   } = useApp();
@@ -83,6 +86,17 @@ export const FinanceModule: React.FC = () => {
   const effectiveDomainConfig = useMemo(
     () => businessDomainConfig || getEffectiveBusinessDomainConfig(businessProfile),
     [businessDomainConfig, businessProfile]
+  );
+  const financeHeaderSpec = useMemo(
+    () =>
+      resolveModuleHeaderSpec('finance', {
+        businessProfile,
+        businessDomainConfig: effectiveDomainConfig,
+        activeSector,
+        activeBusinessType: businessType,
+        language,
+      }),
+    [businessProfile, effectiveDomainConfig, activeSector, businessType, language]
   );
   const isBuildingBulkActive = effectiveDomainConfig.mechanismFamily === 'BUILDING_BULK';
   const isLaundryActive = effectiveDomainConfig.primaryBusinessModel === 'LAUNDRY';
@@ -676,26 +690,22 @@ export const FinanceModule: React.FC = () => {
         }`}
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6">
-          <div>
-            <div className="flex items-center gap-3 flex-wrap">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-slate-900 dark:text-white font-medium text-xl leading-7 tracking-tight">
-                {t.header}
+                {financeHeaderSpec.title}
               </h1>
               <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono font-normal tracking-widest uppercase border flex items-center gap-1.5 ${
-                  isLight
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700 shadow-[0_0_12px_rgba(16,185,129,0.15)]'
-                    : 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300 shadow-[0_0_14px_rgba(16,185,129,0.16)]'
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold tracking-wider uppercase border ${
+                  isLight ? financeHeaderSpec.badgeClassName : financeHeaderSpec.darkBadgeClassName
                 }`}
               >
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                ENTERPRISE CORE - LIVE SYNC
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${financeHeaderSpec.dotClassName}`} />
+                <span>{financeHeaderSpec.lineBadge}</span>
               </span>
             </div>
-            <p className="text-sm font-normal text-slate-600 dark:text-slate-400 mt-1 leading-5">
-              {isEn
-                ? 'Unified multi-industry accounting, live ledger sync & master pricing hub'
-                : 'Konsol sentral pembukuan multi-lini bisnis, sinkronisasi buku besar & kendali harga master'}
+            <p className="text-xs font-normal text-slate-600 dark:text-slate-400 mt-0.5 truncate">
+              {financeHeaderSpec.subtitle}
             </p>
           </div>
 

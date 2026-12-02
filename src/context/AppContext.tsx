@@ -762,6 +762,13 @@ export interface AppContextType {
   ) => InternalChatMessage;
   toggleInternalChatReaction: (messageId: string, emoji: string, reactorKey: string) => void;
   markInternalChatThreadRead: (threadId: string, readerKey: string) => void;
+  callAllNonCashierToGeneralChat: (sender: {
+    senderId: string;
+    senderName: string;
+    senderRole: string;
+    senderDivision: string;
+    note?: string;
+  }) => InternalChatMessage;
 
   calculateFBMenuHPP: (recipe: any[], operationalCost?: number, targetMarginPercent?: number, wastePercentage?: number) => import('../types').FBMenuCosting;
   handleSaveRecipeCosting: (productId: string, recipeOrCosting: any, operationalCostOrUpdatePrice?: number | boolean, targetMarginPercent?: number, wastePercentage?: number) => void;
@@ -2150,7 +2157,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         senderRole: 'OWNER',
         senderDivision: 'Manajemen Pusat',
         content:
-          'Selamat datang di Chat Umum Operasional PC/Laptop JacS RetailOS ERP (Jacs Enterprise). Ruang ini digunakan bersama oleh Owner, Supervisor, Gudang, Purchasing, Finance, dan Back-Office — terminal Kasir dikecualikan agar transaksi POS tetap cepat.',
+          'Selamat datang di Chat Umum Tim JacS RetailOS ERP (Jacs Enterprise). Ruang koordinasi bersama untuk Owner, Supervisor, Gudang, Pembelian/PO, Keuangan, dan Back-Office.',
         createdAt: baseTime,
         reactions: { '👍': ['manager-01', 'warehouse-01'], '✅': ['finance-01'] },
         readBy: ['owner-01', 'manager-01'],
@@ -2293,6 +2300,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return newMsg;
     },
     []
+  );
+
+  const callAllNonCashierToGeneralChat = useCallback(
+    (sender: {
+      senderId: string;
+      senderName: string;
+      senderRole: string;
+      senderDivision: string;
+      note?: string;
+    }): InternalChatMessage => {
+      const isEnLang = language === 'en';
+      const noteLine = sender.note?.trim()
+        ? `\n${isEnLang ? 'Note' : 'Catatan'}: ${sender.note.trim()}`
+        : '';
+      const newMsg: InternalChatMessage = {
+        id: `chat-callall-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        mode: 'PUBLIC',
+        threadId: '#umum-operasional',
+        isCallAll: true,
+        senderId: sender.senderId,
+        senderName: sender.senderName,
+        senderRole: sender.senderRole,
+        senderDivision: sender.senderDivision,
+        content: isEnLang
+          ? `All-Team Call — ${sender.senderName} called all non-cashier divisions (Owner, Supervisor, Warehouse, Purchasing/PO, Finance & Back-Office) to join General Chat.${noteLine}`
+          : `Panggilan Semua Divisi — ${sender.senderName} memanggil seluruh anggota non-kasir (Owner, Supervisor, Gudang, Pembelian/PO, Keuangan & Back-Office) untuk bergabung ke Chat Umum.${noteLine}`,
+        createdAt: new Date().toISOString(),
+        reactions: { '👍': [sender.senderId] },
+        readBy: [sender.senderId],
+      };
+      setInternalChatMessages((prev) => [...prev, newMsg]);
+      showToast(
+        isEnLang
+          ? 'Call-All alert sent to all non-cashier team members in General Chat.'
+          : 'Panggilan dikirim ke seluruh anggota non-kasir di Chat Umum.',
+        'info'
+      );
+      return newMsg;
+    },
+    [showToast, language]
   );
 
   const toggleInternalChatReaction = useCallback(
@@ -13767,6 +13814,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     sendInternalChatMessage,
     toggleInternalChatReaction,
     markInternalChatThreadRead,
+    callAllNonCashierToGeneralChat,
 
     calculateFBMenuHPP,
     handleSaveRecipeCosting,

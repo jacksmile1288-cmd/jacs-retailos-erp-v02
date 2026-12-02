@@ -1,34 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  BookOpen,
   Boxes,
-  Check,
-  CornerUpLeft,
+  ChevronLeft,
   CreditCard,
   Globe,
-  Hash,
-  Info,
+  HelpCircle,
   Lock,
+  Megaphone,
   MessageSquare,
-  Search,
   Send,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Smile,
   ThumbsUp,
-  UserCheck,
-  Users,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import {
-  InternalChatDivisionKey,
-  InternalChatMessage,
-  InternalChatMode,
-  InternalChatReplyRef,
-} from '../../types';
+import { InternalChatDivisionKey, InternalChatMessage } from '../../types';
 import {
   RBAC_ROLE_META,
   RbacRole,
@@ -38,330 +28,271 @@ import {
   getDivisionKeyFromThreadId,
   resolveRbacRole,
 } from '../../utils/rbacPermissions';
+import { normalizeAppLanguage } from '../../utils/moduleHeaderConfig';
 
-interface DivisionRoomMeta {
+type SimpleChatTab = 'UMUM' | 'PRIBADI' | 'BANTUAN';
+
+interface PrivateDivisionOption {
   key: InternalChatDivisionKey;
   threadId: string;
-  label: string;
-  shortLabel: string;
-  description: string;
-  privacyScopeLabel: string;
+  label: { id: string; en: string };
+  shortLabel: { id: string; en: string };
+  subtitle: { id: string; en: string };
+  privacyNote: { id: string; en: string };
   icon: React.ComponentType<{ className?: string }>;
-  activeIconBg: string;
-  activeBorderLight: string;
-  activeBorderDark: string;
-  activeDotColor: string;
 }
 
-interface DirectContactMeta {
+interface QuickHelpChip {
   id: string;
-  threadId: string;
-  name: string;
-  division: string;
-  roleLabel: string;
-  initials: string;
-  status: 'Online' | 'Siaga';
+  label: { id: string; en: string };
+  query: { id: string; en: string };
 }
 
-interface QuickInfoChip {
-  id: string;
-  label: string;
-  query: string;
+export interface InternalTeamChatModuleProps {
+  compactFloating?: boolean;
+  onMinimize?: () => void;
 }
 
-const PUBLIC_GENERAL_CHANNEL = {
-  id: '#umum-operasional',
-  label: '#umum-operasional',
-  shortLabel: 'Chat Umum',
-  description:
-    'Ruang koordinasi bersama seluruh divisi pengguna PC/Laptop (Owner, Supervisor, Gudang, Purchasing, Finance & Back-Office).',
-};
+const GENERAL_THREAD_ID = '#umum-operasional';
 
-const PRIVATE_DIVISION_ROOMS: DivisionRoomMeta[] = [
+const PRIVATE_DIVISIONS: PrivateDivisionOption[] = [
   {
     key: 'WAREHOUSE',
     threadId: 'div:warehouse',
-    label: 'Divisi Gudang & Logistik',
-    shortLabel: 'Gudang',
-    description: 'Penerimaan barang, cek ED, opname stok, mutasi antar-gudang & label rak.',
-    privacyScopeLabel: 'Khusus Divisi Gudang + Owner / Supervisor',
+    label: { id: 'Gudang & Logistik', en: 'Warehouse & Logistics' },
+    shortLabel: { id: 'Gudang', en: 'Warehouse' },
+    subtitle: {
+      id: 'Stok, penerimaan barang & label rak',
+      en: 'Inventory, goods receipt & shelf labels',
+    },
+    privacyNote: {
+      id: 'Privat Divisi Gudang + Owner / Supervisor',
+      en: 'Private to Warehouse Division + Owner / Supervisor',
+    },
     icon: Boxes,
-    activeIconBg: 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/35 ring-2 ring-emerald-400/50',
-    activeBorderLight: 'bg-emerald-50/90 border-emerald-300 text-slate-900',
-    activeBorderDark: 'bg-emerald-500/15 border-emerald-500/50 text-white',
-    activeDotColor: 'bg-emerald-400',
   },
   {
     key: 'PURCHASING',
     threadId: 'div:purchasing',
-    label: 'Divisi Pembelian / PO',
-    shortLabel: 'Pembelian / PO',
-    description: 'Perencanaan PO supplier, negosiasi harga beli, jadwal kirim & retur pembelian.',
-    privacyScopeLabel: 'Khusus Divisi Pembelian + Owner / Supervisor',
+    label: { id: 'Pembelian / PO', en: 'Purchasing / PO' },
+    shortLabel: { id: 'Pembelian', en: 'Purchasing' },
+    subtitle: {
+      id: 'PO supplier, harga beli & jadwal kirim',
+      en: 'Supplier POs, purchase pricing & delivery schedule',
+    },
+    privacyNote: {
+      id: 'Privat Divisi Pembelian + Owner / Supervisor',
+      en: 'Private to Purchasing Division + Owner / Supervisor',
+    },
     icon: ShoppingBag,
-    activeIconBg: 'bg-sky-500 text-slate-950 shadow-md shadow-sky-500/35 ring-2 ring-sky-400/50',
-    activeBorderLight: 'bg-sky-50/90 border-sky-300 text-slate-900',
-    activeBorderDark: 'bg-sky-500/15 border-sky-500/50 text-white',
-    activeDotColor: 'bg-sky-400',
   },
   {
     key: 'FINANCE',
     threadId: 'div:finance',
-    label: 'Divisi Keuangan & Akuntansi',
-    shortLabel: 'Keuangan',
-    description: 'Rekonsiliasi kas, Z-Report, jurnal akuntansi, faktur jatuh tempo & audit.',
-    privacyScopeLabel: 'Khusus Divisi Keuangan + Owner / Supervisor',
+    label: { id: 'Keuangan & Akuntansi', en: 'Finance & Accounting' },
+    shortLabel: { id: 'Keuangan', en: 'Finance' },
+    subtitle: {
+      id: 'Rekonsiliasi kas, Z-Report & jurnal',
+      en: 'Cash reconciliation, Z-Report & journals',
+    },
+    privacyNote: {
+      id: 'Privat Divisi Keuangan + Owner / Supervisor',
+      en: 'Private to Finance Division + Owner / Supervisor',
+    },
     icon: CreditCard,
-    activeIconBg: 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/35 ring-2 ring-amber-400/50',
-    activeBorderLight: 'bg-amber-50/90 border-amber-300 text-slate-900',
-    activeBorderDark: 'bg-amber-500/15 border-amber-500/50 text-white',
-    activeDotColor: 'bg-amber-400',
   },
   {
     key: 'MANAGEMENT',
     threadId: 'div:management',
-    label: 'Divisi Supervisor & Manajemen',
-    shortLabel: 'Manajemen',
-    description: 'Evaluasi omzet, audit void/diskon, margin laba & kebijakan PIN Otorisasi.',
-    privacyScopeLabel: 'Khusus Owner & Supervisor / Manajer',
+    label: { id: 'Supervisor & Manajemen', en: 'Supervisor & Management' },
+    shortLabel: { id: 'Manajemen', en: 'Management' },
+    subtitle: {
+      id: 'Audit void/diskon, margin & PIN',
+      en: 'Void/discount audit, margins & PIN policy',
+    },
+    privacyNote: {
+      id: 'Privat Khusus Owner & Supervisor',
+      en: 'Private to Owner & Supervisor only',
+    },
     icon: ShieldCheck,
-    activeIconBg: 'bg-indigo-500 text-white shadow-md shadow-indigo-500/35 ring-2 ring-indigo-400/50',
-    activeBorderLight: 'bg-indigo-50/90 border-indigo-300 text-slate-900',
-    activeBorderDark: 'bg-indigo-500/15 border-indigo-500/50 text-white',
-    activeDotColor: 'bg-indigo-400',
   },
 ];
 
-const DIRECT_CONTACTS: DirectContactMeta[] = [
+const QUICK_REACTIONS = ['👍', '❤️', '✅', '🔥', '🙏', '😂'];
+const COMPOSER_EMOJIS = ['👍', '❤️', '✅', '🔥', '🙏', '😂', '📦', '🧾', '📊', '🔒', '👏'];
+
+const QUICK_HELP_CHIPS: QuickHelpChip[] = [
   {
-    id: 'owner-01',
-    threadId: 'dm:owner-01',
-    name: 'Owner / SuperAdmin',
-    division: 'Manajemen Pusat',
-    roleLabel: 'OWNER',
-    initials: 'OW',
-    status: 'Online',
+    id: 'master',
+    label: { id: 'Kolom Master', en: 'Master Columns' },
+    query: {
+      id: 'Apa struktur kolom standar Master Data produk?',
+      en: 'What is the standard column structure for Master Data products?',
+    },
   },
   {
-    id: 'manager-01',
-    threadId: 'dm:manager-01',
-    name: 'Supervisor / Manajer Toko',
-    division: 'Operasional Toko',
-    roleLabel: 'MANAGER',
-    initials: 'SP',
-    status: 'Online',
+    id: 'sheets',
+    label: { id: '5 Tab Sheets', en: '5 Sheet Tabs' },
+    query: {
+      id: 'Jelaskan 5 tab Google Sheets dan Supabase Sync.',
+      en: 'Explain the 5 Google Sheets tabs and Supabase Sync.',
+    },
   },
   {
-    id: 'warehouse-01',
-    threadId: 'dm:warehouse-01',
-    name: 'Admin Gudang & Logistik',
-    division: 'Divisi Gudang & Logistik',
-    roleLabel: 'WAREHOUSE',
-    initials: 'GD',
-    status: 'Online',
+    id: 'pin',
+    label: { id: 'PIN & Privasi', en: 'PIN & Privacy' },
+    query: {
+      id: 'Bagaimana aturan PIN Supervisor dan Privasi Divisi?',
+      en: 'How do Supervisor PIN and Division Privacy rules work?',
+    },
   },
   {
-    id: 'purchasing-01',
-    threadId: 'dm:purchasing-01',
-    name: 'Staf Purchasing & PO',
-    division: 'Divisi Pembelian / PO',
-    roleLabel: 'PURCHASING',
-    initials: 'PO',
-    status: 'Siaga',
+    id: 'sop',
+    label: { id: 'SOP Divisi', en: 'Division SOP' },
+    query: {
+      id: 'Ringkas SOP cara kerja per divisi.',
+      en: 'Summarize the standard operating procedures per division.',
+    },
   },
   {
-    id: 'finance-01',
-    threadId: 'dm:finance-01',
-    name: 'Staf Finance & Akuntansi',
-    division: 'Divisi Keuangan & Akuntansi',
-    roleLabel: 'FINANCE',
-    initials: 'FN',
-    status: 'Online',
-  },
-  {
-    id: 'backoffice-01',
-    threadId: 'dm:backoffice-01',
-    name: 'Admin Back-Office & Master',
-    division: 'Administrasi Data',
-    roleLabel: 'BACK-OFFICE',
-    initials: 'BO',
-    status: 'Siaga',
+    id: 'thermal',
+    label: { id: 'Thermal & WA', en: 'Thermal & WA' },
+    query: {
+      id: 'Panduan struk thermal 58/80mm, label rak, dan WA Z-Report.',
+      en: 'Guide for 58/80mm thermal receipts, shelf labels, and WhatsApp Z-Report.',
+    },
   },
 ];
 
-const REACTION_EMOJIS = ['👍', '❤️', '✅', '🔥', '🙏', '😂', '⚠️'];
-const COMPOSER_EMOJIS = ['👍', '❤️', '✅', '🔥', '🙏', '😂', '⚠️', '📦', '🧾', '💼', '📊', '🔒', '🚀', '👏'];
-
-const QUICK_INFO_CHIPS: QuickInfoChip[] = [
-  {
-    id: 'master-columns',
-    label: 'Kolom Master Data',
-    query: 'Apa struktur kolom standar Master Data produk JacS?',
-  },
-  {
-    id: 'cloud-sheets',
-    label: '5 Tab Sheets & Supabase',
-    query: 'Jelaskan 5 tab Google Sheets dan tabel Supabase Cloud Sync.',
-  },
-  {
-    id: 'rbac-pin',
-    label: 'PIN Supervisor & Privasi',
-    query: 'Bagaimana aturan PIN Supervisor, Privasi Divisi, dan hak akses RBAC?',
-  },
-  {
-    id: 'sop-divisi',
-    label: 'SOP per Divisi',
-    query: 'Ringkas SOP cara kerja per divisi operasional toko.',
-  },
-  {
-    id: 'autoconnect-publish',
-    label: 'Magic Link & Publish',
-    query: 'Cara pakai Magic Link Auto-Connect dan Publish ke GitHub/Vercel?',
-  },
-  {
-    id: 'thermal-wa',
-    label: 'Thermal 58/80mm & WA',
-    query: 'Panduan cetak struk thermal, label rak, dan struk WhatsApp + Z-Report.',
-  },
-];
-
-function buildInfoAssistantAnswer(rawQuery: string, storeName: string): string {
+function buildQuickHelpReply(rawQuery: string, storeName: string, isEn: boolean): string {
   const q = rawQuery.toLowerCase();
 
   if (
     q.includes('kolom') ||
+    q.includes('column') ||
     q.includes('master') ||
     q.includes('barcode') ||
-    q.includes('nocat') ||
-    q.includes('import') ||
-    q.includes('excel') ||
-    q.includes('csv')
+    q.includes('excel')
   ) {
-    return [
-      'Struktur Kolom Standar Master Data (Impor CSV/Excel):',
-      'No urut / barcode / ID / CAT / NOCAT / nama Product / VARIANT / SATUAN / UNIT-JUMLAH / HARGA / BRAND / MANUFACTURE / SUPLIER',
-      '',
-      'Catatan Operasional:',
-      '• Gunakan tombol Unduh Template atau AI Smart Mapper di modul Master Data untuk memetakan kolom otomatis.',
-      '• Satuan mendukung PCS, DOZ, RENCENG, PACK, hingga KARTON beserta konversi stok.',
-      '• Kolom HPP & Margin dilindungi RBAC (tersembunyi untuk Kasir dan dapat dibatasi di Gudang).',
-    ].join('\n');
+    return isEn
+      ? [
+          'Standard Master Data Columns:',
+          'No / barcode / ID / CAT / NOCAT / Product Name / VARIANT / UNIT / UNIT-QTY / PRICE / BRAND / MANUFACTURE / SUPPLIER',
+          '• Use Download Template or AI Smart Mapper in Master Data.',
+        ].join('\n')
+      : [
+          'Kolom Standar Master Data:',
+          'No urut / barcode / ID / CAT / NOCAT / nama Product / VARIANT / SATUAN / UNIT-JUMLAH / HARGA / BRAND / MANUFACTURE / SUPLIER',
+          '• Gunakan Unduh Template atau AI Smart Mapper di Master Data.',
+        ].join('\n');
   }
 
-  if (
-    q.includes('sheet') ||
-    q.includes('supabase') ||
-    q.includes('gas') ||
-    q.includes('5 tab') ||
-    q.includes('snapshot') ||
-    q.includes('spreadsheet')
-  ) {
-    return [
-      'Integrasi Cloud Dual-Backend (Supabase + Google Apps Script):',
-      '• Tabel Supabase: jacs_erp_snapshots (menyimpan snapshot lengkap termasuk produk, transaksi, keuangan, jurnal, profil usaha, & chat internal tim).',
-      '• 5 Tab Otomatis Google Sheets (Code.gs siap tempel di SuperAdmin):',
-      '  1) SNAPSHOT_SYSTEM — metadata sinkronisasi & payload pemulihan',
-      '  2) MASTER_PRODUK — katalog produk, barcode, stok, & harga',
-      '  3) TRANSAKSI_POS — riwayat nota penjualan & metode bayar',
-      '  4) ARUS_KEUANGAN — pemasukan, pengeluaran, & kas',
-      '  5) JURNAL_AKUNTANSI — pencatatan debit/kredit otomatis',
-      '• Gunakan tombol "Uji Koneksi & Sync Sekarang" untuk Push Sync, atau "Tarik Data dari Cloud (Pull Sync)" di perangkat baru.',
-    ].join('\n');
+  if (q.includes('sheet') || q.includes('supabase') || q.includes('sync') || q.includes('cloud')) {
+    return isEn
+      ? [
+          '5 Google Sheets Tabs & Supabase Sync:',
+          '1) SNAPSHOT_SYSTEM · 2) MASTER_PRODUK · 3) TRANSAKSI_POS · 4) ARUS_KEUANGAN · 5) JURNAL_AKUNTANSI',
+          '• Supabase table: jacs_erp_snapshots (auto-syncs team chat & operational snapshots).',
+        ].join('\n')
+      : [
+          '5 Tab Google Sheets & Supabase:',
+          '1) SNAPSHOT_SYSTEM · 2) MASTER_PRODUK · 3) TRANSAKSI_POS · 4) ARUS_KEUANGAN · 5) JURNAL_AKUNTANSI',
+          '• Tabel Supabase: jacs_erp_snapshots (otomatis menyimpan chat tim & data operasional).',
+        ].join('\n');
   }
 
   if (
     q.includes('pin') ||
-    q.includes('rbac') ||
     q.includes('privasi') ||
-    q.includes('akses') ||
-    q.includes('otorisasi') ||
-    q.includes('void') ||
-    q.includes('kasir')
+    q.includes('privacy') ||
+    q.includes('rbac') ||
+    q.includes('kasir') ||
+    q.includes('cashier')
   ) {
-    return [
-      'Aturan RBAC 4 Tingkat, Privasi Chat Divisi & PIN Supervisor:',
-      '• OWNER (SuperAdmin): Akses penuh seluruh modul, semua ruang Privasi Divisi, HPP/margin, konfigurasi Cloud, & PIN.',
-      '• MANAGER (Supervisor): Operasional toko, laporan omzet, approval retur/void, serta akses pengawasan ruang Privasi Divisi.',
-      '• WAREHOUSE (Gudang/Purchasing): Akses ruang Chat Umum + ruang Privat Divisi Gudang & Pembelian (terkunci dari ruang Privat Keuangan & Manajemen).',
-      '• CASHIER (Kasir POS): Fokus penuh pada layar POS; Chat Internal PC/Laptop disembunyikan & diblokir penuh.',
-      '',
-      'Aksi Kasir Wajib PIN Supervisor (default 123456 — dapat diubah Owner di SuperAdmin):',
-      '• Void / Batalkan transaksi, Hapus item dari keranjang, Diskon manual, & Buka laci kas (Open Drawer).',
-    ].join('\n');
-  }
-
-  if (
-    q.includes('magic') ||
-    q.includes('autoconnect') ||
-    q.includes('publish') ||
-    q.includes('github') ||
-    q.includes('vercel') ||
-    q.includes('deploy')
-  ) {
-    return [
-      'Alur Auto-Connect Magic Link & Publish Produksi:',
-      '• Magic Link Toko: Buka SuperAdmin -> Integrasi Cloud -> klik "Salin Magic Link Auto-Connect Toko" (?jacs_autoconnect=...).',
-      '• Saat tautan dibuka di PC/Laptop baru, sistem otomatis mendekode kredensial Supabase/GAS & menarik data toko tanpa input manual.',
-      '• Env Deployment: Mendukung VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, dan VITE_GAS_WEBHOOK_URL.',
-      '• Publish Produksi: Sinkronkan pembaruan ke GitHub (jacksmile1288-cmd/jacs-retailos-erp-v02) lalu deploy otomatis di Vercel dengan pengembang tunggal Jacs Enterprise.',
-    ].join('\n');
+    return isEn
+      ? [
+          'Privacy & Supervisor PIN Rules:',
+          '• Division Private Chats are isolated (only authorized division members + Owner/Supervisor).',
+          '• POS Cashiers are excluded from Team Chat to keep checkout fast and focused.',
+          '• Void, item removal, manual discounts & cash drawer open require Supervisor PIN (default 123456).',
+        ].join('\n')
+      : [
+          'Aturan Privasi & PIN Supervisor:',
+          '• Chat Pribadi per Divisi terisolasi (hanya divisi terkait + Owner/Supervisor).',
+          '• Kasir POS dikecualikan dari Chat Tim agar transaksi tetap fokus.',
+          '• Void, hapus item, diskon manual & buka laci wajib PIN Supervisor (default 123456).',
+        ].join('\n');
   }
 
   if (
     q.includes('thermal') ||
     q.includes('struk') ||
-    q.includes('58') ||
-    q.includes('80') ||
-    q.includes('label') ||
-    q.includes('whatsapp') ||
+    q.includes('receipt') ||
     q.includes('wa') ||
-    q.includes('z-report')
+    q.includes('whatsapp') ||
+    q.includes('label')
   ) {
-    return [
-      `Panduan Cetak Thermal, Label Rak & WhatsApp (${storeName}):`,
-      '• Struk Thermal Presisi: Pilih ukuran kertas 58mm (32 karakter/baris) atau 80mm (48 karakter/baris) serta toggle Auto-Print di POS atau SuperAdmin.',
-      '• Cetak Label Rak & Barcode: Tersedia 3 ukuran presisi (60x35mm, 70x40mm, 40x25mm) di modul Master Data / Inventory.',
-      '• Struk Digital WhatsApp: Nomor 08xx otomatis dinormalisasi ke 628xx dan membuka format nota rapi siap kirim ke pelanggan.',
-      '• Rekap Tutup Shift (Z-Report): Kirim laporan omzet, tunai fisik, selisih kas, & ringkasan metode bayar langsung ke nomor WhatsApp Owner.',
-    ].join('\n');
+    return isEn
+      ? [
+          `Thermal Receipts, Labels & WhatsApp (${storeName}):`,
+          '• Thermal Receipts: 58mm (32 chars) & 80mm (48 chars) + Auto-Print.',
+          '• Shelf Labels: 60x35mm, 70x40mm, 40x25mm.',
+          '• Customer Digital WhatsApp Receipt & Owner Z-Report WhatsApp are active.',
+        ].join('\n')
+      : [
+          `Struk Thermal, Label & WA (${storeName}):`,
+          '• Struk Thermal: 58mm (32 char) & 80mm (48 char) + Auto-Print.',
+          '• Label Rak: 60x35mm, 70x40mm, 40x25mm.',
+          '• Struk Digital WA pelanggan & Z-Report WA Owner aktif otomatis.',
+        ].join('\n');
   }
 
-  if (q.includes('sop') || q.includes('divisi') || q.includes('alur') || q.includes('kerja')) {
-    return [
-      'Ringkasan SOP Standar per Divisi (Akses lengkap di tombol SOP atas / Exc Manager -> SOP Divisi):',
-      '• Kasir POS: Buka shift -> scan barcode -> terima bayar -> eskalasi PIN untuk void/diskon -> struk thermal/WA -> tutup shift Z-Report.',
-      '• Gudang & Logistik: Cek surat jalan & ED -> input penerimaan PO -> cetak label rak -> opname stok rutin.',
-      '• Purchasing: Monitor stok minimum -> terbitkan PO -> cocokkan faktur & jatuh tempo.',
-      '• Finance & Akuntansi: Rekonsiliasi Z-Report -> cek arus kas & jurnal -> pantau utang/piutang.',
-      '• Supervisor & Owner: Audit void/diskon -> review performa di Executive -> pastikan Cloud Sync hijau.',
-    ].join('\n');
+  if (q.includes('sop') || q.includes('divisi') || q.includes('division') || q.includes('kerja')) {
+    return isEn
+      ? [
+          'Division SOP Summary:',
+          '• Warehouse: Check expiry, process GRN, print shelf labels, stock opname.',
+          '• Purchasing: Monitor low stock thresholds & issue supplier POs.',
+          '• Finance: Reconcile Z-Reports, cashflow & accounting journals.',
+          '• Management: Audit voids/discounts & monitor Cloud Sync health.',
+        ].join('\n')
+      : [
+          'Ringkas SOP Divisi:',
+          '• Gudang: Cek ED, input PO masuk, cetak label rak, opname.',
+          '• Pembelian: Pantau stok minimum & terbitkan PO.',
+          '• Keuangan: Rekonsiliasi Z-Report, kas & jurnal.',
+          '• Manajemen: Audit void/diskon & pantau Cloud Sync.',
+        ].join('\n');
   }
 
-  return [
-    `Asisten Info Internal JacS (${storeName} · Jacs Enterprise):`,
-    'Saya siap membantu referensi cepat operasional back-office. Coba tanyakan atau klik chip cepat di atas mengenai:',
-    '• "Kolom Master Data" — format standar impor produk & barcode',
-    '• "5 Tab Sheets & Supabase" — sinkronisasi dual-backend',
-    '• "PIN Supervisor & Privasi" — hak akses 4 tingkat & ruang privat divisi',
-    '• "SOP per Divisi" — panduan kerja Kasir, Gudang, Purchasing, Finance, Manajemen',
-    '• "Magic Link & Publish" — onboarding perangkat baru & GitHub/Vercel',
-    '• "Thermal 58/80mm & WA" — cetak struk, label rak, & Z-Report WhatsApp',
-  ].join('\n');
+  return isEn
+    ? [
+        `JacS Quick Help (${storeName}):`,
+        'Click any topic chip above or type a question about Master Columns, 5 Sheet Tabs, PIN & Privacy, Division SOP, or Thermal & WA.',
+      ].join('\n')
+    : [
+        `Bantuan Cepat JacS (${storeName}):`,
+        'Klik salah satu tombol topik di atas atau ketik pertanyaan soal Kolom Master, 5 Tab Sheets, PIN & Privasi, SOP Divisi, atau Thermal & WA.',
+      ].join('\n');
 }
 
-function formatMessageTime(iso: string): string {
+function formatTimeShort(iso: string, isEn: boolean): string {
   try {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleTimeString(isEn ? 'en-US' : 'id-ID', { hour: '2-digit', minute: '2-digit' });
   } catch {
     return '';
   }
 }
 
-export const InternalTeamChatModule: React.FC = () => {
+export const InternalTeamChatModule: React.FC<InternalTeamChatModuleProps> = ({
+  compactFloating = false,
+  onMinimize,
+}) => {
   const {
     theme,
+    language,
     currentUser,
     isSuperAdminAuthenticated,
     setActiveNav,
@@ -371,29 +302,26 @@ export const InternalTeamChatModule: React.FC = () => {
     sendInternalChatMessage,
     toggleInternalChatReaction,
     markInternalChatThreadRead,
+    callAllNonCashierToGeneralChat,
   } = useApp();
 
   const isLight = theme === 'light';
+  const lang = normalizeAppLanguage(language);
+  const isEn = lang === 'en';
   const activeRbacRole: RbacRole = resolveRbacRole(currentUser, isSuperAdminAuthenticated);
   const canUseChat = canAccessInternalTeamChat(activeRbacRole);
 
-  const [activeMode, setActiveMode] = useState<InternalChatMode>('DIVISION');
-  const [selectedDivisionKey, setSelectedDivisionKey] = useState<InternalChatDivisionKey>(() => {
-    if (activeRbacRole === 'OWNER' || activeRbacRole === 'MANAGER') return 'MANAGEMENT';
-    return 'WAREHOUSE';
-  });
-  const [selectedContactId, setSelectedContactId] = useState<string>('warehouse-01');
-  const [draftText, setDraftText] = useState<string>('');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [replyingTo, setReplyingTo] = useState<InternalChatReplyRef | null>(null);
-  const [openReactionPickerForId, setOpenReactionPickerForId] = useState<string | null>(null);
-  const [isComposerEmojiOpen, setIsComposerEmojiOpen] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<SimpleChatTab>('UMUM');
+  const [openedPrivateDivision, setOpenedPrivateDivision] =
+    useState<InternalChatDivisionKey | null>(null);
+  const [draftText, setDraftText] = useState('');
+  const [openReactionForId, setOpenReactionForId] = useState<string | null>(null);
+  const [isEmojiTrayOpen, setIsEmojiTrayOpen] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const storeName =
-    businessProfile?.companyName || businessProfile?.name || 'INDONESIA MIDI';
+  const storeName = businessProfile?.companyName || businessProfile?.name || 'INDONESIA MIDI';
 
   const currentActorKey = useMemo(() => {
     if (currentUser?.id) return `user:${currentUser.id}`;
@@ -402,35 +330,28 @@ export const InternalTeamChatModule: React.FC = () => {
 
   const currentActorName = currentUser?.name || RBAC_ROLE_META[activeRbacRole].label;
   const currentActorDivision = useMemo(() => {
-    if (activeRbacRole === 'OWNER') return 'Owner / Manajemen Pusat';
-    if (activeRbacRole === 'MANAGER') return 'Supervisor / Manajer Toko';
-    if (activeRbacRole === 'WAREHOUSE') return 'Divisi Gudang & Purchasing';
+    if (activeRbacRole === 'OWNER') return isEn ? 'Owner / Management' : 'Owner / Manajemen';
+    if (activeRbacRole === 'MANAGER') return isEn ? 'Supervisor / Management' : 'Supervisor / Manajemen';
+    if (activeRbacRole === 'WAREHOUSE') return isEn ? 'Warehouse & Purchasing' : 'Gudang & Pembelian';
     return 'Back-Office';
-  }, [activeRbacRole]);
+  }, [activeRbacRole, isEn]);
 
-  const activeDivisionMeta = useMemo(
-    () =>
-      PRIVATE_DIVISION_ROOMS.find((d) => d.key === selectedDivisionKey) ||
-      PRIVATE_DIVISION_ROOMS[0],
-    [selectedDivisionKey]
-  );
+  const activeDivisionOption = useMemo(() => {
+    if (!openedPrivateDivision) return null;
+    return PRIVATE_DIVISIONS.find((d) => d.key === openedPrivateDivision) || null;
+  }, [openedPrivateDivision]);
 
-  const activeContactMeta = useMemo(
-    () => DIRECT_CONTACTS.find((c) => c.id === selectedContactId) || DIRECT_CONTACTS[0],
-    [selectedContactId]
-  );
-
-  const isSelectedDivisionAuthorized = useMemo(() => {
-    if (activeMode !== 'DIVISION') return true;
-    return canAccessPrivateChatDivision(activeDivisionMeta.key, activeRbacRole, currentUser);
-  }, [activeMode, activeDivisionMeta.key, activeRbacRole, currentUser]);
+  const isCurrentPrivateAuthorized = useMemo(() => {
+    if (activeTab !== 'PRIBADI' || !activeDivisionOption) return true;
+    return canAccessPrivateChatDivision(activeDivisionOption.key, activeRbacRole, currentUser);
+  }, [activeTab, activeDivisionOption, activeRbacRole, currentUser]);
 
   const activeThreadId = useMemo(() => {
-    if (activeMode === 'PUBLIC') return PUBLIC_GENERAL_CHANNEL.id;
-    if (activeMode === 'DIVISION') return activeDivisionMeta.threadId;
-    if (activeMode === 'DIRECT') return `dm:${selectedContactId}`;
-    return 'info-assistant';
-  }, [activeMode, activeDivisionMeta.threadId, selectedContactId]);
+    if (activeTab === 'UMUM') return GENERAL_THREAD_ID;
+    if (activeTab === 'BANTUAN') return 'info-assistant';
+    if (activeDivisionOption) return activeDivisionOption.threadId;
+    return null;
+  }, [activeTab, activeDivisionOption]);
 
   const authorizedMessages = useMemo(() => {
     return internalChatMessages.filter((msg) => {
@@ -445,899 +366,609 @@ export const InternalTeamChatModule: React.FC = () => {
   }, [internalChatMessages, activeRbacRole, currentUser]);
 
   const threadMessages = useMemo(() => {
-    if (!isSelectedDivisionAuthorized) return [];
+    if (!activeThreadId || !isCurrentPrivateAuthorized) return [];
     return authorizedMessages
       .filter((m) => m.threadId === activeThreadId)
       .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-  }, [authorizedMessages, activeThreadId, isSelectedDivisionAuthorized]);
-
-  const filteredMessages = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return threadMessages;
-    return threadMessages.filter(
-      (m) =>
-        m.content.toLowerCase().includes(q) ||
-        m.senderName.toLowerCase().includes(q) ||
-        m.senderDivision.toLowerCase().includes(q)
-    );
-  }, [threadMessages, searchQuery]);
+  }, [authorizedMessages, activeThreadId, isCurrentPrivateAuthorized]);
 
   const unreadByThread = useMemo(() => {
-    const counts: Record<string, number> = {};
+    const map: Record<string, number> = {};
     for (const msg of authorizedMessages) {
       if (msg.senderId === currentActorKey) continue;
       const readBy = Array.isArray(msg.readBy) ? msg.readBy : [];
       if (!readBy.includes(currentActorKey)) {
-        counts[msg.threadId] = (counts[msg.threadId] || 0) + 1;
+        map[msg.threadId] = (map[msg.threadId] || 0) + 1;
       }
     }
-    return counts;
+    return map;
   }, [authorizedMessages, currentActorKey]);
 
-  const unreadByMode = useMemo(() => {
-    const totals: Record<InternalChatMode, number> = {
-      PUBLIC: 0,
-      DIVISION: 0,
-      DIRECT: 0,
-      INFO: 0,
-    };
-    for (const msg of authorizedMessages) {
-      if (msg.senderId === currentActorKey) continue;
-      const readBy = Array.isArray(msg.readBy) ? msg.readBy : [];
-      if (!readBy.includes(currentActorKey)) {
-        totals[msg.mode] = (totals[msg.mode] || 0) + 1;
-      }
-    }
-    return totals;
-  }, [authorizedMessages, currentActorKey]);
+  const unreadUmum = unreadByThread[GENERAL_THREAD_ID] || 0;
+  const unreadPribadi = useMemo(() => {
+    return PRIVATE_DIVISIONS.reduce((sum, div) => {
+      if (!canAccessPrivateChatDivision(div.key, activeRbacRole, currentUser)) return sum;
+      return sum + (unreadByThread[div.threadId] || 0);
+    }, 0);
+  }, [unreadByThread, activeRbacRole, currentUser]);
 
-  // Sinkronkan status ruang / divisi yang sedang terbuka ke AppContext untuk FAB pojok kanan bawah
+  // Sinkronkan ruang aktif ke AppContext agar tombol melayang kanan bawah tahu status aktif/divisi
   useEffect(() => {
     if (!canUseChat) {
       setActiveInternalChatRoom(null);
       return;
     }
 
-    if (activeMode === 'PUBLIC') {
+    if (activeTab === 'UMUM') {
       setActiveInternalChatRoom({
         mode: 'PUBLIC',
-        threadId: PUBLIC_GENERAL_CHANNEL.id,
-        label: PUBLIC_GENERAL_CHANNEL.label,
-        shortLabel: PUBLIC_GENERAL_CHANNEL.shortLabel,
+        threadId: GENERAL_THREAD_ID,
+        label: isEn ? 'General Chat' : 'Chat Umum',
+        shortLabel: isEn ? 'General Chat' : 'Chat Umum',
         isPrivateDivision: false,
         openedAt: new Date().toISOString(),
       });
-    } else if (activeMode === 'DIVISION') {
-      if (!isSelectedDivisionAuthorized) {
-        setActiveInternalChatRoom(null);
-        return;
-      }
+    } else if (activeTab === 'PRIBADI' && activeDivisionOption && isCurrentPrivateAuthorized) {
       setActiveInternalChatRoom({
         mode: 'DIVISION',
-        threadId: activeDivisionMeta.threadId,
-        label: activeDivisionMeta.label,
-        shortLabel: activeDivisionMeta.shortLabel,
-        divisionKey: activeDivisionMeta.key,
+        threadId: activeDivisionOption.threadId,
+        label: activeDivisionOption.label[lang],
+        shortLabel: activeDivisionOption.shortLabel[lang],
+        divisionKey: activeDivisionOption.key,
         isPrivateDivision: true,
         openedAt: new Date().toISOString(),
       });
-    } else if (activeMode === 'DIRECT') {
+    } else if (activeTab === 'BANTUAN') {
       setActiveInternalChatRoom({
-        mode: 'DIRECT',
-        threadId: activeContactMeta.threadId,
-        label: activeContactMeta.name,
-        shortLabel: activeContactMeta.name.split('/')[0].trim(),
+        mode: 'INFO',
+        threadId: 'info-assistant',
+        label: isEn ? 'Help' : 'Bantuan',
+        shortLabel: isEn ? 'Help' : 'Bantuan',
         isPrivateDivision: false,
         openedAt: new Date().toISOString(),
       });
     } else {
-      setActiveInternalChatRoom({
-        mode: 'INFO',
-        threadId: 'info-assistant',
-        label: 'Info & Panduan JacS',
-        shortLabel: 'Info Cepat',
-        isPrivateDivision: false,
-        openedAt: new Date().toISOString(),
-      });
+      setActiveInternalChatRoom(null);
     }
   }, [
     canUseChat,
-    activeMode,
-    activeDivisionMeta,
-    activeContactMeta,
-    isSelectedDivisionAuthorized,
+    activeTab,
+    activeDivisionOption,
+    isCurrentPrivateAuthorized,
     setActiveInternalChatRoom,
+    isEn,
+    lang,
   ]);
 
   useEffect(() => {
-    if (!canUseChat || !isSelectedDivisionAuthorized) return;
+    if (!canUseChat || !activeThreadId || !isCurrentPrivateAuthorized) return;
     markInternalChatThreadRead(activeThreadId, currentActorKey);
   }, [
-    activeThreadId,
-    currentActorKey,
     canUseChat,
-    isSelectedDivisionAuthorized,
+    activeThreadId,
+    isCurrentPrivateAuthorized,
+    currentActorKey,
     markInternalChatThreadRead,
     threadMessages.length,
   ]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeThreadId, filteredMessages.length]);
+  }, [activeThreadId, threadMessages.length]);
 
   if (!canUseChat) {
     return (
-      <div className="min-h-[70vh] flex items-center justify-center p-6">
+      <div className="min-h-[65vh] flex items-center justify-center p-6">
         <div
-          className={`max-w-lg w-full p-7 rounded-2xl border text-center space-y-4 ${
+          className={`max-w-md w-full p-6 rounded-2xl border text-center space-y-3 ${
             isLight
               ? 'bg-white border-rose-300 text-slate-900'
               : 'bg-slate-900 border-rose-500/40 text-slate-100'
           }`}
         >
-          <div className="w-12 h-12 mx-auto rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-500 flex items-center justify-center">
-            <ShieldAlert className="w-6 h-6" />
+          <div className="w-11 h-11 mx-auto rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-500 flex items-center justify-center">
+            <ShieldAlert className="w-5 h-5" />
           </div>
-          <div className="space-y-2">
-            <p className="text-[11px] font-mono font-semibold uppercase tracking-wider text-rose-500">
-              RBAC · PERAN AKTIF: {activeRbacRole}
-            </p>
-            <h2 className="text-base sm:text-lg font-bold tracking-tight text-rose-500">
-              {TEAM_CHAT_ACCESS_DENIED_HEADLINE}
-            </h2>
-            <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-              Terminal Kasir POS dikecualikan dari Chat Internal agar proses scan barcode dan pembayaran pelanggan tetap cepat serta bebas distraksi.
-            </p>
-          </div>
-          <div className="pt-1 flex justify-center">
-            <button
-              type="button"
-              onClick={() => setActiveNav('pos')}
-              className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Kembali ke Layar Kasir POS</span>
-            </button>
-          </div>
+          <h2 className="text-sm font-bold text-rose-500">
+            {isEn
+              ? 'Access Denied — Team Chat is restricted to Back-Office divisions'
+              : TEAM_CHAT_ACCESS_DENIED_HEADLINE}
+          </h2>
+          <p className={`text-xs ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+            {isEn
+              ? 'POS Cashier role is excluded from Team Chat to keep checkout fast and distraction-free.'
+              : 'Peran Kasir POS dikecualikan dari Chat Tim agar transaksi kasir tetap cepat.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => setActiveNav('pos')}
+            className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{isEn ? 'Back to POS Cashier' : 'Kembali ke Kasir POS'}</span>
+          </button>
         </div>
       </div>
     );
   }
 
-  const ActiveDivisionIcon = activeDivisionMeta.icon;
+  const handleCallAll = () => {
+    callAllNonCashierToGeneralChat({
+      senderId: currentActorKey,
+      senderName: currentActorName,
+      senderRole: activeRbacRole,
+      senderDivision: currentActorDivision,
+    });
+    setActiveTab('UMUM');
+    setOpenedPrivateDivision(null);
+    setOpenReactionForId(null);
+    setIsEmojiTrayOpen(false);
+  };
 
-  const activeHeaderTitle =
-    activeMode === 'PUBLIC'
-      ? PUBLIC_GENERAL_CHANNEL.label
-      : activeMode === 'DIVISION'
-      ? activeDivisionMeta.label
-      : activeMode === 'DIRECT'
-      ? activeContactMeta.name
-      : 'Chat Membantu Informasi (Panduan Cepat)';
-
-  const activeHeaderSubtitle =
-    activeMode === 'PUBLIC'
-      ? PUBLIC_GENERAL_CHANNEL.description
-      : activeMode === 'DIVISION'
-      ? activeDivisionMeta.privacyScopeLabel
-      : activeMode === 'DIRECT'
-      ? `${activeContactMeta.division} · ${activeContactMeta.roleLabel} · ${activeContactMeta.status}`
-      : `Referensi SOP, Master Data, Cloud Sync & RBAC · ${storeName}`;
-
-  const handleSendMessage = (overrideText?: string) => {
-    if (!isSelectedDivisionAuthorized) return;
+  const handleSend = (overrideText?: string) => {
+    if (!activeThreadId || !isCurrentPrivateAuthorized) return;
     const text = (overrideText ?? draftText).trim();
     if (!text) return;
 
-    const sentMsg = sendInternalChatMessage({
-      mode: activeMode,
+    const mode =
+      activeTab === 'UMUM' ? 'PUBLIC' : activeTab === 'PRIBADI' ? 'DIVISION' : 'INFO';
+
+    sendInternalChatMessage({
+      mode,
       threadId: activeThreadId,
-      divisionKey: activeMode === 'DIVISION' ? activeDivisionMeta.key : undefined,
-      isPrivateDivision: activeMode === 'DIVISION',
+      divisionKey:
+        activeTab === 'PRIBADI' && activeDivisionOption ? activeDivisionOption.key : undefined,
+      isPrivateDivision: activeTab === 'PRIBADI',
       senderId: currentActorKey,
       senderName: currentActorName,
       senderRole: activeRbacRole,
       senderDivision: currentActorDivision,
       content: text,
-      replyTo: replyingTo || undefined,
       readBy: [currentActorKey],
     });
 
     setDraftText('');
-    setReplyingTo(null);
-    setIsComposerEmojiOpen(false);
-    setOpenReactionPickerForId(null);
+    setIsEmojiTrayOpen(false);
+    setOpenReactionForId(null);
 
-    if (activeMode === 'INFO') {
-      const answer = buildInfoAssistantAnswer(text, storeName);
+    if (activeTab === 'BANTUAN') {
       sendInternalChatMessage({
         mode: 'INFO',
         threadId: 'info-assistant',
         senderId: 'jacs-info-bot',
-        senderName: 'Asisten Info Internal JacS',
+        senderName: isEn ? 'JacS Help' : 'Bantuan JacS',
         senderRole: 'SYSTEM',
-        senderDivision: 'Pusat Bantuan Jacs Enterprise',
+        senderDivision: isEn ? 'Help Center' : 'Pusat Bantuan',
         isInfoBot: true,
-        content: answer,
-        replyTo: {
-          messageId: sentMsg.id,
-          senderName: sentMsg.senderName,
-          senderDivision: sentMsg.senderDivision,
-          snippet: text.slice(0, 90),
-        },
+        content: buildQuickHelpReply(text, storeName, isEn),
         readBy: [currentActorKey],
       });
     }
   };
 
-  const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSendMessage();
+  const handleInsertEmoji = (emoji: string) => {
+    setDraftText((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${emoji} `);
+    inputRef.current?.focus();
+  };
+
+  const handleClosePanel = () => {
+    setActiveInternalChatRoom(null);
+    setOpenReactionForId(null);
+    setIsEmojiTrayOpen(false);
+    if (onMinimize) {
+      onMinimize();
+    } else {
+      setActiveNav('executive');
     }
   };
 
-  const handleStartReply = (msg: InternalChatMessage) => {
-    if (!isSelectedDivisionAuthorized) return;
-    setReplyingTo({
-      messageId: msg.id,
-      senderName: msg.senderName,
-      senderDivision: msg.senderDivision,
-      snippet: msg.content.replace(/\s+/g, ' ').slice(0, 100),
-    });
-    setOpenReactionPickerForId(null);
-    composerInputRef.current?.focus();
-  };
+  const totalUnreadCount = unreadUmum + unreadPribadi;
 
-  const handleInsertComposerEmoji = (emoji: string) => {
-    setDraftText((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${emoji} `);
-    composerInputRef.current?.focus();
-  };
+  const isRoomActiveGreen =
+    activeTab === 'UMUM' ||
+    activeTab === 'BANTUAN' ||
+    (activeTab === 'PRIBADI' && Boolean(activeDivisionOption) && isCurrentPrivateAuthorized);
 
-  const surfaceShell = isLight
+  const hasHeaderActivity = isRoomActiveGreen || totalUnreadCount > 0;
+
+  const containerSizeClass = compactFloating
+    ? 'w-[356px] sm:w-[372px] max-w-[calc(100vw-1.5rem)] h-[510px] max-h-[calc(100vh-7.5rem)] shadow-2xl'
+    : 'w-full max-w-[380px] mx-auto h-[540px] shadow-xl';
+
+  const shellTone = isLight
     ? 'bg-white border-slate-200 text-slate-900'
-    : 'bg-[#11161f] border-slate-800 text-slate-100';
-
-  const sidebarSurface = isLight
-    ? 'bg-slate-50/80 border-slate-200'
-    : 'bg-[#0c1118] border-slate-800';
+    : 'bg-[#111722] border-slate-700/80 text-slate-100';
 
   const mutedText = isLight ? 'text-slate-500' : 'text-slate-400';
 
+  const activeStatusLine =
+    activeTab === 'UMUM'
+      ? isEn
+        ? 'Active · General Chat'
+        : 'Aktif · Chat Umum'
+      : activeTab === 'BANTUAN'
+      ? isEn
+        ? 'Active · Help'
+        : 'Aktif · Bantuan'
+      : activeDivisionOption
+      ? isCurrentPrivateAuthorized
+        ? `${isEn ? 'Active' : 'Aktif'} · ${activeDivisionOption.shortLabel[lang]}`
+        : isEn
+        ? 'Inactive · Locked'
+        : 'Tidak Aktif · Terkunci'
+      : isEn
+      ? 'Select Division'
+      : 'Pilih Divisi';
+
   return (
-    <div className="max-w-[1520px] mx-auto">
-      <div
-        className={`rounded-2xl border overflow-hidden flex flex-col lg:flex-row h-[calc(100vh-7.5rem)] min-h-[560px] ${surfaceShell}`}
+    <div
+      id="panel-floating-team-chat"
+      className={`rounded-2xl border overflow-hidden flex flex-col ${containerSizeClass} ${shellTone}`}
+    >
+      {/* Header Chat Ringkas + Tombol Keluar "X" di Kanan Atas */}
+      <header
+        className={`px-3.5 py-2.5 border-b flex items-center justify-between gap-2 shrink-0 ${
+          isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#0c111a] border-slate-800'
+        }`}
       >
-        {/* PANEL KIRI: 4 Mode (Chat Umum · Pilihan Divisi Privat · Chat Pribadi · Info Cepat) */}
-        <aside
-          className={`w-full lg:w-80 xl:w-[356px] border-b lg:border-b-0 lg:border-r flex flex-col shrink-0 ${sidebarSurface}`}
-        >
-          <div className={`px-4 py-3.5 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="relative w-9 h-9 rounded-xl bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/30 flex items-center justify-center shrink-0">
-                  <MessageSquare className="w-4 h-4" />
-                  <span
-                    className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950"
-                    title="Chat Internal Aktif"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <h1 className="text-sm font-bold tracking-tight truncate">Chat Internal Tim</h1>
-                  <p className={`text-[11px] truncate ${mutedText}`}>
-                    PC/Laptop · Non-Kasir · Jacs Enterprise
-                  </p>
-                </div>
-              </div>
-              <span
-                className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded border shrink-0 ${
-                  isLight
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                    : 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300'
-                }`}
-              >
-                {activeRbacRole}
-              </span>
-            </div>
-
-            {/* 4 Tab Mode Komunikasi & Privasi */}
-            <div
-              className={`mt-3 grid grid-cols-2 gap-1 p-1 rounded-xl border ${
-                isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-900/90 border-slate-800'
-              }`}
-            >
-              {(
-                [
-                  { id: 'PUBLIC', label: 'Chat Umum', icon: Globe, unread: unreadByMode.PUBLIC },
-                  { id: 'DIVISION', label: 'Pilihan Divisi', icon: Lock, unread: unreadByMode.DIVISION },
-                  { id: 'DIRECT', label: 'Chat Pribadi', icon: UserCheck, unread: unreadByMode.DIRECT },
-                  { id: 'INFO', label: 'Bantu Info', icon: BookOpen, unread: unreadByMode.INFO },
-                ] as const
-              ).map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeMode === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveMode(tab.id);
-                      setSearchQuery('');
-                      setReplyingTo(null);
-                      setOpenReactionPickerForId(null);
-                    }}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-semibold flex items-center justify-between gap-1 transition-colors cursor-pointer ${
-                      isActive
-                        ? isLight
-                          ? 'bg-white text-slate-900 border border-cyan-300 shadow-xs'
-                          : 'bg-cyan-500 text-slate-950 shadow-sm shadow-cyan-500/25'
-                        : isLight
-                        ? 'text-slate-600 hover:text-slate-900'
-                        : 'text-slate-400 hover:text-slate-100'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <Icon className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{tab.label}</span>
-                    </span>
-                    {tab.unread > 0 ? (
-                      <span
-                        className={`text-[10px] font-mono font-bold px-1.5 rounded-full leading-4 shrink-0 ${
-                          isActive && !isLight
-                            ? 'bg-slate-950 text-cyan-300'
-                            : 'bg-cyan-500 text-slate-950'
-                        }`}
-                      >
-                        {tab.unread}
-                      </span>
-                    ) : isActive ? (
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          isLight ? 'bg-emerald-500' : 'bg-slate-950'
-                        }`}
-                      />
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Daftar Ruang per Mode */}
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-            {/* MODE 1: CHAT UMUM */}
-            {activeMode === 'PUBLIC' && (
-              <>
-                <p className={`px-2 pt-1 text-[10px] font-mono uppercase tracking-wider ${mutedText}`}>
-                  Ruang Bersama Seluruh Divisi PC/Laptop
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setReplyingTo(null);
-                  }}
-                  className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer ${
-                    isLight
-                      ? 'bg-cyan-50/90 border-cyan-300 text-slate-900'
-                      : 'bg-cyan-500/15 border-cyan-500/50 text-white'
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5">
-                    <div className="relative w-9 h-9 rounded-xl bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/35 ring-2 ring-cyan-400/50 flex items-center justify-center shrink-0">
-                      <Hash className="w-4 h-4" />
-                      <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-xs font-bold truncate">
-                          {PUBLIC_GENERAL_CHANNEL.label}
-                        </span>
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-500 text-[9.5px] font-mono font-bold shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                          AKTIF
-                        </span>
-                      </div>
-                      <p className={`mt-1 text-[11px] leading-snug ${mutedText}`}>
-                        {PUBLIC_GENERAL_CHANNEL.description}
-                      </p>
-                    </div>
-                  </div>
-                </button>
-
-                <div
-                  className={`mt-2 p-3 rounded-xl border text-[11px] space-y-1.5 ${
-                    isLight
-                      ? 'bg-white border-slate-200 text-slate-600'
-                      : 'bg-slate-900/70 border-slate-800 text-slate-400'
-                  }`}
-                >
-                  <div className="font-semibold text-xs flex items-center gap-1.5 text-cyan-500">
-                    <Users className="w-3.5 h-3.5" />
-                    <span>Butuh ruang khusus divisi privat?</span>
-                  </div>
-                  <p className="leading-relaxed">
-                    Pindah ke tab <strong>Pilihan Divisi</strong> untuk membuka ruang terisolasi Gudang, Pembelian/PO, Keuangan, atau Manajemen.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setActiveMode('DIVISION')}
-                    className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-500 font-semibold text-[11px] cursor-pointer"
-                  >
-                    <Lock className="w-3 h-3" />
-                    <span>Buka Pilihan Divisi Privat</span>
-                  </button>
-                </div>
-              </>
-            )}
-
-            {/* MODE 2: CHAT PILIHAN DIVISI (PRIVAT & TERISOLASI) */}
-            {activeMode === 'DIVISION' && (
-              <>
-                <div className="px-2 pt-1 flex items-center justify-between gap-2">
-                  <p className={`text-[10px] font-mono uppercase tracking-wider ${mutedText}`}>
-                    Ruang Pilihan Divisi (Privasi)
-                  </p>
-                  <span className="text-[10px] font-mono text-amber-500 inline-flex items-center gap-1">
-                    <Lock className="w-2.5 h-2.5" />
-                    Terisolasi
-                  </span>
-                </div>
-
-                {PRIVATE_DIVISION_ROOMS.map((div) => {
-                  const Icon = div.icon;
-                  const isSelected = selectedDivisionKey === div.key;
-                  const isAllowed = canAccessPrivateChatDivision(
-                    div.key,
-                    activeRbacRole,
-                    currentUser
-                  );
-                  const unread = isAllowed ? unreadByThread[div.threadId] || 0 : 0;
-
-                  return (
-                    <button
-                      key={div.key}
-                      type="button"
-                      onClick={() => {
-                        setSelectedDivisionKey(div.key);
-                        setSearchQuery('');
-                        setReplyingTo(null);
-                      }}
-                      className={`w-full text-left p-2.5 rounded-xl border transition-all cursor-pointer ${
-                        isSelected
-                          ? isLight
-                            ? div.activeBorderLight
-                            : div.activeBorderDark
-                          : isLight
-                          ? 'bg-white/70 border-slate-200/80 hover:bg-slate-100 text-slate-700'
-                          : 'bg-slate-900/40 border-slate-800/80 hover:bg-slate-800/70 text-slate-300'
-                      } ${!isAllowed ? 'opacity-75' : ''}`}
-                    >
-                      <div className="flex items-start gap-2.5">
-                        {/* Ikon Aktif Menyala saat Divisi Terbuka */}
-                        <div
-                          className={`relative w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-all ${
-                            isSelected && isAllowed
-                              ? div.activeIconBg
-                              : isSelected && !isAllowed
-                              ? 'bg-rose-500/20 border border-rose-500/50 text-rose-400'
-                              : isLight
-                              ? 'bg-slate-100 border border-slate-200 text-slate-600'
-                              : 'bg-slate-800 border border-slate-700 text-slate-300'
-                          }`}
-                        >
-                          <Icon className="w-4 h-4" />
-                          {isSelected && isAllowed && (
-                            <span
-                              className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ${div.activeDotColor} ring-2 ${
-                                isLight ? 'ring-white' : 'ring-slate-950'
-                              }`}
-                              title="Divisi sedang terbuka & aktif"
-                            />
-                          )}
-                          {!isAllowed && (
-                            <span
-                              className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white flex items-center justify-center ring-2 ring-slate-950"
-                              title="Privasi Divisi Terkunci"
-                            >
-                              <Lock className="w-2.5 h-2.5" />
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-xs font-bold truncate">{div.label}</span>
-                            {isSelected && isAllowed ? (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/45 text-emerald-500 text-[9.5px] font-mono font-bold shrink-0">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                                TERBUKA
-                              </span>
-                            ) : unread > 0 ? (
-                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full bg-cyan-500 text-slate-950 shrink-0">
-                                {unread}
-                              </span>
-                            ) : null}
-                          </div>
-
-                          <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                            {isAllowed ? (
-                              <span
-                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-semibold border ${
-                                  isLight
-                                    ? 'bg-amber-50 border-amber-200 text-amber-800'
-                                    : 'bg-amber-500/15 border-amber-500/35 text-amber-300'
-                                }`}
-                              >
-                                <Lock className="w-2.5 h-2.5" />
-                                Privat Divisi
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-rose-500/15 border border-rose-500/35 text-rose-400">
-                                <Lock className="w-2.5 h-2.5" />
-                                Terkunci · Privat
-                              </span>
-                            )}
-                          </div>
-
-                          <p className={`mt-1 text-[11px] leading-snug line-clamp-2 ${mutedText}`}>
-                            {div.description}
-                          </p>
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </>
-            )}
-
-            {/* MODE 3: CHAT PRIBADI (1-ON-1) */}
-            {activeMode === 'DIRECT' && (
-              <>
-                <p className={`px-2 pt-1 text-[10px] font-mono uppercase tracking-wider ${mutedText}`}>
-                  Kontak Staf PC/Laptop (Non-Kasir)
-                </p>
-                {DIRECT_CONTACTS.map((contact) => {
-                  const isSelected = selectedContactId === contact.id;
-                  const unread = unreadByThread[contact.threadId] || 0;
-                  return (
-                    <button
-                      key={contact.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedContactId(contact.id);
-                        setSearchQuery('');
-                        setReplyingTo(null);
-                      }}
-                      className={`w-full text-left px-3 py-2.5 rounded-xl border transition-colors cursor-pointer flex items-center gap-2.5 ${
-                        isSelected
-                          ? isLight
-                            ? 'bg-cyan-50/90 border-cyan-300 text-slate-900'
-                            : 'bg-cyan-500/15 border-cyan-500/50 text-white'
-                          : isLight
-                          ? 'bg-transparent border-transparent hover:bg-slate-100 text-slate-700'
-                          : 'bg-transparent border-transparent hover:bg-slate-800/70 text-slate-300'
-                      }`}
-                    >
-                      <div
-                        className={`relative w-9 h-9 rounded-xl border font-mono text-xs font-bold flex items-center justify-center shrink-0 ${
-                          isSelected
-                            ? 'bg-cyan-500 text-slate-950 border-cyan-400 shadow-md shadow-cyan-500/30 ring-2 ring-cyan-400/40'
-                            : isLight
-                            ? 'bg-white border-slate-200 text-slate-700'
-                            : 'bg-slate-800 border-slate-700 text-slate-200'
-                        }`}
-                      >
-                        {contact.initials}
-                        {isSelected && (
-                          <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold truncate">{contact.name}</span>
-                          {isSelected ? (
-                            <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-500 shrink-0">
-                              AKTIF
-                            </span>
-                          ) : unread > 0 ? (
-                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full bg-cyan-500 text-slate-950 shrink-0">
-                              {unread}
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className={`text-[11px] truncate ${mutedText}`}>
-                          {contact.division} ·{' '}
-                          <span
-                            className={
-                              contact.status === 'Online'
-                                ? 'text-emerald-500 font-medium'
-                                : 'text-amber-500 font-medium'
-                            }
-                          >
-                            {contact.status}
-                          </span>
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </>
-            )}
-
-            {/* MODE 4: CHAT MEMBANTU INFORMASI */}
-            {activeMode === 'INFO' && (
-              <div className="space-y-2.5 px-1">
-                <p className={`px-1 pt-1 text-[10px] font-mono uppercase tracking-wider ${mutedText}`}>
-                  Pusat Info & Panduan Cepat
-                </p>
-                <div
-                  className={`p-3 rounded-xl border space-y-2 ${
-                    isLight
-                      ? 'bg-white border-cyan-200 text-slate-700'
-                      : 'bg-slate-900/80 border-cyan-800/50 text-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-7 h-7 rounded-lg bg-cyan-500 text-slate-950 flex items-center justify-center shrink-0">
-                        <Info className="w-4 h-4" />
-                      </div>
-                      <span className="text-xs font-bold">Asisten Info Internal JacS</span>
-                    </div>
-                    <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-500">
-                      AKTIF
-                    </span>
-                  </div>
-                  <p className={`text-[11px] leading-relaxed ${mutedText}`}>
-                    Klik topik cepat di bawah atau ketik pertanyaan untuk mendapatkan referensi operasional back-office secara instan.
-                  </p>
-                </div>
-
-                <div className="space-y-1.5">
-                  {QUICK_INFO_CHIPS.map((chip) => (
-                    <button
-                      key={chip.id}
-                      type="button"
-                      onClick={() => handleSendMessage(chip.query)}
-                      className={`w-full text-left px-3 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                        isLight
-                          ? 'bg-white hover:bg-cyan-50 border-slate-200 hover:border-cyan-300 text-slate-800'
-                          : 'bg-slate-900/60 hover:bg-cyan-950/50 border-slate-800 hover:border-cyan-700/60 text-slate-200'
-                      }`}
-                    >
-                      {chip.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Footer Pembatasan Akses */}
+        <div className="flex items-center gap-2 min-w-0">
           <div
-            className={`px-3.5 py-2.5 border-t text-[11px] flex items-center gap-2 ${
-              isLight
-                ? 'border-slate-200 bg-slate-100/70 text-slate-600'
-                : 'border-slate-800 bg-slate-950/60 text-slate-400'
+            className={`relative w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-all ${
+              hasHeaderActivity
+                ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/40 ring-2 ring-emerald-400/50'
+                : isLight
+                ? 'bg-slate-200 text-slate-500'
+                : 'bg-slate-800 text-slate-400'
             }`}
           >
-            <ShieldCheck className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
-            <span className="truncate">
-              Privasi Divisi Terisolasi · Kasir POS dikecualikan
+            <MessageSquare className="w-4 h-4" />
+            {totalUnreadCount > 0 ? (
+              <span
+                className={`absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-mono font-bold flex items-center justify-center ring-2 ${
+                  isLight ? 'ring-slate-50' : 'ring-[#0c111a]'
+                }`}
+              >
+                {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
+              </span>
+            ) : (
+              <span
+                className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ${
+                  isRoomActiveGreen ? 'bg-emerald-400' : 'bg-slate-400'
+                } ${isLight ? 'ring-slate-50' : 'ring-[#0c111a]'}`}
+              />
+            )}
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-[13px] font-bold leading-tight truncate">
+              {isEn ? 'Team Chat' : 'Chat Tim'}
+            </h2>
+            <div className="flex items-center gap-1.5 text-[10.5px] leading-tight mt-0.5">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isRoomActiveGreen ? 'bg-emerald-500' : 'bg-slate-400'
+                }`}
+              />
+              <span
+                className={
+                  isRoomActiveGreen
+                    ? 'text-emerald-500 font-semibold truncate'
+                    : 'text-slate-400 font-medium truncate'
+                }
+              >
+                {activeStatusLine}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Tombol 1-Klik Panggil Semua / Call All ke Chat Umum */}
+          <button
+            type="button"
+            id="btn-chat-call-all"
+            onClick={handleCallAll}
+            className={`h-7 px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              isLight
+                ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700'
+                : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
+            }`}
+            title={
+              isEn
+                ? 'Call all non-cashier team members into General Chat'
+                : 'Panggil seluruh anggota non-kasir masuk ke Chat Umum'
+            }
+          >
+            <Megaphone className="w-3 h-3 shrink-0" />
+            <span>{isEn ? 'Call All' : 'Panggil Semua'}</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-chat-close-x"
+            onClick={handleClosePanel}
+            className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+              isLight
+                ? 'bg-white hover:bg-rose-50 hover:border-rose-300 border-slate-200 text-slate-600 hover:text-rose-600'
+                : 'bg-slate-900 hover:bg-rose-950/60 hover:border-rose-500/50 border-slate-700 text-slate-300 hover:text-rose-400'
+            }`}
+            title={isEn ? 'Close Team Chat' : 'Tutup Chat Tim'}
+            aria-label={isEn ? 'Close Team Chat' : 'Tutup Chat Tim'}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* 3 Tab Sederhana: Umum / General · Pribadi / Private · Bantuan / Help */}
+      <nav
+        className={`px-2.5 py-2 border-b grid grid-cols-3 gap-1 shrink-0 ${
+          isLight ? 'bg-white border-slate-200' : 'bg-[#111722] border-slate-800'
+        }`}
+      >
+        {(
+          [
+            { id: 'UMUM', label: isEn ? 'General' : 'Umum', icon: Globe, unread: unreadUmum },
+            { id: 'PRIBADI', label: isEn ? 'Private' : 'Pribadi', icon: Lock, unread: unreadPribadi },
+            { id: 'BANTUAN', label: isEn ? 'Help' : 'Bantuan', icon: HelpCircle, unread: 0 },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const isSelected = activeTab === tab.id;
+          const hasTabUnread = tab.unread > 0;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(tab.id);
+                setOpenReactionForId(null);
+                setIsEmojiTrayOpen(false);
+                if (tab.id === 'PRIBADI') {
+                  setOpenedPrivateDivision(null);
+                }
+              }}
+              className={`h-8 px-2 rounded-lg text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                isSelected
+                  ? 'bg-emerald-500 text-slate-950 shadow-sm shadow-emerald-500/35 ring-1 ring-emerald-400/60'
+                  : hasTabUnread
+                  ? isLight
+                    ? 'bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800'
+                    : 'bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300'
+                  : isLight
+                  ? 'bg-slate-100 hover:bg-slate-200/80 text-slate-600'
+                  : 'bg-slate-900 hover:bg-slate-800 text-slate-400'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{tab.label}</span>
+              {hasTabUnread && (
+                <span className="min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[9.5px] font-mono font-bold inline-flex items-center justify-center shadow-xs shadow-red-500/40">
+                  {tab.unread > 99 ? '99+' : tab.unread}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* BODY UTAMA */}
+      {activeTab === 'PRIBADI' && !activeDivisionOption ? (
+        /* DAFTAR PILIH DIVISI — Klik Langsung Masuk ke Ruang Pribadi Divisi */
+        <div className="flex-1 overflow-y-auto p-3 space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <span className={`text-[11px] font-semibold ${mutedText}`}>
+              {isEn ? 'Select Division (Private Chat)' : 'Pilih Divisi (Chat Pribadi)'}
+            </span>
+            <span className={`text-[10px] inline-flex items-center gap-1 ${mutedText}`}>
+              <Lock className="w-2.5 h-2.5" />
+              {isEn ? 'Private' : 'Privat'}
             </span>
           </div>
-        </aside>
 
-        {/* PANEL KANAN: Ruang Percakapan Aktif */}
-        <section className="flex-1 flex flex-col min-w-0 min-h-0">
-          {/* Header Thread dengan Ikon Aktif Menyala & Badge Privasi Divisi */}
-          <header
-            className={`px-4 py-3 border-b flex flex-wrap items-center justify-between gap-3 shrink-0 ${
-              isLight ? 'border-slate-200 bg-white' : 'border-slate-800 bg-[#11161f]'
-            }`}
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              {/* Ikon Aktif Ruang yang Sedang Terbuka */}
-              <div
-                className={`relative w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                  activeMode === 'DIVISION'
-                    ? isSelectedDivisionAuthorized
-                      ? activeDivisionMeta.activeIconBg
-                      : 'bg-rose-500/20 border border-rose-500/50 text-rose-400'
-                    : 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/35 ring-2 ring-cyan-400/50'
-                }`}
+          {PRIVATE_DIVISIONS.map((div) => {
+            const Icon = div.icon;
+            const isAllowed = canAccessPrivateChatDivision(div.key, activeRbacRole, currentUser);
+            const unread = isAllowed ? unreadByThread[div.threadId] || 0 : 0;
+            const hasDivUnread = unread > 0;
+
+            return (
+              <button
+                key={div.key}
+                type="button"
+                onClick={() => setOpenedPrivateDivision(div.key)}
+                className={`w-full text-left p-2.5 rounded-xl border flex items-center gap-2.5 transition-all cursor-pointer ${
+                  hasDivUnread
+                    ? isLight
+                      ? 'bg-emerald-50/75 hover:bg-emerald-50 border-emerald-300 text-slate-900'
+                      : 'bg-emerald-500/10 hover:bg-emerald-500/15 border-emerald-500/45 text-slate-100'
+                    : isLight
+                    ? 'bg-slate-50 hover:bg-emerald-50/60 border-slate-200 hover:border-emerald-300 text-slate-900'
+                    : 'bg-slate-900/70 hover:bg-slate-800/90 border-slate-800 hover:border-emerald-500/40 text-slate-100'
+                } ${!isAllowed ? 'opacity-70' : ''}`}
               >
-                {activeMode === 'DIVISION' ? (
-                  <ActiveDivisionIcon className="w-5 h-5" />
-                ) : activeMode === 'PUBLIC' ? (
-                  <Hash className="w-5 h-5" />
-                ) : activeMode === 'DIRECT' ? (
-                  <UserCheck className="w-5 h-5" />
-                ) : (
-                  <BookOpen className="w-5 h-5" />
-                )}
-                {isSelectedDivisionAuthorized && (
-                  <span
-                    className={`absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full ${
-                      activeMode === 'DIVISION' ? activeDivisionMeta.activeDotColor : 'bg-emerald-400'
-                    } ring-2 ${isLight ? 'ring-white' : 'ring-[#11161f]'}`}
-                  />
-                )}
-              </div>
-
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-sm font-bold tracking-tight truncate">{activeHeaderTitle}</h2>
-
-                  {isSelectedDivisionAuthorized ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/40 text-emerald-500 text-[10px] font-mono font-bold">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                      AKTIF / TERBUKA
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/40 text-rose-400 text-[10px] font-mono font-bold">
-                      <Lock className="w-2.5 h-2.5" />
-                      TERKUNCI
-                    </span>
-                  )}
-
-                  {activeMode === 'DIVISION' && (
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold ${
-                        isLight
-                          ? 'bg-amber-50 border-amber-300 text-amber-800'
-                          : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                      }`}
-                    >
-                      <Lock className="w-2.5 h-2.5" />
-                      Privat Divisi
-                    </span>
-                  )}
-
-                  {activeMode === 'PUBLIC' && (
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold ${
-                        isLight
-                          ? 'bg-cyan-50 border-cyan-200 text-cyan-800'
-                          : 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300'
-                      }`}
-                    >
-                      <Globe className="w-2.5 h-2.5" />
-                      Semua Divisi PC/Laptop
-                    </span>
-                  )}
-                </div>
-                <p className={`text-[11.5px] truncate mt-0.5 ${mutedText}`}>
-                  {activeHeaderSubtitle} · {filteredMessages.length} pesan
-                </p>
-              </div>
-            </div>
-
-            {isSelectedDivisionAuthorized && (
-              <div className="relative w-full sm:w-64">
-                <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${mutedText}`} />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari pesan di ruang ini..."
-                  className={`w-full pl-8 pr-8 py-1.5 rounded-lg border text-xs outline-none transition-colors ${
-                    isLight
-                      ? 'bg-slate-50 border-slate-200 focus:border-cyan-500 text-slate-900 placeholder:text-slate-400'
-                      : 'bg-slate-900 border-slate-700 focus:border-cyan-500 text-slate-100 placeholder:text-slate-500'
+                <div
+                  className={`relative w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-all ${
+                    hasDivUnread
+                      ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/35 ring-2 ring-emerald-400/50'
+                      : isAllowed
+                      ? isLight
+                        ? 'bg-emerald-50 border border-emerald-200 text-emerald-600'
+                        : 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-400'
+                      : isLight
+                      ? 'bg-slate-200/80 border border-slate-300 text-slate-500'
+                      : 'bg-slate-800 border border-slate-700 text-slate-400'
                   }`}
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
-                    aria-label="Hapus pencarian pesan"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            )}
-          </header>
+                >
+                  <Icon className="w-4 h-4" />
+                  <span
+                    className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ${
+                      hasDivUnread
+                        ? 'bg-red-500'
+                        : isAllowed
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-400'
+                    } ${isLight ? 'ring-white' : 'ring-slate-900'}`}
+                  />
+                </div>
 
-          {/* Strip Quick Info Chips (khusus Mode INFO) */}
-          {activeMode === 'INFO' && (
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-xs font-bold truncate">{div.label[lang]}</span>
+                    {hasDivUnread ? (
+                      <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-red-500 text-white text-[10px] font-mono font-bold inline-flex items-center justify-center shadow-xs shadow-red-500/40 shrink-0">
+                        {unread > 99 ? '99+' : unread}
+                      </span>
+                    ) : (
+                      <span
+                        className={`text-[10px] font-medium shrink-0 ${
+                          isAllowed ? 'text-emerald-500' : 'text-slate-400'
+                        }`}
+                      >
+                        {isAllowed ? (isEn ? 'Active' : 'Aktif') : isEn ? 'Locked' : 'Terkunci'}
+                      </span>
+                    )}
+                  </div>
+                  <p className={`text-[11px] truncate mt-0.5 ${mutedText}`}>{div.subtitle[lang]}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        /* RUANG CHAT AKTIF (Umum / Pribadi Divisi Terpilih / Bantuan) */
+        <>
+          {/* Sub-bar untuk Ruang Pribadi Divisi yang Sedang Dibuka */}
+          {activeTab === 'PRIBADI' && activeDivisionOption && (
             <div
-              className={`px-4 py-2 border-b flex items-center gap-1.5 overflow-x-auto shrink-0 ${
-                isLight ? 'border-slate-200 bg-slate-50/70' : 'border-slate-800 bg-slate-950/40'
+              className={`px-3 py-1.5 border-b flex items-center justify-between gap-2 shrink-0 ${
+                isLight ? 'bg-slate-50/80 border-slate-200' : 'bg-slate-950/50 border-slate-800'
               }`}
             >
-              <span className={`text-[10px] font-mono uppercase shrink-0 mr-1 ${mutedText}`}>
-                Info Cepat:
-              </span>
-              {QUICK_INFO_CHIPS.map((chip) => (
+              <button
+                type="button"
+                onClick={() => setOpenedPrivateDivision(null)}
+                className={`text-[11px] font-semibold inline-flex items-center gap-0.5 cursor-pointer hover:underline ${
+                  isLight ? 'text-slate-600' : 'text-slate-300'
+                }`}
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Divisions' : 'Divisi'}</span>
+              </button>
+
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    isCurrentPrivateAuthorized ? 'bg-emerald-500' : 'bg-slate-400'
+                  }`}
+                />
+                <span className="text-[11.5px] font-bold truncate">
+                  {activeDivisionOption.label[lang]}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-semibold border shrink-0 ${
+                    isCurrentPrivateAuthorized
+                      ? isLight
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                      : 'bg-slate-500/15 border-slate-500/35 text-slate-400'
+                  }`}
+                >
+                  <Lock className="w-2.5 h-2.5" />
+                  {isCurrentPrivateAuthorized
+                    ? isEn
+                      ? 'Private'
+                      : 'Privat'
+                    : isEn
+                    ? 'Locked'
+                    : 'Terkunci'}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Quick Chips khusus Tab Bantuan */}
+          {activeTab === 'BANTUAN' && (
+            <div
+              className={`px-3 py-2 border-b flex items-center gap-1.5 overflow-x-auto shrink-0 ${
+                isLight ? 'bg-slate-50/80 border-slate-200' : 'bg-slate-950/40 border-slate-800'
+              }`}
+            >
+              {QUICK_HELP_CHIPS.map((chip) => (
                 <button
                   key={chip.id}
                   type="button"
-                  onClick={() => handleSendMessage(chip.query)}
-                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                  onClick={() => handleSend(chip.query[lang])}
+                  className={`px-2 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
                     isLight
-                      ? 'bg-white hover:bg-cyan-50 border-slate-200 hover:border-cyan-300 text-slate-700'
-                      : 'bg-slate-900 hover:bg-cyan-950/60 border-slate-700 hover:border-cyan-600/60 text-cyan-200'
+                      ? 'bg-white hover:bg-emerald-50 border-slate-200 hover:border-emerald-300 text-slate-700'
+                      : 'bg-slate-900 hover:bg-emerald-950/50 border-slate-700 hover:border-emerald-600/60 text-slate-200'
                   }`}
                 >
-                  {chip.label}
+                  {chip.label[lang]}
                 </button>
               ))}
             </div>
           )}
 
-          {/* Konten Utama: Jika Ruang Divisi Terkunci -> Tampilkan Isolasi Privasi */}
-          {!isSelectedDivisionAuthorized ? (
-            <div className="flex-1 flex items-center justify-center p-6">
-              <div
-                className={`max-w-md w-full p-6 rounded-2xl border text-center space-y-4 ${
-                  isLight
-                    ? 'bg-slate-50 border-rose-200 text-slate-900'
-                    : 'bg-slate-900/80 border-rose-500/40 text-slate-100'
-                }`}
-              >
-                <div className="w-12 h-12 mx-auto rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-500 flex items-center justify-center">
-                  <Lock className="w-6 h-6" />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-400 text-[10px] font-mono font-bold uppercase">
-                    PRIVASI DIVISI TERISOLASI
-                  </div>
-                  <h3 className="text-base font-bold">
-                    Akses Terbatas — {activeDivisionMeta.label}
-                  </h3>
-                  <p className={`text-xs leading-relaxed ${mutedText}`}>
-                    Ruang obrolan ini bersifat privat ({activeDivisionMeta.privacyScopeLabel}). Pesan internal divisi ini disembunyikan dari divisi lain agar komunikasi rahasia tidak tercampur.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setActiveMode('PUBLIC')}
-                    className="px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Globe className="w-3.5 h-3.5" />
-                    <span>Buka Chat Umum</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedDivisionKey('WAREHOUSE')}
-                    className={`px-3.5 py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                      isLight
-                        ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-800'
-                        : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-100'
-                    }`}
-                  >
-                    <Boxes className="w-3.5 h-3.5 text-emerald-500" />
-                    <span>Ke Divisi Saya</span>
-                  </button>
-                </div>
+          {/* Jika Divisi Privat Terkunci bagi Peran Aktif */}
+          {activeTab === 'PRIBADI' && activeDivisionOption && !isCurrentPrivateAuthorized ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center p-5 space-y-3">
+              <div className="w-11 h-11 rounded-xl bg-slate-500/15 border border-slate-500/35 text-slate-400 flex items-center justify-center">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-bold">
+                  {isEn ? 'Private Room Locked' : 'Ruang Privat Terkunci'}
+                </p>
+                <p className={`text-[11px] leading-relaxed ${mutedText}`}>
+                  {activeDivisionOption.privacyNote[lang]}.{' '}
+                  {isEn
+                    ? 'Messages in this division cannot be accessed from other divisions.'
+                    : 'Pesan divisi ini tidak dapat diakses dari divisi lain.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setOpenedPrivateDivision(null)}
+                  className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                    isLight
+                      ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
+                      : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                  }`}
+                >
+                  {isEn ? 'Choose Another Division' : 'Pilih Divisi Lain'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('UMUM');
+                    setOpenedPrivateDivision(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-bold cursor-pointer"
+                >
+                  {isEn ? 'Go to General Chat' : 'Ke Chat Umum'}
+                </button>
               </div>
             </div>
           ) : (
             <>
-              {/* Stream Pesan */}
-              <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-                {filteredMessages.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center py-12 space-y-2">
-                    <MessageSquare className={`w-8 h-8 ${mutedText}`} />
-                    <p className="text-sm font-semibold">
-                      {searchQuery
-                        ? 'Tidak ada pesan yang cocok'
-                        : 'Belum ada percakapan di ruang ini'}
+              {/* Daftar Pesan Standar */}
+              <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+                {threadMessages.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center py-8 space-y-1.5">
+                    <MessageSquare className={`w-6 h-6 ${mutedText}`} />
+                    <p className="text-xs font-semibold">
+                      {isEn ? 'No messages yet' : 'Belum ada pesan'}
                     </p>
-                    <p className={`text-xs max-w-sm ${mutedText}`}>
-                      {searchQuery
-                        ? `Kata kunci "${searchQuery}" tidak ditemukan pada riwayat percakapan saat ini.`
-                        : 'Mulai koordinasi dengan mengetik pesan di bawah atau pilih emoticon reaksi cepat.'}
+                    <p className={`text-[11px] ${mutedText}`}>
+                      {isEn
+                        ? 'Start the conversation by typing a message below.'
+                        : 'Mulai percakapan dengan mengetik pesan di bawah.'}
                     </p>
                   </div>
                 ) : (
-                  filteredMessages.map((msg) => {
+                  threadMessages.map((msg: InternalChatMessage) => {
                     const isOwn = msg.senderId === currentActorKey;
                     const reactionEntries = Object.entries(msg.reactions || {}).filter(
                       ([, usersList]) => Array.isArray(usersList) && usersList.length > 0
@@ -1349,64 +980,51 @@ export const InternalTeamChatModule: React.FC = () => {
                         key={msg.id}
                         className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}
                       >
-                        {/* Metadata Pengirim Unboxed */}
-                        <div className="flex items-center gap-1.5 mb-1 px-1 text-[11px]">
+                        <div className="flex items-center gap-1 mb-0.5 px-1 text-[10px]">
                           <span className="font-semibold">
-                            {isOwn ? `${msg.senderName} (Anda)` : msg.senderName}
+                            {isOwn ? (isEn ? 'You' : 'Anda') : msg.senderName}
                           </span>
                           <span className={mutedText}>·</span>
-                          <span className={mutedText}>{msg.senderDivision}</span>
-                          <span className={mutedText}>·</span>
                           <span className={`font-mono ${mutedText}`}>
-                            {formatMessageTime(msg.createdAt)}
+                            {formatTimeShort(msg.createdAt, isEn)}
                           </span>
                         </div>
 
-                        {/* Gelembung Pesan */}
-                        <div className="group max-w-[88%] sm:max-w-[78%] relative">
+                        <div className="max-w-[88%] relative">
                           <div
-                            className={`px-3.5 py-2.5 rounded-2xl border text-[13px] leading-relaxed ${
-                              isOwn
+                            className={`px-3 py-2 rounded-2xl border text-[12px] leading-relaxed whitespace-pre-line break-words ${
+                              msg.isCallAll
                                 ? isLight
-                                  ? 'bg-cyan-600 text-white border-cyan-600'
-                                  : 'bg-cyan-500/20 text-slate-100 border-cyan-500/40'
-                                : msg.isInfoBot
+                                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                                  : 'bg-emerald-500/15 border-emerald-500/45 text-emerald-100'
+                                : isOwn
                                 ? isLight
-                                  ? 'bg-slate-50 text-slate-800 border-cyan-200'
-                                  : 'bg-slate-900/95 text-slate-100 border-cyan-800/60'
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-emerald-500/20 text-slate-100 border-emerald-500/40'
                                 : isLight
-                                ? 'bg-slate-50 text-slate-900 border-slate-200'
+                                ? 'bg-slate-100 text-slate-900 border-slate-200'
                                 : 'bg-slate-900 text-slate-100 border-slate-800'
                             }`}
                           >
-                            {msg.replyTo && (
-                              <div
-                                className={`mb-2 px-2.5 py-1.5 rounded-lg border text-[11px] ${
-                                  isOwn && isLight
-                                    ? 'bg-cyan-700/60 border-cyan-400/40 text-cyan-50'
-                                    : isLight
-                                    ? 'bg-white border-slate-200 text-slate-600'
-                                    : 'bg-slate-950/70 border-slate-700 text-slate-300'
-                                }`}
-                              >
-                                <div className="font-semibold">
-                                  Membalas {msg.replyTo.senderName} · {msg.replyTo.senderDivision}
-                                </div>
-                                <div className="truncate opacity-85">{msg.replyTo.snippet}</div>
+                            {msg.isCallAll && (
+                              <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-emerald-500 mb-1">
+                                <Megaphone className="w-3 h-3" />
+                                <span>
+                                  {isEn ? 'Call All · Team Chat' : 'Panggil Semua · Chat Bersama'}
+                                </span>
                               </div>
                             )}
-
-                            <div className="whitespace-pre-line break-words">{msg.content}</div>
+                            {msg.content}
                           </div>
 
-                          {/* Baris Reaksi + Kontrol Cepat (👍 Like · Emoticon Picker · Balas) */}
+                          {/* Reaksi Emoticon Ringkas */}
                           <div
-                            className={`mt-1.5 flex flex-wrap items-center gap-1.5 ${
+                            className={`mt-1 flex flex-wrap items-center gap-1 ${
                               isOwn ? 'justify-end' : 'justify-start'
                             }`}
                           >
                             {reactionEntries.map(([emoji, usersList]) => {
-                              const reactedByMe = usersList.includes(currentActorKey);
+                              const reacted = usersList.includes(currentActorKey);
                               return (
                                 <button
                                   key={emoji}
@@ -1414,20 +1032,13 @@ export const InternalTeamChatModule: React.FC = () => {
                                   onClick={() =>
                                     toggleInternalChatReaction(msg.id, emoji, currentActorKey)
                                   }
-                                  className={`px-2 py-0.5 rounded-lg border text-[11px] font-mono inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                                    reactedByMe
-                                      ? isLight
-                                        ? 'bg-cyan-50 border-cyan-400 text-cyan-800 font-bold'
-                                        : 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200 font-bold'
+                                  className={`px-1.5 py-0.5 rounded-md border text-[10px] font-mono inline-flex items-center gap-0.5 cursor-pointer ${
+                                    reacted
+                                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-500 font-bold'
                                       : isLight
-                                      ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-700'
-                                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                                      ? 'bg-white border-slate-200 text-slate-700'
+                                      : 'bg-slate-900 border-slate-700 text-slate-300'
                                   }`}
-                                  title={
-                                    reactedByMe
-                                      ? 'Klik untuk batal reaksi'
-                                      : 'Klik untuk beri reaksi'
-                                  }
                                 >
                                   <span>{emoji}</span>
                                   <span>{usersList.length}</span>
@@ -1435,112 +1046,75 @@ export const InternalTeamChatModule: React.FC = () => {
                               );
                             })}
 
-                            {/* Tombol Cepat 👍 Like */}
                             <button
                               type="button"
                               onClick={() =>
                                 toggleInternalChatReaction(msg.id, '👍', currentActorKey)
                               }
-                              className={`px-2 py-0.5 rounded-lg border text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                              className={`p-1 rounded-md border text-[10px] inline-flex items-center cursor-pointer transition-colors ${
                                 hasLiked
-                                  ? isLight
-                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700 font-semibold'
-                                    : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 font-semibold'
+                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500'
                                   : isLight
-                                  ? 'bg-transparent hover:bg-slate-100 border-slate-200 text-slate-500 hover:text-slate-800'
-                                  : 'bg-transparent hover:bg-slate-800 border-slate-800 text-slate-400 hover:text-slate-100'
+                                  ? 'border-transparent hover:bg-slate-100 text-slate-400 hover:text-slate-700'
+                                  : 'border-transparent hover:bg-slate-800 text-slate-500 hover:text-slate-200'
                               }`}
-                              title="Suka / Tandai Dibaca (👍)"
+                              title={isEn ? 'Like (👍)' : 'Suka (👍)'}
+                              aria-label={isEn ? 'Like' : 'Suka'}
                             >
-                              <ThumbsUp className="w-3 h-3" />
-                              <span>{hasLiked ? 'Disukai' : 'Suka'}</span>
+                              <ThumbsUp className="w-2.5 h-2.5" />
                             </button>
 
-                            {/* Picker Emoticon Tambahan */}
                             <div className="relative">
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setOpenReactionPickerForId((prev) =>
+                                  setOpenReactionForId((prev) =>
                                     prev === msg.id ? null : msg.id
                                   )
                                 }
-                                className={`px-1.5 py-0.5 rounded-lg border text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                className={`p-1 rounded-md text-[10px] inline-flex items-center cursor-pointer transition-colors ${
                                   isLight
-                                    ? 'bg-transparent hover:bg-slate-100 border-slate-200 text-slate-500 hover:text-slate-800'
-                                    : 'bg-transparent hover:bg-slate-800 border-slate-800 text-slate-400 hover:text-slate-100'
+                                    ? 'hover:bg-slate-100 text-slate-400 hover:text-slate-700'
+                                    : 'hover:bg-slate-800 text-slate-500 hover:text-slate-200'
                                 }`}
-                                title="Pilih reaksi emoticon"
-                                aria-label="Pilih reaksi emoticon"
+                                title={isEn ? 'Emoji' : 'Emoticon'}
+                                aria-label={isEn ? 'Pick emoji' : 'Pilih emoticon'}
                               >
-                                <Smile className="w-3 h-3" />
+                                <Smile className="w-2.5 h-2.5" />
                               </button>
 
-                              {openReactionPickerForId === msg.id && (
+                              {openReactionForId === msg.id && (
                                 <div
-                                  className={`absolute bottom-full mb-1.5 ${
+                                  className={`absolute bottom-full mb-1 ${
                                     isOwn ? 'right-0' : 'left-0'
-                                  } z-30 p-1.5 rounded-xl border shadow-lg flex items-center gap-1 ${
+                                  } z-30 p-1 rounded-lg border shadow-lg flex items-center gap-0.5 ${
                                     isLight
                                       ? 'bg-white border-slate-200'
                                       : 'bg-slate-900 border-slate-700'
                                   }`}
                                 >
-                                  {REACTION_EMOJIS.map((emoji) => {
-                                    const active = Boolean(
-                                      msg.reactions?.[emoji]?.includes(currentActorKey)
-                                    );
-                                    return (
-                                      <button
-                                        key={emoji}
-                                        type="button"
-                                        onClick={() => {
-                                          toggleInternalChatReaction(
-                                            msg.id,
-                                            emoji,
-                                            currentActorKey
-                                          );
-                                          setOpenReactionPickerForId(null);
-                                        }}
-                                        className={`w-7 h-7 rounded-lg text-sm flex items-center justify-center transition-colors cursor-pointer ${
-                                          active
-                                            ? 'bg-cyan-500/25 border border-cyan-500/50'
-                                            : isLight
-                                            ? 'hover:bg-slate-100'
-                                            : 'hover:bg-slate-800'
-                                        }`}
-                                      >
-                                        {emoji}
-                                      </button>
-                                    );
-                                  })}
+                                  {QUICK_REACTIONS.map((emoji) => (
+                                    <button
+                                      key={emoji}
+                                      type="button"
+                                      onClick={() => {
+                                        toggleInternalChatReaction(
+                                          msg.id,
+                                          emoji,
+                                          currentActorKey
+                                        );
+                                        setOpenReactionForId(null);
+                                      }}
+                                      className={`w-6 h-6 rounded text-xs flex items-center justify-center cursor-pointer ${
+                                        isLight ? 'hover:bg-slate-100' : 'hover:bg-slate-800'
+                                      }`}
+                                    >
+                                      {emoji}
+                                    </button>
+                                  ))}
                                 </div>
                               )}
                             </div>
-
-                            {/* Tombol Balas / Kutip */}
-                            <button
-                              type="button"
-                              onClick={() => handleStartReply(msg)}
-                              className={`px-2 py-0.5 rounded-lg border text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                                isLight
-                                  ? 'bg-transparent hover:bg-slate-100 border-slate-200 text-slate-500 hover:text-slate-800'
-                                  : 'bg-transparent hover:bg-slate-800 border-slate-800 text-slate-400 hover:text-slate-100'
-                              }`}
-                              title="Balas / Kutip pesan ini"
-                            >
-                              <CornerUpLeft className="w-3 h-3" />
-                              <span>Balas</span>
-                            </button>
-
-                            {isOwn && (
-                              <span
-                                className={`inline-flex items-center gap-0.5 text-[10px] ${mutedText}`}
-                              >
-                                <Check className="w-3 h-3 text-cyan-500" />
-                                <span>Tersimpan</span>
-                              </span>
-                            )}
                           </div>
                         </div>
                       </div>
@@ -1550,42 +1124,15 @@ export const InternalTeamChatModule: React.FC = () => {
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Composer Pesan */}
+              {/* Input Pesan Ringkas */}
               <footer
-                className={`px-4 py-3 border-t shrink-0 space-y-2 ${
-                  isLight ? 'border-slate-200 bg-slate-50/70' : 'border-slate-800 bg-[#0d121a]'
+                className={`px-2.5 py-2 border-t shrink-0 space-y-1.5 ${
+                  isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#0c111a] border-slate-800'
                 }`}
               >
-                {replyingTo && (
+                {isEmojiTrayOpen && (
                   <div
-                    className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs ${
-                      isLight
-                        ? 'bg-white border-cyan-300 text-slate-700'
-                        : 'bg-slate-900 border-cyan-700/60 text-slate-200'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-bold text-cyan-500">
-                        Membalas {replyingTo.senderName} · {replyingTo.senderDivision}
-                      </div>
-                      <div className={`text-[11px] truncate ${mutedText}`}>
-                        {replyingTo.snippet}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setReplyingTo(null)}
-                      className="p-1 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-                      aria-label="Batalkan balasan"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-
-                {isComposerEmojiOpen && (
-                  <div
-                    className={`p-2 rounded-xl border flex flex-wrap items-center gap-1 ${
+                    className={`p-1.5 rounded-xl border flex flex-wrap items-center gap-0.5 ${
                       isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-700'
                     }`}
                   >
@@ -1593,8 +1140,8 @@ export const InternalTeamChatModule: React.FC = () => {
                       <button
                         key={emoji}
                         type="button"
-                        onClick={() => handleInsertComposerEmoji(emoji)}
-                        className={`w-8 h-8 rounded-lg text-base flex items-center justify-center transition-colors cursor-pointer ${
+                        onClick={() => handleInsertEmoji(emoji)}
+                        className={`w-7 h-7 rounded-lg text-sm flex items-center justify-center cursor-pointer ${
                           isLight ? 'hover:bg-slate-100' : 'hover:bg-slate-800'
                         }`}
                       >
@@ -1604,60 +1151,69 @@ export const InternalTeamChatModule: React.FC = () => {
                   </div>
                 )}
 
-                <div className="flex items-end gap-2">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSend();
+                  }}
+                  className="flex items-center gap-1.5"
+                >
                   <button
                     type="button"
-                    onClick={() => setIsComposerEmojiOpen((v) => !v)}
-                    className={`h-10 w-10 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                      isComposerEmojiOpen
-                        ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-500'
+                    onClick={() => setIsEmojiTrayOpen((v) => !v)}
+                    className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                      isEmojiTrayOpen
+                        ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-500'
                         : isLight
-                        ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
-                        : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                        ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-500'
+                        : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-400'
                     }`}
-                    title="Sisipkan emoticon"
-                    aria-label="Sisipkan emoticon"
+                    title={isEn ? 'Emoji' : 'Emoticon'}
+                    aria-label={isEn ? 'Emoji' : 'Emoticon'}
                   >
                     <Smile className="w-4 h-4" />
                   </button>
 
-                  <textarea
-                    ref={composerInputRef}
-                    rows={1}
+                  <input
+                    ref={inputRef}
+                    type="text"
                     value={draftText}
                     onChange={(e) => setDraftText(e.target.value)}
-                    onKeyDown={handleComposerKeyDown}
                     placeholder={
-                      activeMode === 'PUBLIC'
-                        ? `Kirim pesan ke ${PUBLIC_GENERAL_CHANNEL.label}... (Enter untuk kirim)`
-                        : activeMode === 'DIVISION'
-                        ? `Kirim pesan privat ke ${activeDivisionMeta.label}...`
-                        : activeMode === 'DIRECT'
-                        ? `Kirim pesan pribadi ke ${activeContactMeta.name}...`
-                        : 'Tanyakan tentang Master Data, 5 Tab Sheets, PIN Supervisor, SOP, atau Publish...'
+                      activeTab === 'UMUM'
+                        ? isEn
+                          ? 'Write a message in General Chat...'
+                          : 'Tulis pesan di Chat Umum...'
+                        : activeTab === 'PRIBADI' && activeDivisionOption
+                        ? isEn
+                          ? `Private message to ${activeDivisionOption.shortLabel.en}...`
+                          : `Pesan privat ke ${activeDivisionOption.shortLabel.id}...`
+                        : isEn
+                        ? 'Ask quick help...'
+                        : 'Tanya bantuan cepat...'
                     }
-                    className={`flex-1 min-h-[40px] max-h-28 px-3.5 py-2.5 rounded-xl border text-xs resize-none outline-none transition-colors ${
+                    className={`flex-1 h-8 px-3 rounded-lg border text-xs outline-none transition-colors ${
                       isLight
-                        ? 'bg-white border-slate-200 focus:border-cyan-500 text-slate-900 placeholder:text-slate-400'
-                        : 'bg-slate-900 border-slate-700 focus:border-cyan-500 text-slate-100 placeholder:text-slate-500'
+                        ? 'bg-white border-slate-200 focus:border-emerald-500 text-slate-900 placeholder:text-slate-400'
+                        : 'bg-slate-900 border-slate-700 focus:border-emerald-500 text-slate-100 placeholder:text-slate-500'
                     }`}
                   />
 
                   <button
-                    type="button"
-                    onClick={() => handleSendMessage()}
+                    type="submit"
                     disabled={!draftText.trim()}
-                    className="h-10 px-4 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-45 disabled:cursor-not-allowed text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                    className="h-8 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold text-xs inline-flex items-center justify-center cursor-pointer shrink-0"
+                    title={isEn ? 'Send message' : 'Kirim pesan'}
+                    aria-label={isEn ? 'Send message' : 'Kirim pesan'}
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Kirim</span>
                   </button>
-                </div>
+                </form>
               </footer>
             </>
           )}
-        </section>
-      </div>
+        </>
+      )}
     </div>
   );
 };

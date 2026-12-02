@@ -20,6 +20,7 @@ import {
   filterSuppliersByBusinessDomain,
 } from '../../utils/buildingDomainIsolation';
 import { evaluateOverdueDistributorPoRule } from '../../utils/fieldChaosEngine';
+import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
 import {
   Plus,
   ShoppingBag,
@@ -76,7 +77,9 @@ export const PurchasingModule: React.FC = () => {
     setActiveNeonCard,
     language,
     activeUser,
+    businessProfile,
     businessDomainConfig,
+    businessType,
     activeSector,
     isFnb,
     isFashion,
@@ -84,6 +87,18 @@ export const PurchasingModule: React.FC = () => {
     isService,
     isRetail,
   } = useApp();
+
+  const purchasingHeaderSpec = useMemo(
+    () =>
+      resolveModuleHeaderSpec('purchasing', {
+        businessProfile,
+        businessDomainConfig,
+        activeSector,
+        activeBusinessType: businessType,
+        language,
+      }),
+    [businessProfile, businessDomainConfig, activeSector, businessType, language]
+  );
 
   void isFnb;
   void isFashion;
@@ -692,25 +707,27 @@ export const PurchasingModule: React.FC = () => {
   const purchasingCards = [
     {
       id: 'po-value',
-      title: 'Nilai PO & Draf (PO Value & Commitments)',
+      title: isEn ? 'PO Value & Commitments' : 'Nilai PO & Draf (PO Value)',
       value: `Rp ${totalPoValue.toLocaleString('id-ID')}`,
-      sub: `${purchasing.length} Total PO • ${pendingApprovalCount} Butuh Approval`,
+      sub: isEn
+        ? `${purchasing.length} Total POs • ${pendingApprovalCount} Pending Approval`
+        : `${purchasing.length} Total PO • ${pendingApprovalCount} Butuh Approval`,
       colorHex: '#8b5cf6',
       icon: ShoppingBag,
     },
     {
       id: 'low-stock',
-      title: 'Peringatan Stok Kritis (Low Stock Alert)',
-      value: `${lowStockCount} SKU Kritis`,
-      sub: 'Perlu Pengadaan Segera ke Supplier',
+      title: isEn ? 'Low Stock Alert' : 'Peringatan Stok Kritis',
+      value: `${lowStockCount} SKU ${isEn ? 'Critical' : 'Kritis'}`,
+      sub: isEn ? 'Immediate supplier restocking needed' : 'Perlu Pengadaan Segera ke Supplier',
       colorHex: '#f59e0b',
       icon: AlertTriangle,
     },
     {
       id: 'sku-stock',
-      title: 'Portofolio Vendor & Rekanan (Vendor Portfolio)',
-      value: `${suppliers.length} Supplier Resmi`,
-      sub: `${products.length} SKU Dalam Katalog Suplai`,
+      title: isEn ? 'Vendor Portfolio' : 'Portofolio Vendor & Rekanan',
+      value: `${suppliers.length} ${isEn ? 'Official Suppliers' : 'Supplier Resmi'}`,
+      sub: isEn ? `${products.length} SKUs in Supply Catalog` : `${products.length} SKU Dalam Katalog Suplai`,
       colorHex: '#38bdf8',
       icon: Boxes,
     },
@@ -729,39 +746,37 @@ export const PurchasingModule: React.FC = () => {
         }`}
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <div className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full ${
-                isLight
-                  ? 'bg-cyan-50 border border-cyan-300 text-cyan-900 font-medium text-xs'
-                  : 'bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 font-medium text-[11px]'
-              }`}>
-                <Layers className="w-3.5 h-3.5" />
-                <span>Purchasing &amp; Goods Receipt</span>
-              </div>
-
-              <div
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono ${
-                  isLight
-                    ? 'bg-amber-100 border border-amber-300 text-amber-900 font-normal text-xs'
-                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-normal text-[11px]'
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2
+                className={`text-xl leading-7 font-medium tracking-tight ${
+                  isLight ? 'text-slate-900' : 'text-white'
                 }`}
-                title="Jumlah Purchase Order yang aktif atau membutuhkan tindakan"
               >
-                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                <span>{pendingPoCount} PO Pending</span>
-              </div>
+                {purchasingHeaderSpec.title}
+              </h2>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                  isLight ? purchasingHeaderSpec.badgeClassName : purchasingHeaderSpec.darkBadgeClassName
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${purchasingHeaderSpec.dotClassName}`} />
+                <span>{purchasingHeaderSpec.lineBadge}</span>
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-mono text-[10px] border ${
+                  isLight
+                    ? 'bg-amber-50 border-amber-200 text-amber-800'
+                    : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                }`}
+                title={isEn ? 'Active Purchase Orders awaiting action' : 'Jumlah Purchase Order yang aktif atau membutuhkan tindakan'}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                <span>{pendingPoCount} {isEn ? 'Pending PO' : 'PO Pending'}</span>
+              </span>
             </div>
-
-            <h2
-              className={`text-xl leading-7 font-medium tracking-tight ${
-                isLight ? 'text-slate-900' : 'text-white'
-              }`}
-            >
-              Purchasing &amp; Pengadaan Barang
-            </h2>
-            <p className="text-xs font-normal text-[#8b949e] mt-0.5">
-              Penerbitan PO multi-item, alur approval pimpinan, verifikasi surat jalan Goods Receipt (GR), dan monitoring tagihan supplier.
+            <p className={`text-xs font-normal truncate mt-0.5 ${isLight ? 'text-slate-600' : 'text-[#8b949e]'}`}>
+              {purchasingHeaderSpec.subtitle}
             </p>
           </div>
 
@@ -775,7 +790,7 @@ export const PurchasingModule: React.FC = () => {
               }`}
             >
               <Plus className="w-4 h-4" />
-              <span>Buat Purchase Order (PO)</span>
+              <span>{isEn ? 'Create Purchase Order (PO)' : 'Buat Purchase Order (PO)'}</span>
             </button>
           </div>
         </div>
@@ -865,11 +880,11 @@ export const PurchasingModule: React.FC = () => {
                 isLight ? 'text-slate-900' : 'text-white'
               }`}
             >
-              Monitoring Tagihan &amp; Invoice Supplier (Accounts Payable)
+              {isEn ? 'Supplier Billing & Invoice Monitoring (Accounts Payable)' : 'Monitoring Tagihan & Invoice Supplier (Accounts Payable)'}
             </h3>
           </div>
           <span className="text-xs text-gray-400">
-            Rekap status pembayaran kewajiban pembelian ke vendor rekanan
+            {isEn ? 'Vendor payment obligations summary' : 'Rekap status pembayaran kewajiban pembelian ke vendor rekanan'}
           </span>
         </div>
 
@@ -894,14 +909,14 @@ export const PurchasingModule: React.FC = () => {
               <span className={`uppercase tracking-widest font-mono text-[11px] leading-4 font-normal ${
                 isLight ? 'text-slate-900' : 'text-amber-400'
               }`}>
-                BELUM BAYAR (UNPAID)
+                {isEn ? 'UNPAID' : 'BELUM BAYAR (UNPAID)'}
               </span>
               <span className={`font-mono px-2 py-0.5 rounded border text-[11px] font-normal ${
                 isLight
                   ? 'bg-amber-100 border-amber-300 text-amber-950'
                   : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
               }`}>
-                {invoiceMetrics.unpaidCount} Faktur
+                {invoiceMetrics.unpaidCount} {isEn ? 'Invoices' : 'Faktur'}
               </span>
             </div>
             <div className={`text-lg leading-7 font-semibold font-mono mt-1.5 ${
@@ -910,7 +925,7 @@ export const PurchasingModule: React.FC = () => {
               Rp {invoiceMetrics.unpaidTotal.toLocaleString('id-ID')}
             </div>
             <div className="text-[10px] text-gray-400 mt-0.5">
-              Dalam termin pembayaran COD / Tempo berjalan
+              {isEn ? 'Within active COD / Credit payment terms' : 'Dalam termin pembayaran COD / Tempo berjalan'}
             </div>
           </button>
 
@@ -934,14 +949,14 @@ export const PurchasingModule: React.FC = () => {
               <span className={`uppercase tracking-widest font-mono text-[11px] leading-4 font-normal ${
                 isLight ? 'text-slate-900' : 'text-rose-400'
               }`}>
-                TEMPO (OVERDUE)
+                {isEn ? 'OVERDUE' : 'TEMPO (OVERDUE)'}
               </span>
               <span className={`font-mono px-2 py-0.5 rounded border text-[11px] font-normal ${
                 isLight
                   ? 'bg-rose-100 border-rose-300 text-rose-950'
                   : 'bg-rose-500/20 text-rose-300 border-rose-500/30'
               }`}>
-                {invoiceMetrics.overdueCount} Faktur
+                {invoiceMetrics.overdueCount} {isEn ? 'Invoices' : 'Faktur'}
               </span>
             </div>
             <div className={`text-lg leading-7 font-semibold font-mono mt-1.5 ${
@@ -950,7 +965,7 @@ export const PurchasingModule: React.FC = () => {
               Rp {invoiceMetrics.overdueTotal.toLocaleString('id-ID')}
             </div>
             <div className="text-[10px] text-gray-400 mt-0.5">
-              Melebihi tanggal jatuh tempo, prioritaskan pelunasan
+              {isEn ? 'Past due date, prioritize settlement' : 'Melebihi tanggal jatuh tempo, prioritaskan pelunasan'}
             </div>
           </button>
 
@@ -974,14 +989,14 @@ export const PurchasingModule: React.FC = () => {
               <span className={`uppercase tracking-widest font-mono text-[11px] leading-4 font-normal ${
                 isLight ? 'text-slate-900' : 'text-emerald-400'
               }`}>
-                LUNAS (PAID)
+                {isEn ? 'PAID' : 'LUNAS (PAID)'}
               </span>
               <span className={`font-mono px-2 py-0.5 rounded border text-[11px] font-normal ${
                 isLight
                   ? 'bg-emerald-100 border-emerald-300 text-emerald-950'
                   : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
               }`}>
-                {invoiceMetrics.paidCount} Faktur
+                {invoiceMetrics.paidCount} {isEn ? 'Invoices' : 'Faktur'}
               </span>
             </div>
             <div className={`text-lg leading-7 font-semibold font-mono mt-1.5 ${
@@ -990,7 +1005,7 @@ export const PurchasingModule: React.FC = () => {
               Rp {invoiceMetrics.paidTotal.toLocaleString('id-ID')}
             </div>
             <div className="text-[10px] text-gray-400 mt-0.5">
-              Faktur telah lunas &amp; terkonfirmasi oleh finance
+              {isEn ? 'Settled and confirmed by finance' : 'Faktur telah lunas & terkonfirmasi oleh finance'}
             </div>
           </button>
         </div>
@@ -1008,9 +1023,11 @@ export const PurchasingModule: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs mb-3">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-400" />
-              <span className={`font-medium ${isLight ? 'text-slate-900' : 'text-white'}`}>SKU &amp; Bahan Baku yang Butuh Restock Segera:</span>
+              <span className={`font-medium ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                {isEn ? 'SKUs & Materials Requiring Immediate Restock:' : 'SKU & Bahan Baku yang Butuh Restock Segera:'}
+              </span>
               <span className="px-2 py-0.5 rounded-full font-normal bg-amber-500/20 text-amber-400 font-mono text-[11px] animate-pulse">
-                {lowStockCount} Item Kritis
+                {lowStockCount} {isEn ? 'Critical Items' : 'Item Kritis'}
               </span>
             </div>
 
@@ -1019,10 +1036,10 @@ export const PurchasingModule: React.FC = () => {
                 type="button"
                 onClick={handleReorderAll}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-medium text-xs shadow-[0_0_15px_rgba(245,158,11,0.35)] transition-all cursor-pointer self-start sm:self-auto active:scale-[0.99]"
-                title="Buat draf PO otomatis dikelompokkan per Supplier Rekanan"
+                title={isEn ? 'Auto-generate draft POs grouped by partner supplier' : 'Buat draf PO otomatis dikelompokkan per Supplier Rekanan'}
               >
                 <Zap className="w-3.5 h-3.5 fill-current" />
-                <span>Reorder All Low Stock ({lowStockCount})</span>
+                <span>{isEn ? `Reorder All Low Stock (${lowStockCount})` : `Order Ulang Semua Stok Kritis (${lowStockCount})`}</span>
               </button>
             )}
           </div>
@@ -1030,7 +1047,11 @@ export const PurchasingModule: React.FC = () => {
           {lowStockProducts.length === 0 ? (
             <div className="p-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 text-xs flex items-center gap-2">
               <CheckCircle className="w-4 h-4 shrink-0" />
-              <span>Seluruh produk dan bahan baku berada dalam batas stok aman (di atas Safety Stock).</span>
+              <span>
+                {isEn
+                  ? 'All products and materials are within safe stock thresholds (above Safety Stock).'
+                  : 'Seluruh produk dan bahan baku berada dalam batas stok aman (di atas Safety Stock).'}
+              </span>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
@@ -1057,7 +1078,7 @@ export const PurchasingModule: React.FC = () => {
                           {p.id}
                         </span>
                         <span className="text-xs font-mono font-semibold text-amber-500">
-                          Stok: {p.stock} {p.unit || 'Unit'}
+                          {isEn ? 'Stock:' : 'Stok:'} {p.stock} {p.unit || 'Unit'}
                         </span>
                       </div>
                       <div
@@ -1070,7 +1091,7 @@ export const PurchasingModule: React.FC = () => {
                       <div className="text-[10px] text-gray-400 mt-1 space-y-0.5">
                         <div>Safety Alert: ≤{policyInfo.minStock} {p.unit || 'Unit'} • Target: {maxStock}</div>
                         <div className="text-emerald-400 font-mono font-medium">
-                          Kebutuhan PO: +{orderQty} {p.unit || 'Unit'}
+                          {isEn ? 'PO Needed:' : 'Kebutuhan PO:'} +{orderQty} {p.unit || 'Unit'}
                         </div>
                       </div>
                     </div>
@@ -1127,7 +1148,7 @@ export const PurchasingModule: React.FC = () => {
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className={`font-medium text-base leading-6 ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                    Daftar Purchase Order Siap Diterima (Status APPROVED)
+                    {isEn ? 'Approved Purchase Orders Ready for Receipt' : 'Daftar Purchase Order Siap Diterima (Status APPROVED)'}
                   </h3>
                   <span
                     id="badge-approved-pos-count"
@@ -1137,11 +1158,19 @@ export const PurchasingModule: React.FC = () => {
                         : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                     }`}
                   >
-                    {approvedPOs.length} PO Siap Terima
+                    {approvedPOs.length} {isEn ? 'POs Ready' : 'PO Siap Terima'}
                   </span>
                 </div>
                 <p className="text-xs font-normal text-gray-400 mt-0.5">
-                  Dokumen PO telah memperoleh otorisasi. Klik tombol <span className="font-medium text-emerald-500">Terima Barang (Create GRN)</span> untuk verifikasi fisik &amp; sinkronisasi otomatis ke Gudang.
+                  {isEn ? (
+                    <>
+                      PO documents are authorized. Click <span className="font-medium text-emerald-500">Receive Goods (Create GRN)</span> to verify physical delivery &amp; sync automatically to Warehouse.
+                    </>
+                  ) : (
+                    <>
+                      Dokumen PO telah memperoleh otorisasi. Klik tombol <span className="font-medium text-emerald-500">Terima Barang (Create GRN)</span> untuk verifikasi fisik &amp; sinkronisasi otomatis ke Gudang.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -1229,7 +1258,7 @@ export const PurchasingModule: React.FC = () => {
                       }`}
                     >
                       <PackageCheck className="w-4 h-4" />
-                      <span>Terima Barang (Create GRN)</span>
+                      <span>{isEn ? 'Receive Goods (Create GRN)' : 'Terima Barang (Create GRN)'}</span>
                     </button>
                   </div>
                 </div>
@@ -1266,7 +1295,7 @@ export const PurchasingModule: React.FC = () => {
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>Dokumen PO ({purchasing.length})</span>
+                <span>{isEn ? `PO Documents (${purchasing.length})` : `Dokumen PO (${purchasing.length})`}</span>
               </button>
 
               <button
@@ -1284,7 +1313,7 @@ export const PurchasingModule: React.FC = () => {
                 }`}
               >
                 <ClipboardCheck className="w-3.5 h-3.5" />
-                <span>Draf Permintaan / PR ({purchaseRequests.length})</span>
+                <span>{isEn ? `Purchase Requests / PR (${purchaseRequests.length})` : `Draf Permintaan / PR (${purchaseRequests.length})`}</span>
                 {purchaseRequests.filter((pr) => pr.status === 'PENDING' || pr.status === 'Pending Approval').length > 0 && (
                   <span className={`px-1.5 py-0.2 rounded-full font-mono border ${
                     isLight ? 'bg-amber-200 border border-amber-400 text-amber-950 text-[10px] font-normal animate-pulse' : 'bg-amber-500/30 text-amber-300 border-amber-500/40 text-[10px] font-normal animate-pulse'
@@ -1309,12 +1338,12 @@ export const PurchasingModule: React.FC = () => {
                 }`}
               >
                 <PackageCheck className="w-3.5 h-3.5" />
-                <span>Penerimaan Barang / GR ({goodsReceipts.length})</span>
+                <span>{isEn ? `Goods Receipt / GR (${goodsReceipts.length})` : `Penerimaan Barang / GR (${goodsReceipts.length})`}</span>
                 {approvedPOs.length > 0 && (
                   <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-normal border ${
                     isLight ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-amber-500/30 text-amber-300 border-amber-500/40'
                   }`}>
-                    {approvedPOs.length} Siap Terima
+                    {approvedPOs.length} {isEn ? 'Ready' : 'Siap Terima'}
                   </span>
                 )}
               </button>
@@ -1333,16 +1362,16 @@ export const PurchasingModule: React.FC = () => {
                 }`}
               >
                 <CreditCard className="w-3.5 h-3.5" />
-                <span>Rekap Tagihan Vendor</span>
+                <span>{isEn ? 'Vendor Billing Summary' : 'Rekap Tagihan Vendor'}</span>
               </button>
             </div>
           </div>
 
           <div className="text-xs text-[#8b949e]">
-            {activePurchasingTab === 'po' && `${filteredPurchasing.length} dari ${purchasing.length} Dokumen PO`}
-            {activePurchasingTab === 'pr' && `${purchaseRequests.length} Draf Permintaan Pembelian (PR)`}
-            {activePurchasingTab === 'gr' && `${goodsReceipts.length} Penerimaan Terverifikasi`}
-            {activePurchasingTab === 'invoices' && `${purchasing.length} Faktur Tagihan`}
+            {activePurchasingTab === 'po' && (isEn ? `${filteredPurchasing.length} of ${purchasing.length} PO Documents` : `${filteredPurchasing.length} dari ${purchasing.length} Dokumen PO`)}
+            {activePurchasingTab === 'pr' && (isEn ? `${purchaseRequests.length} Purchase Requests (PR)` : `${purchaseRequests.length} Draf Permintaan Pembelian (PR)`)}
+            {activePurchasingTab === 'gr' && (isEn ? `${goodsReceipts.length} Verified Goods Receipts` : `${goodsReceipts.length} Penerimaan Terverifikasi`)}
+            {activePurchasingTab === 'invoices' && (isEn ? `${purchasing.length} Billing Invoices` : `${purchasing.length} Faktur Tagihan`)}
           </div>
         </div>
 
@@ -1357,7 +1386,7 @@ export const PurchasingModule: React.FC = () => {
               <Search className="w-4 h-4 absolute left-3 top-2.5 text-gray-400" />
               <input
                 type="text"
-                placeholder="Cari No. PO, Supplier, Produk, atau No. Surat Jalan..."
+                placeholder={isEn ? 'Search PO No., Supplier, Product, or Delivery Note...' : 'Cari No. PO, Supplier, Produk, atau No. Surat Jalan...'}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className={`w-full pl-9 pr-3 py-2 rounded-xl border outline-none text-xs transition ${

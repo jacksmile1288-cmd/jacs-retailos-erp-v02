@@ -165,6 +165,7 @@ import {
   normalizeBusinessProfileDomain,
   resolveCanonicalSector,
 } from '../../utils/businessProfileUtils';
+import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
 import { DataMigrationModal } from '../master/DataMigrationModal';
 import { AiSmartMapperModal } from '../master/AiSmartMapperModal';
 import { SuperAdminMaintenance } from './SuperAdminMaintenance';
@@ -268,6 +269,7 @@ export const SuperAdminModule: React.FC = () => {
     resetDemoSalesAndRestock,
     businessProfile,
     businessDomainConfig,
+    businessType,
     activeSector,
     updateBusinessProfile,
     resetBusinessProfileToDefault,
@@ -382,6 +384,7 @@ export const SuperAdminModule: React.FC = () => {
   const { recordAudit } = useAudit();
   const effectiveUser = currentUser || activeUser;
   const isLight = theme === 'light';
+  const isEn = language === 'en';
   const [localBoundInfo, setLocalBoundInfo] = useState(() => getBoundPosStation());
   useEffect(() => {
     setLocalBoundInfo(boundStation || getBoundPosStation());
@@ -2894,6 +2897,14 @@ export const SuperAdminModule: React.FC = () => {
     );
   }
 
+  const adminHeaderSpec = resolveModuleHeaderSpec('admin', {
+    businessProfile,
+    businessDomainConfig,
+    activeSector,
+    activeBusinessType: businessType,
+    language,
+  });
+
   // ==========================================
   // RENDER 2: DEVELOPER MAINTENANCE CONSOLE
   // ==========================================
@@ -2908,15 +2919,22 @@ export const SuperAdminModule: React.FC = () => {
         }`}
       >
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="text-[10px] uppercase tracking-widest font-mono font-medium text-cyan-600 dark:text-cyan-400">
-              Pusat Kendali SuperAdmin
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl leading-7 font-medium tracking-tight">
+                {adminHeaderSpec.title}
+              </h1>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                  isLight ? adminHeaderSpec.badgeClassName : adminHeaderSpec.darkBadgeClassName
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${adminHeaderSpec.dotClassName}`} />
+                <span>{adminHeaderSpec.lineBadge}</span>
+              </span>
             </div>
-            <h1 className="text-2xl sm:text-[26px] font-medium tracking-wide leading-tight">
-              System Maintenance &amp; Configuration Console
-            </h1>
-            <p className={`text-xs font-normal tracking-wide ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-              Konsol Terisolasi: Status Pemeliharaan Sistem, Legalitas Entitas Usaha, Kredensial &amp; AI Smart Tools
+            <p className={`text-xs font-normal tracking-wide truncate ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+              {adminHeaderSpec.subtitle}
             </p>
           </div>
 
@@ -2930,10 +2948,10 @@ export const SuperAdminModule: React.FC = () => {
                     ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-400 text-emerald-900 shadow-[0_0_12px_rgba(16,185,129,0.14)]'
                     : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/40'
                 }`}
-                title="Install aplikasi ke Desktop PC (PWA One-Click)"
+                title={isEn ? 'Install app to Desktop PC (One-Click PWA)' : 'Install aplikasi ke Desktop PC (PWA One-Click)'}
               >
                 <Monitor className="w-3.5 h-3.5 text-emerald-500" />
-                <span>Install Aplikasi ke PC</span>
+                <span>{isEn ? 'Install Desktop App' : 'Install Aplikasi ke PC'}</span>
               </button>
             )}
             <button
@@ -2945,10 +2963,10 @@ export const SuperAdminModule: React.FC = () => {
                   ? 'bg-cyan-50/70 hover:bg-cyan-100/80 border-cyan-500/60 text-slate-900 shadow-[0_0_12px_rgba(6,182,212,0.14)]'
                   : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-400 border-cyan-500/35'
               }`}
-              title="Refresh status data & sinkronisasi terminal"
+              title={isEn ? 'Refresh data status & terminal synchronization' : 'Refresh status data & sinkronisasi terminal'}
             >
               <RefreshCw className={`w-3.5 h-3.5 text-cyan-500 ${isRefreshing ? 'animate-spin' : ''}`} />
-              <span>Refresh &amp; Sinkronisasi</span>
+              <span>{isEn ? 'Refresh & Sync' : 'Refresh & Sinkronisasi'}</span>
             </button>
           </div>
         </div>
@@ -2965,20 +2983,20 @@ export const SuperAdminModule: React.FC = () => {
           }`}
         >
           <div className="px-3 py-2 text-[11px] font-mono font-medium uppercase tracking-widest text-slate-500 dark:text-gray-400">
-            Navigasi Konsol
+            {isEn ? 'Console Navigation' : 'Navigasi Konsol'}
           </div>
           {[
-            { id: 'system', label: 'Status Sistem', icon: Activity, color: '#00f2fe' },
-            { id: 'cloud', label: 'Integrasi Cloud', icon: Cloud, color: '#38bdf8' },
-            { id: 'cloud-sop', label: 'SOP Cloud & Backup', icon: ShieldCheck, color: '#10b981' },
-            { id: 'legality', label: 'Legalitas Usaha', icon: Building2, color: '#10b981' },
-            { id: 'branches', label: 'Jaringan Cabang', icon: Store, color: '#10b981' },
-            { id: 'master-data', label: 'Data Master & Migrasi', icon: Database, color: '#06b6d4' },
-            { id: 'credentials', label: 'Manajemen Kredensial', icon: KeyRound, color: '#ec4899' },
-            { id: 'ai-tools', label: 'AI & Smart Tools', icon: Sparkles, color: '#a855f7' },
-            { id: 'test-hub', label: 'Pusat Uji Sistem', icon: Activity, color: '#38bdf8' },
-            { id: 'multi-agent-sim', label: 'Simulasi Multi-Agen', icon: Cpu, color: '#10b981' },
-            { id: 'sop', label: 'SOP & Petunjuk', icon: BookOpen, color: '#6366f1' },
+            { id: 'system', label: isEn ? 'System Status' : 'Status Sistem', icon: Activity, color: '#00f2fe' },
+            { id: 'cloud', label: isEn ? 'Cloud Integration' : 'Integrasi Cloud', icon: Cloud, color: '#38bdf8' },
+            { id: 'cloud-sop', label: isEn ? 'Cloud & Backup SOP' : 'SOP Cloud & Backup', icon: ShieldCheck, color: '#10b981' },
+            { id: 'legality', label: isEn ? 'Business Legality' : 'Legalitas Usaha', icon: Building2, color: '#10b981' },
+            { id: 'branches', label: isEn ? 'Branch Network' : 'Jaringan Cabang', icon: Store, color: '#10b981' },
+            { id: 'master-data', label: isEn ? 'Master Data & Migration' : 'Data Master & Migrasi', icon: Database, color: '#06b6d4' },
+            { id: 'credentials', label: isEn ? 'Credentials & RBAC' : 'Manajemen Kredensial', icon: KeyRound, color: '#ec4899' },
+            { id: 'ai-tools', label: isEn ? 'AI & Smart Tools' : 'AI & Smart Tools', icon: Sparkles, color: '#a855f7' },
+            { id: 'test-hub', label: isEn ? 'System Test Hub' : 'Pusat Uji Sistem', icon: Activity, color: '#38bdf8' },
+            { id: 'multi-agent-sim', label: isEn ? 'Multi-Agent Simulation' : 'Simulasi Multi-Agen', icon: Cpu, color: '#10b981' },
+            { id: 'sop', label: isEn ? 'SOP & User Guide' : 'SOP & Petunjuk', icon: BookOpen, color: '#6366f1' },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = adminTab === tab.id;
@@ -11166,7 +11184,7 @@ export const SuperAdminModule: React.FC = () => {
         onClose={() => setIsAiSmartMapOpen(false)}
         onImportProducts={handleAiSmartMapImport}
         isLight={isLight}
-        isEn={false}
+        isEn={isEn}
       />
 
       {/* Modal Konfirmasi Cepat — Muat Paket Demo Terintegrasi End-to-End */}

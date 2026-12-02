@@ -22,6 +22,7 @@ import {
   canViewWarehouseAssetValue,
   resolveRbacRole,
 } from '../../utils/rbacPermissions';
+import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
 import {
   Boxes,
   AlertTriangle,
@@ -68,7 +69,9 @@ export const WarehouseModule: React.FC = () => {
     currentUser,
     isSuperAdminAuthenticated,
     showToast,
+    businessProfile,
     businessDomainConfig,
+    businessType,
     activeSector,
     isFnb,
     isFashion,
@@ -107,6 +110,17 @@ export const WarehouseModule: React.FC = () => {
   const isLight = theme === 'light';
   const isEn = language === 'en';
   const isBuildingBulkActive = isBuilding;
+  const warehouseHeaderSpec = useMemo(
+    () =>
+      resolveModuleHeaderSpec('warehouse', {
+        businessProfile,
+        businessDomainConfig,
+        activeSector,
+        activeBusinessType: businessType,
+        language,
+      }),
+    [businessProfile, businessDomainConfig, activeSector, businessType, language]
+  );
 
   const [activeWarehouseTab, setActiveWarehouseTab] = useState<'inventory' | 'stock_alert' | 'mutations' | 'bad_stock' | 'grn' | 'stock_opname' | 'fleet_do'>('inventory');
 
@@ -604,7 +618,9 @@ export const WarehouseModule: React.FC = () => {
       shortTitle: isEn ? 'Total SKU' : 'Total SKU',
       value: `${domainProducts.length} SKU (${totalPhysicalUnits.toLocaleString('id-ID')} ${isBuildingBulkActive ? 'Unit/m³' : 'Pcs'})`,
       sub: isBuildingBulkActive
-        ? 'Katalog Material Bangunan & Yard Curah Aktif'
+        ? isEn
+          ? 'Active Building Materials & Bulk Yard Catalog'
+          : 'Katalog Material Bangunan & Yard Curah Aktif'
         : isEn
         ? 'Warehouse Capacity 88% Optimal'
         : 'Kapasitas Gudang 88% Optimal',
@@ -617,7 +633,9 @@ export const WarehouseModule: React.FC = () => {
       shortTitle: isEn ? 'Low Stock' : 'Stok Rendah',
       value: `${lowStockProducts.length} SKU ${isEn ? 'Critical' : 'Kritis'}`,
       sub: isBuildingBulkActive
-        ? 'Batas Minimum Safety Stock Material Depo'
+        ? isEn
+          ? 'Depot Material Minimum Safety Stock Threshold'
+          : 'Batas Minimum Safety Stock Material Depo'
         : isEn
         ? 'Safety stock threshold <= 10 units'
         : 'Batas Minimum <= 10 Unit Gudang',
@@ -638,7 +656,11 @@ export const WarehouseModule: React.FC = () => {
         ? `Rp ${totalPoValue.toLocaleString('id-ID')}`
         : `${activePendingPOs.length} PO • ${activePRCount} PR`,
       sub: canSeeAssetValuation
-        ? `${activePendingPOs.length} PO Terbit • ${activePRCount} PR Pending`
+        ? isEn
+          ? `${activePendingPOs.length} Active PO • ${activePRCount} Pending PR`
+          : `${activePendingPOs.length} PO Terbit • ${activePRCount} PR Pending`
+        : isEn
+        ? 'Currency valuation hidden (RBAC Policy)'
         : 'Valuasi Rupiah disembunyikan (Kebijakan RBAC)',
       colorHex: '#8b5cf6',
       icon: ShoppingBag,
@@ -661,37 +683,25 @@ export const WarehouseModule: React.FC = () => {
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <div className={`inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-normal tracking-widest uppercase border ${
-                isLight
-                  ? 'bg-cyan-50 border-cyan-500/60 text-cyan-800'
-                  : 'bg-cyan-500/10 border-cyan-500/35 text-cyan-300'
-              }`}>
-                <Layers className="w-3.5 h-3.5" />
-                <span>{isEn ? 'Warehouse & Inventory Control' : 'Manajemen Gudang & Kontrol Stok'}</span>
-              </div>
-
-              <div className={`inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-normal tracking-widest uppercase border ${
-                isLight
-                  ? 'bg-emerald-50 border-emerald-500/60 text-emerald-700'
-                  : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-400'
-              }`}>
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                <span>ONLINE — SYNCED</span>
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2
+                className={`text-xl font-medium tracking-tight ${
+                  isLight ? 'text-slate-950' : 'text-white'
+                }`}
+              >
+                {warehouseHeaderSpec.title}
+              </h2>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold tracking-wider uppercase border ${
+                  isLight ? warehouseHeaderSpec.badgeClassName : warehouseHeaderSpec.darkBadgeClassName
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${warehouseHeaderSpec.dotClassName}`} />
+                <span>{warehouseHeaderSpec.lineBadge}</span>
+              </span>
             </div>
-
-            <h2
-              className={`text-xl font-medium tracking-tight ${
-                isLight ? 'text-slate-950' : 'text-white'
-              }`}
-            >
-              {isEn ? 'Warehouse & Realtime Inventory' : 'Warehouse & Manajemen Stok Realtime'}
-            </h2>
-            <p className={`text-sm font-normal truncate mt-0.5 ${isLight ? 'text-slate-600' : 'text-[#8b949e]'}`}>
-              {isEn
-                ? 'Monitoring inbound/outbound goods movements, stock ledger, and inventory sync.'
-                : 'Monitoring pergerakan barang masuk/keluar, kartu stok, dan sinkronisasi DB_Inventory.'}
+            <p className={`text-xs font-normal truncate mt-0.5 ${isLight ? 'text-slate-600' : 'text-[#8b949e]'}`}>
+              {warehouseHeaderSpec.subtitle}
             </p>
           </div>
 
@@ -708,7 +718,7 @@ export const WarehouseModule: React.FC = () => {
                 style={{ backgroundColor: selectedWarehouseCard.colorHex }}
               />
               <span className={`text-[11px] font-mono font-normal tracking-widest uppercase shrink-0 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                Fokus:
+                {isEn ? 'Focus:' : 'Fokus:'}
               </span>
               <span className={`font-medium text-sm truncate max-w-[130px] sm:max-w-[200px] ${isLight ? 'text-slate-900' : 'text-white'}`}>
                 {selectedWarehouseCard.shortTitle || selectedWarehouseCard.title}
@@ -727,10 +737,10 @@ export const WarehouseModule: React.FC = () => {
                   ? 'bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-800'
                   : 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border-indigo-500/40'
               }`}
-              title="Cetak Label Harga Rak & Barcode Produk (A4 / Stiker)"
+              title={isEn ? 'Print Shelf Price & Barcode Labels (A4 / Sticker)' : 'Cetak Label Harga Rak & Barcode Produk (A4 / Stiker)'}
             >
               <Printer className="w-4 h-4" />
-              <span>Cetak Label Rak</span>
+              <span>{isEn ? 'Print Shelf Labels' : 'Cetak Label Rak'}</span>
             </button>
 
             <button
@@ -745,10 +755,10 @@ export const WarehouseModule: React.FC = () => {
                   ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
                   : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-500/40'
               }`}
-              title="Cetak Semua Label Promo / Harga Coret"
+              title={isEn ? 'Print All Promo / Strike-Through Price Labels' : 'Cetak Semua Label Promo / Harga Coret'}
             >
               <Tag className="w-4 h-4" />
-              <span>Label Promo</span>
+              <span>{isEn ? 'Promo Labels' : 'Label Promo'}</span>
             </button>
 
             <button
@@ -777,7 +787,7 @@ export const WarehouseModule: React.FC = () => {
               }`}
             >
               <ArrowUpDown className="w-4 h-4" />
-              <span>Mutasi Stok</span>
+              <span>{isEn ? 'Stock Mutation' : 'Mutasi Stok'}</span>
             </button>
           </div>
         </div>
@@ -976,7 +986,7 @@ export const WarehouseModule: React.FC = () => {
                     : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
                 }`}>
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                  <span>{approvedPOs.length} PO Siap Diterima Fisik</span>
+                  <span>{approvedPOs.length} {isEn ? 'POs Ready for GRN' : 'PO Siap Diterima Fisik'}</span>
                 </span>
               </div>
               <p className={`text-sm font-normal truncate max-w-xl font-mono ${isLight ? 'text-slate-700' : 'text-gray-300'}`}>
@@ -994,7 +1004,7 @@ export const WarehouseModule: React.FC = () => {
                 setIsGrModalOpen(true);
               }}
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-sm transition-all duration-200 cursor-pointer active:scale-[0.99] shadow-[0_0_14px_rgba(16,185,129,0.28)]"
-              title="Konfirmasi fisik barang datang (Goods Receipt) ke stok gudang"
+              title={isEn ? 'Confirm physical goods arrival (Goods Receipt) to warehouse stock' : 'Konfirmasi fisik barang datang (Goods Receipt) ke stok gudang'}
             >
               <PackageCheck className="w-4 h-4" />
               <span>{isEn ? `Receive Goods (${approvedPOs[0].po_number})` : `Terima Barang (${approvedPOs[0].po_number})`}</span>

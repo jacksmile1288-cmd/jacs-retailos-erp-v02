@@ -1654,7 +1654,9 @@ export type BusinessModelId =
   | 'LAUNDRY'
   | 'TOKO_KOSMETIK_KECANTIKAN'
   | 'TOKO_ATK'
-  | 'FASHION_BUTIK';
+  | 'FASHION_BUTIK'
+  | 'BENGKEL_OTOMOTIF'
+  | 'ELEKTRONIK_GADGET';
 
 export interface BusinessDomainSubFeatures {
   isWholesale: boolean; // MOQ, Tier Grosir & Kredit/Piutang (RETAIL_GENERAL)
@@ -1796,6 +1798,7 @@ export interface InternalChatMessage {
   senderRole: string;
   senderDivision: string;
   isInfoBot?: boolean;
+  isCallAll?: boolean;
   content: string;
   createdAt: string;
   replyTo?: InternalChatReplyRef;

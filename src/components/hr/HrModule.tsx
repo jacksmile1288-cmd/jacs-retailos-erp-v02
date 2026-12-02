@@ -39,6 +39,7 @@ import {
 } from '../../utils/laundryCommission';
 import { calculateFashionAdvisorCommissions } from '../../utils/fashionAnalytics';
 import { getEffectiveBusinessDomainConfig } from '../../utils/businessDomainConfig';
+import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
 
 type HrTab = 'directory' | 'attendance' | 'leave' | 'laundry_performance' | 'fashion_performance' | 'payroll';
 
@@ -140,11 +141,24 @@ export const HrModule: React.FC = () => {
     salesHistory,
     businessDomainConfig,
     businessProfile,
+    businessType,
+    activeSector,
   } = useApp();
 
   const effectiveDomainConfig = useMemo(
     () => businessDomainConfig || getEffectiveBusinessDomainConfig(businessProfile),
     [businessDomainConfig, businessProfile]
+  );
+  const hrHeaderSpec = useMemo(
+    () =>
+      resolveModuleHeaderSpec('hr', {
+        businessProfile,
+        businessDomainConfig: effectiveDomainConfig,
+        activeSector,
+        activeBusinessType: businessType,
+        language,
+      }),
+    [businessProfile, effectiveDomainConfig, activeSector, businessType, language]
   );
   const isLaundryActive = effectiveDomainConfig.primaryBusinessModel === 'LAUNDRY';
   const isFashionActive = effectiveDomainConfig.primaryBusinessModel === 'FASHION_BUTIK';
@@ -601,45 +615,23 @@ export const HrModule: React.FC = () => {
         }`}
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5 min-w-0">
+          <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
+              <h2 className={`text-xl font-medium tracking-tight flex items-center gap-2 ${isLight ? 'text-slate-950' : 'text-white'}`}>
+                <Users className={`w-5 h-5 shrink-0 ${isLight ? 'text-cyan-600' : 'text-cyan-400'}`} />
+                <span>{hrHeaderSpec.title}</span>
+              </h2>
               <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono font-normal tracking-widest uppercase border ${
-                  isLight
-                    ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60'
-                    : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/35'
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold tracking-wider uppercase border ${
+                  isLight ? hrHeaderSpec.badgeClassName : hrHeaderSpec.darkBadgeClassName
                 }`}
               >
-                {isEn ? 'HUMAN RESOURCE & WORKFORCE MANAGEMENT' : 'SDM & MANAJEMEN KARYAWAN'}
-              </span>
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono font-normal tracking-widest uppercase border ${
-                  isLight
-                    ? 'bg-slate-50 text-slate-700 border-slate-300'
-                    : 'bg-[#0d1117] text-slate-300 border-slate-700'
-                }`}
-              >
-                JacS ERP HR
-              </span>
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-normal tracking-widest uppercase border ${
-                  isLight
-                    ? 'bg-emerald-50 border-emerald-500/60 text-emerald-700'
-                    : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-400'
-                }`}
-              >
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                <span>ONLINE — SYNCED</span>
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${hrHeaderSpec.dotClassName}`} />
+                <span>{hrHeaderSpec.lineBadge}</span>
               </span>
             </div>
-            <h2 className={`text-xl font-medium tracking-tight flex items-center gap-2.5 ${isLight ? 'text-slate-950' : 'text-white'}`}>
-              <Users className={`w-5 h-5 shrink-0 ${isLight ? 'text-cyan-600' : 'text-cyan-400'}`} />
-              <span>{isEn ? 'Human Resources & Workforce Management' : 'HR & Manajemen Karyawan'}</span>
-            </h2>
-            <p className={`text-sm font-normal max-w-2xl ${isLight ? 'text-slate-600' : 'text-[#8b949e]'}`}>
-              {isEn
-                ? 'Comprehensive personnel directory across operational divisions, shift attendance logs, leave verification, and integrated payroll.'
-                : 'Direktori personil operasional, pencatatan log presensi shift harian, verifikasi izin & cuti, serta pengelolaan slip gaji terpadu.'}
+            <p className={`text-xs font-normal truncate max-w-2xl ${isLight ? 'text-slate-600' : 'text-[#8b949e]'}`}>
+              {hrHeaderSpec.subtitle}
             </p>
           </div>
 
@@ -707,7 +699,7 @@ export const HrModule: React.FC = () => {
                   ? 'text-slate-900'
                   : 'text-white'
               }`}>
-                {pendingLeavesCount} Cuti
+                {pendingLeavesCount} {isEn ? 'Pending' : 'Cuti'}
               </span>
             </button>
           </div>

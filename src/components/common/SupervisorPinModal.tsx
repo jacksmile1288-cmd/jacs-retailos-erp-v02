@@ -65,6 +65,47 @@ const DEFAULT_REASONS_BY_ACTION: Record<SupervisorActionType, string[]> = {
   ],
 };
 
+const DEFAULT_REASONS_BY_ACTION_EN: Record<SupervisorActionType, string[]> = {
+  VOID_NOTA: [
+    'Customer Cancelled Purchase',
+    'Wrong Barcode / Item Entry',
+    'Change Payment Method',
+    'Duplicate Transaction',
+    'Other (Supervisor Approval)',
+  ],
+  HAPUS_ITEM: [
+    'Wrong Barcode Scanned',
+    'Customer Removed Item',
+    'Change Variant / Size',
+    'Incorrect Quantity Entry',
+  ],
+  DISKON_MANUAL: [
+    'Regular Customer Special Promo',
+    'Minor Packaging Compensation',
+    'Bulk / Wholesale Negotiation',
+    'Competitor Price Match',
+  ],
+  BUKA_LACI_KAS: [
+    'Change / Small Bills Exchange',
+    'Mid-Shift Cash Drop Pickup',
+    'Cash Count / Drawer Audit',
+    'Urgent Operational Expense',
+  ],
+  GANTI_PERAN: [
+    'Shift Supervision & Store Audit',
+    'Master Price / Stock Adjustment',
+    'System Configuration & Owner Reports',
+  ],
+};
+
+const SUPERVISOR_ACTION_LABELS_EN: Record<SupervisorActionType, string> = {
+  VOID_NOTA: 'Void Receipt',
+  HAPUS_ITEM: 'Remove Cart Item',
+  DISKON_MANUAL: 'Manual Discount',
+  BUKA_LACI_KAS: 'Open Cash Drawer',
+  GANTI_PERAN: 'Switch Role / Escalation',
+};
+
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 30_000;
 
@@ -82,12 +123,15 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
   defaultReason,
   onAuthorized,
 }) => {
-  const { users, managementAuthPin, theme, currentUser, activeUser } = useApp();
+  const { users, managementAuthPin, theme, language, currentUser, activeUser } = useApp();
   const isLight = theme === 'light';
+  const isEn = language === 'en';
 
   const resolvedOptions =
     reasonOptions && reasonOptions.length > 0
       ? reasonOptions
+      : isEn
+      ? DEFAULT_REASONS_BY_ACTION_EN[actionType]
       : DEFAULT_REASONS_BY_ACTION[actionType];
 
   const [pinInput, setPinInput] = useState('');
@@ -133,14 +177,20 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
     (candidatePin?: string) => {
       if (isLocked) {
         setErrorMessage(
-          `Terlalu banyak percobaan salah. Tunggu ${remainingLockSeconds} detik.`
+          isEn
+            ? `Too many failed attempts. Please wait ${remainingLockSeconds} seconds.`
+            : `Terlalu banyak percobaan salah. Tunggu ${remainingLockSeconds} detik.`
         );
         return;
       }
 
       const code = (candidatePin ?? pinInput).replace(/\D/g, '').slice(0, 6);
       if (code.length < 4) {
-        setErrorMessage('Masukkan minimal 4 hingga 6 digit PIN Supervisor.');
+        setErrorMessage(
+          isEn
+            ? 'Please enter at least 4 to 6 digits of Supervisor PIN.'
+            : 'Masukkan minimal 4 hingga 6 digit PIN Supervisor.'
+        );
         return;
       }
 
@@ -152,7 +202,9 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
 
       if (verification.valid) {
         const finalReason =
-          customReason.trim() || selectedReason || SUPERVISOR_ACTION_LABELS[actionType];
+          customReason.trim() ||
+          selectedReason ||
+          (isEn ? SUPERVISOR_ACTION_LABELS_EN[actionType] : SUPERVISOR_ACTION_LABELS[actionType]);
         setPinInput('');
         setErrorMessage(null);
         setFailedAttempts(0);
@@ -171,17 +223,22 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
           setLockoutUntil(until);
           setNowMs(Date.now());
           setErrorMessage(
-            '5x PIN salah beruntun. Otorisasi dikunci sementara selama 30 detik.'
+            isEn
+              ? '5 consecutive invalid PINs. Authorization temporarily locked for 30 seconds.'
+              : '5x PIN salah beruntun. Otorisasi dikunci sementara selama 30 detik.'
           );
         } else {
           setErrorMessage(
-            `PIN Supervisor tidak valid (${nextAttempts}/${MAX_FAILED_ATTEMPTS}).`
+            isEn
+              ? `Invalid Supervisor PIN (${nextAttempts}/${MAX_FAILED_ATTEMPTS}).`
+              : `PIN Supervisor tidak valid (${nextAttempts}/${MAX_FAILED_ATTEMPTS}).`
           );
         }
       }
     },
     [
       isLocked,
+      isEn,
       remainingLockSeconds,
       pinInput,
       users,
@@ -249,9 +306,11 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
   if (!isOpen) return null;
 
   const activeCashierLabel =
-    cashierName || currentUser?.name || activeUser?.name || 'Kasir POS';
+    cashierName || currentUser?.name || activeUser?.name || (isEn ? 'POS Cashier' : 'Kasir POS');
 
-  const actionLabel = SUPERVISOR_ACTION_LABELS[actionType];
+  const actionLabel = isEn
+    ? SUPERVISOR_ACTION_LABELS_EN[actionType]
+    : SUPERVISOR_ACTION_LABELS[actionType];
   const isDangerAction =
     actionType === 'VOID_NOTA' ||
     actionType === 'HAPUS_ITEM' ||
@@ -313,7 +372,7 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
                 id="supervisor-pin-modal-title"
                 className="font-bold text-sm sm:text-base mt-1"
               >
-                {title || 'Otorisasi PIN Supervisor / Owner'}
+                {title || (isEn ? 'Supervisor / Owner PIN Authorization' : 'Otorisasi PIN Supervisor / Owner')}
               </h3>
               <p
                 className={`text-[11px] mt-0.5 leading-relaxed ${
@@ -321,14 +380,16 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
                 }`}
               >
                 {subtitle ||
-                  'Masukkan 4–6 digit PIN Supervisor atau Owner untuk menyetujui aksi sensitif ini.'}
+                  (isEn
+                    ? 'Enter 4–6 digit Supervisor or Owner PIN to approve this sensitive action.'
+                    : 'Masukkan 4–6 digit PIN Supervisor atau Owner untuk menyetujui aksi sensitif ini.')}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup modal PIN"
+            aria-label={isEn ? 'Close PIN modal' : 'Tutup modal PIN'}
             className={`p-1.5 rounded-lg transition cursor-pointer ${
               isLight
                 ? 'text-slate-500 hover:bg-slate-200 hover:text-slate-900'
@@ -351,7 +412,7 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
           >
             <div>
               <div className="text-[10px] uppercase tracking-wider text-slate-500">
-                Kasir / Pemohon
+                {isEn ? 'Cashier / Requester' : 'Kasir / Pemohon'}
               </div>
               <div className="font-semibold truncate flex items-center gap-1 mt-0.5">
                 <UserCheck className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
@@ -360,7 +421,7 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
             </div>
             <div className="text-right">
               <div className="text-[10px] uppercase tracking-wider text-slate-500">
-                Nominal Terkait
+                {isEn ? 'Related Amount' : 'Nominal Terkait'}
               </div>
               <div className="font-mono font-bold text-amber-500 mt-0.5">
                 {typeof amount === 'number'
@@ -390,7 +451,7 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
                   isLight ? 'text-slate-600' : 'text-slate-400'
                 }`}
               >
-                Alasan Otorisasi (Tercatat di Audit Trail)
+                {isEn ? 'Authorization Reason (Logged in Audit Trail)' : 'Alasan Otorisasi (Tercatat di Audit Trail)'}
               </label>
               <select
                 value={selectedReason}
@@ -411,7 +472,7 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
                 type="text"
                 value={customReason}
                 onChange={(e) => setCustomReason(e.target.value)}
-                placeholder="Catatan tambahan opsional..."
+                placeholder={isEn ? 'Optional additional note...' : 'Catatan tambahan opsional...'}
                 maxLength={120}
                 className={`w-full rounded-xl px-3 py-1.5 text-xs border outline-none transition ${
                   isLight
@@ -446,7 +507,15 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
             <div className="text-[10px] text-slate-500 flex items-center justify-center gap-1.5">
               <Clock className="w-3 h-3" />
               <span>
-                Masukkan 4–6 digit PIN (Default Supervisor: <strong className="font-mono">123456</strong>)
+                {isEn ? (
+                  <>
+                    Enter 4–6 digit PIN (Default Supervisor: <strong className="font-mono">123456</strong>)
+                  </>
+                ) : (
+                  <>
+                    Masukkan 4–6 digit PIN (Default Supervisor: <strong className="font-mono">123456</strong>)
+                  </>
+                )}
               </span>
             </div>
 
@@ -534,7 +603,7 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
                   : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
               }`}
             >
-              Batal
+              {isEn ? 'Cancel' : 'Batal'}
             </button>
             <button
               type="button"
@@ -547,7 +616,7 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
               }`}
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>Verifikasi &amp; Setujui</span>
+              <span>{isEn ? 'Verify & Approve' : 'Verifikasi & Setujui'}</span>
             </button>
           </div>
         </div>

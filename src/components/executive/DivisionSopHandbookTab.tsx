@@ -448,9 +448,10 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
   isDark: isDarkProp,
   hideFeatureModeSwitch = false,
 }) => {
-  const { theme, businessProfile, showToast } = useApp();
+  const { theme, language, businessProfile, showToast } = useApp();
   const isDark = typeof isDarkProp === 'boolean' ? isDarkProp : theme === 'dark';
   const isLight = !isDark;
+  const isEn = language === 'en';
 
   const [handbookView, setHandbookView] = useState<'divisions' | 'features'>('divisions');
   const [selectedDivision, setSelectedDivision] = useState<DivisionSopId>('ALL');
@@ -648,7 +649,11 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
               }`}
             >
               <ClipboardCheck className="w-3.5 h-3.5" />
-              <span>SOP Standar Kerja per Divisi (Siap Teruskan)</span>
+              <span>
+                {isEn
+                  ? 'Division Work Standards SOP (Ready to Share)'
+                  : 'SOP Standar Kerja per Divisi (Siap Teruskan)'}
+              </span>
             </button>
             <button
               type="button"
@@ -663,11 +668,15 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
               }`}
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span>SOP Operasional Setiap Fitur (6 Kategori)</span>
+              <span>
+                {isEn
+                  ? 'Feature Operational SOP (6 Categories)'
+                  : 'SOP Operasional Setiap Fitur (6 Kategori)'}
+              </span>
             </button>
           </div>
           <div className="px-2 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-            Jacs Enterprise · Exc Manager &amp; Kepatuhan Staf
+            {isEn ? 'Jacs Enterprise · Exc Manager & Staff Compliance' : 'Jacs Enterprise · Exc Manager & Kepatuhan Staf'}
           </div>
         </div>
       )}
@@ -705,14 +714,22 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
                   <span aria-hidden="true">·</span>
                   <span>{storeName}</span>
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">6 Divisi Operasional</span>
+                  <span className="font-mono tabular-nums">
+                    {isEn ? '6 Operational Divisions' : '6 Divisi Operasional'}
+                  </span>
                 </div>
                 <h2 className="text-xl font-bold tracking-tight flex items-center gap-2.5 text-slate-900 dark:text-white">
                   <ClipboardCheck className="w-5 h-5 text-cyan-500 shrink-0" />
-                  <span>SOP Standar Pekerjaan &amp; Cara Kerja per Divisi</span>
+                  <span>
+                    {isEn
+                      ? 'Division Work Standards & Operational SOP'
+                      : 'SOP Standar Pekerjaan & Cara Kerja per Divisi'}
+                  </span>
                 </h2>
                 <p className={`text-xs leading-relaxed max-w-3xl ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                  Panduan tugas harian (Awal Shift, Saat Operasional, Akhir Shift), standar cara kerja, batas keamanan RBAC &amp; PIN Supervisor, serta indikator kepatuhan (KPI) yang siap diteruskan ke grup WhatsApp atau dicetak PDF untuk setiap karyawan.
+                  {isEn
+                    ? 'Daily task guide (Opening, Operations, Closing), workflow standards, RBAC & Supervisor PIN security guardrails, and compliance KPIs ready to share via WhatsApp or print as PDF.'
+                    : 'Panduan tugas harian (Awal Shift, Saat Operasional, Akhir Shift), standar cara kerja, batas keamanan RBAC & PIN Supervisor, serta indikator kepatuhan (KPI) yang siap diteruskan ke grup WhatsApp atau dicetak PDF untuk setiap karyawan.'}
                 </p>
               </div>
 
@@ -751,9 +768,15 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
                   )}
                   <span>
                     {copiedKey === (activeDivisionObj?.id || '__ALL__')
-                      ? 'SOP Tersalin'
+                      ? isEn
+                        ? 'SOP Copied'
+                        : 'SOP Tersalin'
                       : activeDivisionObj
-                        ? `Salin SOP ${activeDivisionObj.shortName}`
+                        ? isEn
+                          ? `Copy ${activeDivisionObj.shortName} SOP`
+                          : `Salin SOP ${activeDivisionObj.shortName}`
+                        : isEn
+                        ? 'Copy Division SOP'
                         : 'Salin SOP Divisi'}
                   </span>
                 </button>
@@ -764,7 +787,7 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
                   className="px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>Cetak / Simpan PDF SOP Divisi</span>
+                  <span>{isEn ? 'Print / Save PDF SOP' : 'Cetak / Simpan PDF SOP Divisi'}</span>
                 </button>
               </div>
             </div>
@@ -785,7 +808,7 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
                   }`}
                 >
                   <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                  <span>Semua Divisi</span>
+                  <span>{isEn ? 'All Divisions' : 'Semua Divisi'}</span>
                   <span
                     className={`font-mono text-[11px] tabular-nums ${
                       selectedDivision === 'ALL' ? 'text-cyan-100' : 'text-slate-400'

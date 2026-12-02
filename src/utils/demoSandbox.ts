@@ -51,7 +51,7 @@ export const DEMO_BUSINESS_PROFILE_META: Record<string, DemoBusinessProfileMeta>
     businessType: 'WORKSHOP',
     unitName: 'JacS Bengkel & Otomotif Demo',
     tagline: 'Servis Kendaraan & Sparepart Otomotif',
-    modelHint: 'MINIMARKET',
+    modelHint: 'BENGKEL_OTOMOTIF',
   },
   SALON: {
     businessType: 'SALON',
@@ -75,7 +75,7 @@ export const DEMO_BUSINESS_PROFILE_META: Record<string, DemoBusinessProfileMeta>
     businessType: 'ELECTRONICS',
     unitName: 'JacS Elektronik & Gadget Demo',
     tagline: 'Gadget, Serial Number / IMEI & Garansi',
-    modelHint: 'MINIMARKET',
+    modelHint: 'ELEKTRONIK_GADGET',
   },
   LAUNDRY: {
     businessType: 'LAUNDRY',

@@ -104,6 +104,39 @@ export function getSectorTerminalSubtitle(
   const modelUpper = String(primaryBusinessModel || '').trim().toUpperCase();
   const sectorUpper = String(sector || '').trim().toUpperCase();
 
+  if (
+    modelUpper === 'BENGKEL_OTOMOTIF' ||
+    modelUpper === 'WORKSHOP' ||
+    modelUpper.includes('BENGKEL') ||
+    modelUpper.includes('OTOMOTIF')
+  ) {
+    return 'Bengkel & Otomotif Terminal';
+  }
+  if (
+    modelUpper === 'ELEKTRONIK_GADGET' ||
+    modelUpper === 'ELECTRONICS' ||
+    modelUpper.includes('ELEKTRONIK') ||
+    modelUpper.includes('GADGET')
+  ) {
+    return 'Elektronik & Gadget Terminal';
+  }
+  if (
+    modelUpper === 'TOKO_OBAT_KESEHATAN' ||
+    modelUpper === 'PHARMACY' ||
+    modelUpper.includes('APOTEK') ||
+    modelUpper.includes('OBAT')
+  ) {
+    return 'Apotek & Kesehatan Terminal';
+  }
+  if (
+    modelUpper === 'GROSIR_BESAR' ||
+    modelUpper === 'GROSIR_KECIL' ||
+    modelUpper === 'DEPO_DISTRIBUTOR' ||
+    modelUpper === 'WHOLESALE' ||
+    modelUpper.includes('GROSIR')
+  ) {
+    return 'Grosir & Distribusi Terminal';
+  }
   if (modelUpper === 'LAUNDRY' || modelUpper.includes('LAUNDRY') || modelUpper.includes('BINATU')) {
     return 'Laundry & Binatu Terminal';
   }
@@ -135,12 +168,13 @@ export function getSectorTerminalSubtitle(
   if (
     sectorUpper === 'BUILDING' ||
     modelUpper === 'BAHAN_BANGUNAN_MATERIAL' ||
+    modelUpper === 'CONSTRUCTION' ||
     modelUpper.includes('BANGUNAN') ||
     modelUpper.includes('MATERIAL')
   ) {
     return 'Depo Material & Bangunan Terminal';
   }
-  return 'Retail & Store Terminal';
+  return 'Minimarket & Ritel Terminal';
 }
 
 export function getSectorPosModeLabel(
@@ -150,6 +184,30 @@ export function getSectorPosModeLabel(
   const modelUpper = String(primaryBusinessModel || '').trim().toUpperCase();
   const sectorUpper = String(sector || '').trim().toUpperCase();
 
+  if (
+    modelUpper === 'BENGKEL_OTOMOTIF' ||
+    modelUpper === 'WORKSHOP' ||
+    modelUpper.includes('BENGKEL') ||
+    modelUpper.includes('OTOMOTIF')
+  ) {
+    return 'POS Bengkel & Otomotif';
+  }
+  if (
+    modelUpper === 'ELEKTRONIK_GADGET' ||
+    modelUpper === 'ELECTRONICS' ||
+    modelUpper.includes('ELEKTRONIK') ||
+    modelUpper.includes('GADGET')
+  ) {
+    return 'POS Elektronik & Gadget';
+  }
+  if (
+    modelUpper === 'TOKO_OBAT_KESEHATAN' ||
+    modelUpper === 'PHARMACY' ||
+    modelUpper.includes('APOTEK') ||
+    modelUpper.includes('OBAT')
+  ) {
+    return 'POS Apotek & Kesehatan';
+  }
   if (modelUpper === 'LAUNDRY' || modelUpper.includes('LAUNDRY') || modelUpper.includes('BINATU')) {
     return 'POS Laundry & Binatu';
   }
@@ -159,7 +217,7 @@ export function getSectorPosModeLabel(
     modelUpper.includes('BARBER') ||
     modelUpper.includes('SALON')
   ) {
-    return 'POS Jasa & Layanan';
+    return 'POS Salon & Barbershop';
   }
   if (
     sectorUpper === 'FNB' ||
@@ -181,6 +239,7 @@ export function getSectorPosModeLabel(
   if (
     sectorUpper === 'BUILDING' ||
     modelUpper === 'BAHAN_BANGUNAN_MATERIAL' ||
+    modelUpper === 'CONSTRUCTION' ||
     modelUpper.includes('BANGUNAN') ||
     modelUpper.includes('MATERIAL')
   ) {
@@ -190,11 +249,12 @@ export function getSectorPosModeLabel(
     modelUpper === 'GROSIR_BESAR' ||
     modelUpper === 'GROSIR_KECIL' ||
     modelUpper === 'DEPO_DISTRIBUTOR' ||
+    modelUpper === 'WHOLESALE' ||
     modelUpper.includes('GROSIR')
   ) {
     return 'POS Grosir & Distribusi';
   }
-  return 'POS Retail';
+  return 'POS Minimarket & Ritel';
 }
 
 export function resolveSynchronizedTerminalDisplayName(
@@ -230,12 +290,42 @@ export function generatePosStations(
     const isLaundryPrimary =
       posType === 'POS_JASA_LAYANAN' &&
       primaryBusinessModel === 'LAUNDRY';
+    const isWorkshopPrimary =
+      posType === 'POS_RETAIL' &&
+      primaryBusinessModel === 'BENGKEL_OTOMOTIF' &&
+      safePosTypes.length === 1;
+    const isElectronicsPrimary =
+      posType === 'POS_RETAIL' &&
+      primaryBusinessModel === 'ELEKTRONIK_GADGET' &&
+      safePosTypes.length === 1;
+    const isPharmacyPrimary =
+      posType === 'POS_RETAIL' &&
+      primaryBusinessModel === 'TOKO_OBAT_KESEHATAN' &&
+      safePosTypes.length === 1;
 
     const resolvedPosTypeLabel = isLaundryPrimary
       ? 'POS Laundry & Binatu'
       : isFashionPrimary
       ? 'POS Fashion & Butik'
+      : isWorkshopPrimary
+      ? 'POS Bengkel & Otomotif'
+      : isElectronicsPrimary
+      ? 'POS Elektronik & Gadget'
+      : isPharmacyPrimary
+      ? 'POS Apotek & Kesehatan'
       : opt.label;
+
+    const resolvedEmoji = isLaundryPrimary
+      ? '🧺'
+      : isFashionPrimary
+      ? '👗'
+      : isWorkshopPrimary
+      ? '🔧'
+      : isElectronicsPrimary
+      ? '📱'
+      : isPharmacyPrimary
+      ? '💊'
+      : opt.emoji;
 
     return {
       stationCode,
@@ -245,7 +335,7 @@ export function generatePosStations(
       posTypeLabel: resolvedPosTypeLabel,
       posCode: opt.code,
       modelType: isFashionPrimary ? 'fashion' : isLaundryPrimary ? 'laundry' : opt.modelType,
-      emoji: isLaundryPrimary ? '🧺' : isFashionPrimary ? '👗' : opt.emoji,
+      emoji: resolvedEmoji,
       displayName: `${stationCode} · ${resolvedPosTypeLabel}`,
       colorHex: DEFAULT_TERMINAL_COLORS[idx % DEFAULT_TERMINAL_COLORS.length],
     };

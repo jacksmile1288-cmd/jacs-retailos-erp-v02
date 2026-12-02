@@ -75,6 +75,7 @@ import {
   PosStationDescriptor,
   resolveSynchronizedTerminalDisplayName,
 } from '../../utils/terminalConfigUtils';
+import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
 import {
   loadPromoCampaignsForDomain,
   filterPromotionProgramsByDomain,
@@ -225,6 +226,18 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
     activeCashierQuota,
     triggerSilentAutoBackupIfDue,
   } = useApp();
+
+  const posHeaderSpec = useMemo(
+    () =>
+      resolveModuleHeaderSpec('pos', {
+        businessProfile,
+        businessDomainConfig,
+        activeSector,
+        activeBusinessType: businessType,
+        language: globalLanguage,
+      }),
+    [businessProfile, businessDomainConfig, activeSector, businessType, globalLanguage]
+  );
 
   const isFnbMode =
     businessType === 'FNB' ||
@@ -4537,15 +4550,27 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
                   <div className="w-7 h-7 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-600 dark:text-cyan-400 flex items-center justify-center font-mono font-normal text-xs shrink-0">
                     POS
                   </div>
-                  <div>
-                    <h2 className="text-base leading-6 font-medium tracking-tight">
-                      {language === 'ID' ? 'Terminal Point of Sale' : 'Point of Sale Terminals'}
-                    </h2>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Arsitektur: <strong className="text-emerald-600 dark:text-emerald-400">{getOperationalTopologyOption('NON_BLOCKING_ERP').shortLabel}</strong>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base leading-6 font-medium tracking-tight">
+                        {posHeaderSpec.title}
+                      </h2>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                          isLight ? posHeaderSpec.badgeClassName : posHeaderSpec.darkBadgeClassName
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${posHeaderSpec.dotClassName}`} />
+                        <span>{posHeaderSpec.lineBadge}</span>
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {posHeaderSpec.subtitle}
                       {' • '}
-                      Loket Terikat: <strong className="font-mono text-cyan-600 dark:text-cyan-300">{activeDeviceIdentity?.stationCode || 'POS-01'}</strong>
-                      {visiblePosIdentities.length > 1 ? ` (dari ${visiblePosIdentities.length} loket terdaftar)` : ''}
+                      {isEn ? 'Station:' : 'Loket:'} <strong className="font-mono text-cyan-600 dark:text-cyan-300">{activeDeviceIdentity?.stationCode || 'POS-01'}</strong>
+                      {visiblePosIdentities.length > 1
+                        ? ` (${visiblePosIdentities.length} ${isEn ? 'stations' : 'loket'})`
+                        : ''}
                     </p>
                   </div>
                 </div>
@@ -4558,13 +4583,13 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
                           ? 'bg-cyan-50 text-cyan-800 border-cyan-300'
                           : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
                       }`}
-                      title="Aturan 1 Akun Kasir = 1 Loket Terikat"
+                      title={isEn ? 'Policy: 1 Cashier Account = 1 Bound Station' : 'Aturan 1 Akun Kasir = 1 Loket Terikat'}
                     >
                       <Monitor className="w-3 h-3" />
                       <span>
                         {assignedCashierStationCode
-                          ? `Akun Terikat: ${assignedCashierStationCode}`
-                          : `PC Terikat: ${boundStation?.stationCode || activeStationCode}`}
+                          ? `${isEn ? 'Account Bound' : 'Akun Terikat'}: ${assignedCashierStationCode}`
+                          : `${isEn ? 'PC Bound' : 'PC Terikat'}: ${boundStation?.stationCode || activeStationCode}`}
                       </span>
                     </span>
                   )}

@@ -482,8 +482,9 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
   compactHeader = false,
   onCloseModal,
 }) => {
-  const { theme, showToast } = useApp();
+  const { theme, language, showToast } = useApp();
   const isLight = theme === 'light';
+  const isEn = language === 'en';
 
   const [selectedCategory, setSelectedCategory] = useState<SopCategoryId>('all');
   const [selectedRole, setSelectedRole] = useState<SopTargetRole>(initialRoleFilter);
@@ -608,9 +609,11 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
             <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span>Jacs Enterprise</span>
               <span aria-hidden="true">·</span>
-              <span>Pusat Panduan Operasional</span>
+              <span>{isEn ? 'Operational Guide Center' : 'Pusat Panduan Operasional'}</span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">{OPERATIONAL_SOP_ENTRIES.length} Prosedur Aktif</span>
+              <span className="font-mono tabular-nums">
+                {OPERATIONAL_SOP_ENTRIES.length} {isEn ? 'Active Procedures' : 'Prosedur Aktif'}
+              </span>
             </div>
             <h2
               className={`${
@@ -620,10 +623,12 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
               }`}
             >
               <BookOpen className="w-5 h-5 text-cyan-500 shrink-0" />
-              <span>SOP Operasional Setiap Fitur</span>
+              <span>{isEn ? 'Feature Operational SOP Guide' : 'SOP Operasional Setiap Fitur'}</span>
             </h2>
             <p className={`text-xs leading-relaxed max-w-3xl ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-              Panduan standar operasional terstruktur untuk Owner, Supervisor, dan Kasir — mencakup pengaturan SuperAdmin, transaksi POS, cetak thermal &amp; label rak, PIN otorisasi RBAC, struk &amp; Z-Report WhatsApp, hingga sinkronisasi cloud &amp; rilis produksi.
+              {isEn
+                ? 'Structured standard operating guide for Owner, Supervisor, and Cashier — covering SuperAdmin setup, POS transactions, thermal & shelf label printing, RBAC Supervisor PIN, WhatsApp receipts & Z-Report, and cloud sync & production release.'
+                : 'Panduan standar operasional terstruktur untuk Owner, Supervisor, dan Kasir — mencakup pengaturan SuperAdmin, transaksi POS, cetak thermal & label rak, PIN otorisasi RBAC, struk & Z-Report WhatsApp, hingga sinkronisasi cloud & rilis produksi.'}
             </p>
           </div>
 
@@ -637,10 +642,12 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
                     ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
                     : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
                 }`}
-                title="Reset semua checklist verifikasi"
+                title={isEn ? 'Reset all verification checklists' : 'Reset semua checklist verifikasi'}
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span className="tabular-nums">Reset Cek ({totalCheckedCount})</span>
+                <span className="tabular-nums">
+                  {isEn ? `Reset Checks (${totalCheckedCount})` : `Reset Cek (${totalCheckedCount})`}
+                </span>
               </button>
             )}
             <button
@@ -656,7 +663,15 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
               }`}
             >
               {copiedId === '__ALL__' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedId === '__ALL__' ? 'Tersalin' : 'Salin SOP'}</span>
+              <span>
+                {copiedId === '__ALL__'
+                  ? isEn
+                    ? 'Copied'
+                    : 'Tersalin'
+                  : isEn
+                  ? 'Copy SOP'
+                  : 'Salin SOP'}
+              </span>
             </button>
             <button
               type="button"
@@ -665,7 +680,7 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
               className="px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>Cetak SOP</span>
+              <span>{isEn ? 'Print SOP' : 'Cetak SOP'}</span>
             </button>
             {onCloseModal && (
               <button
@@ -676,7 +691,7 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
                     ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
                     : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
                 }`}
-                aria-label="Tutup panduan SOP"
+                aria-label={isEn ? 'Close SOP guide' : 'Tutup panduan SOP'}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -693,7 +708,11 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari kata kunci SOP (misal: 58mm, Z-Report, Magic Link, 123456, Void Nota, Supabase, Vercel, 60x35mm)..."
+              placeholder={
+                isEn
+                  ? 'Search SOP keywords (e.g., 58mm, Z-Report, Magic Link, 123456, Void, Supabase, Vercel, 60x35mm)...'
+                  : 'Cari kata kunci SOP (misal: 58mm, Z-Report, Magic Link, 123456, Void Nota, Supabase, Vercel, 60x35mm)...'
+              }
               className={`w-full pl-10 pr-9 py-2.5 rounded-lg border text-xs outline-none transition ${
                 isLight
                   ? 'bg-slate-50 border-slate-200 text-slate-900 focus:bg-white focus:border-cyan-500'
@@ -705,7 +724,7 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
                 type="button"
                 onClick={() => setSearchQuery('')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                aria-label="Hapus pencarian SOP"
+                aria-label={isEn ? 'Clear SOP search' : 'Hapus pencarian SOP'}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -718,14 +737,14 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
               isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950 border-slate-800'
             }`}
             role="group"
-            aria-label="Filter peran pengguna"
+            aria-label={isEn ? 'Filter user role' : 'Filter peran pengguna'}
           >
             {(
               [
-                { id: 'ALL', label: 'Semua Peran' },
+                { id: 'ALL', label: isEn ? 'All Roles' : 'Semua Peran' },
                 { id: 'OWNER', label: 'Owner' },
                 { id: 'SUPERVISOR', label: 'Supervisor' },
-                { id: 'CASHIER', label: 'Kasir' },
+                { id: 'CASHIER', label: isEn ? 'Cashier' : 'Kasir' },
               ] as const
             ).map((roleOpt) => {
               const active = selectedRole === roleOpt.id;
