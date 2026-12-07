@@ -1,6 +1,6 @@
 import { InternalChatDivisionKey, User } from '../types';
 
-export type RbacRole = 'OWNER' | 'MANAGER' | 'WAREHOUSE' | 'CASHIER';
+export type RbacRole = 'OWNER' | 'MANAGER' | 'WAREHOUSE' | 'CASHIER' | 'FINANCE' | 'PURCHASING' | 'HR';
 
 export type RbacModuleId =
   | 'admin'
@@ -120,13 +120,46 @@ export const RBAC_ROLE_META: Record<RbacRole, RbacRoleMeta> = {
   },
   WAREHOUSE: {
     role: 'WAREHOUSE',
-    label: 'Admin Gudang / Purchasing',
+    label: 'Admin Gudang',
     shortLabel: 'WAREHOUSE',
     description:
-      'Akses khusus Dashboard Stok, Master Produk, Mutasi Gudang, Opname, dan Pembelian (PO). Terblokir dari POS, Laba Rugi & SuperAdmin.',
+      'Akses khusus Dashboard Stok, Master Produk, dan Mutasi Gudang. Terblokir dari POS, Keuangan & SuperAdmin.',
     badgeDark: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
     badgeLight: 'bg-emerald-100 text-emerald-900 border-emerald-300',
     defaultModule: 'warehouse',
+    rank: 2,
+  },
+  FINANCE: {
+    role: 'FINANCE',
+    label: 'Divisi Keuangan & Akuntansi',
+    shortLabel: 'FINANCE',
+    description:
+      'Akses khusus modul Keuangan, Jurnal, Buku Besar, dan Laba Rugi.',
+    badgeDark: 'bg-blue-500/20 text-blue-300 border-blue-500/40',
+    badgeLight: 'bg-blue-100 text-blue-900 border-blue-300',
+    defaultModule: 'finance',
+    rank: 2,
+  },
+  PURCHASING: {
+    role: 'PURCHASING',
+    label: 'Divisi Pengadaan / PO',
+    shortLabel: 'PURCHASING',
+    description:
+      'Akses khusus modul Pengadaan, Supplier, dan Purchase Order.',
+    badgeDark: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
+    badgeLight: 'bg-purple-100 text-purple-900 border-purple-300',
+    defaultModule: 'purchasing',
+    rank: 2,
+  },
+  HR: {
+    role: 'HR',
+    label: 'Divisi SDM & Gaji',
+    shortLabel: 'HR',
+    description:
+      'Akses khusus modul Human Resources, Penggajian & Absensi.',
+    badgeDark: 'bg-pink-500/20 text-pink-300 border-pink-500/40',
+    badgeLight: 'bg-pink-100 text-pink-900 border-pink-300',
+    defaultModule: 'hr',
     rank: 2,
   },
   CASHIER: {
@@ -165,7 +198,10 @@ export const RBAC_ALLOWED_MODULES: Record<RbacRole, RbacModuleId[]> = {
     'finance',
     'team-chat',
   ],
-  WAREHOUSE: ['warehouse', 'master-data', 'purchasing', 'team-chat'],
+  WAREHOUSE: ['warehouse', 'master-data', 'team-chat'],
+  FINANCE: ['finance', 'master-data', 'team-chat'],
+  PURCHASING: ['purchasing', 'master-data', 'team-chat'],
+  HR: ['hr', 'team-chat'],
   CASHIER: ['pos'],
 };
 
@@ -173,6 +209,9 @@ export const RBAC_ROLE_LIST: RbacRole[] = [
   'OWNER',
   'MANAGER',
   'WAREHOUSE',
+  'FINANCE',
+  'PURCHASING',
+  'HR',
   'CASHIER',
 ];
 
@@ -333,29 +372,53 @@ export function resolveRbacRole(
   }
 
   if (
+    roleStr === 'FINANCE' ||
+    divisionStr === 'FINANCE' ||
+    roleStr.includes('FINANCE') ||
+    roleStr.includes('KEUANGAN') ||
+    divisionStr === 'KEUANGAN'
+  ) {
+    return 'FINANCE';
+  }
+
+  if (
+    roleStr === 'PURCHASING' ||
+    divisionStr === 'PURCHASING' ||
+    roleStr.includes('PURCHASING') ||
+    roleStr.includes('PEMBELIAN') ||
+    divisionStr === 'PEMBELIAN'
+  ) {
+    return 'PURCHASING';
+  }
+
+  if (
+    roleStr === 'HR' ||
+    divisionStr === 'HR' ||
+    roleStr.includes('HR') ||
+    roleStr.includes('SDM') ||
+    divisionStr === 'SDM'
+  ) {
+    return 'HR';
+  }
+
+  if (
     roleStr === 'MANAGER' ||
     roleStr === 'SUPERVISOR' ||
     roleStr.includes('MANAGER') ||
     roleStr.includes('MANAJER') ||
     roleStr.includes('SUPERVISOR') ||
     roleStr.includes('EXECUTIVE') ||
-    roleStr.includes('FINANCE') ||
-    divisionStr === 'EXECUTIVE' ||
-    divisionStr === 'FINANCE' ||
-    divisionStr === 'HR'
+    divisionStr === 'EXECUTIVE'
   ) {
     return 'MANAGER';
   }
 
   if (
     roleStr === 'WAREHOUSE' ||
-    roleStr === 'PURCHASING' ||
     roleStr.includes('GUDANG') ||
     roleStr.includes('WAREHOUSE') ||
-    roleStr.includes('PURCHASING') ||
     roleStr.includes('INVENTORY') ||
-    divisionStr === 'WAREHOUSE' ||
-    divisionStr === 'PURCHASING'
+    divisionStr === 'WAREHOUSE'
   ) {
     return 'WAREHOUSE';
   }
@@ -596,6 +659,9 @@ export function createRoleProfileUser(
     if (role === 'OWNER') return r.includes('SUPER') || r.includes('OWNER') || d === 'SUPER_ADMIN';
     if (role === 'MANAGER') return r.includes('MANAGER') || r.includes('MANAJER') || r.includes('SUPERVISOR');
     if (role === 'WAREHOUSE') return r.includes('GUDANG') || r.includes('WAREHOUSE') || d === 'WAREHOUSE';
+    if (role === 'FINANCE') return r.includes('FINANCE') || d === 'FINANCE';
+    if (role === 'PURCHASING') return r.includes('PURCHASING') || d === 'PURCHASING';
+    if (role === 'HR') return r.includes('HR') || d === 'HR';
     return r.includes('KASIR') || r.includes('CASHIER') || d === 'POS';
   });
 
@@ -609,6 +675,12 @@ export function createRoleProfileUser(
           ? 'Manager'
           : role === 'WAREHOUSE'
           ? 'Inventory Staff'
+          : role === 'FINANCE'
+          ? 'Finance Staff'
+          : role === 'PURCHASING'
+          ? 'Purchasing Staff'
+          : role === 'HR'
+          ? 'HR Staff'
           : 'Kasir',
       division:
         role === 'OWNER'
@@ -617,6 +689,12 @@ export function createRoleProfileUser(
           ? 'EXECUTIVE'
           : role === 'WAREHOUSE'
           ? 'WAREHOUSE'
+          : role === 'FINANCE'
+          ? 'FINANCE'
+          : role === 'PURCHASING'
+          ? 'PURCHASING'
+          : role === 'HR'
+          ? 'HR'
           : 'POS',
     };
   }
@@ -645,12 +723,42 @@ export function createRoleProfileUser(
     WAREHOUSE: {
       id: 'rbac-warehouse-01',
       user_id: 'rbac-warehouse-01',
-      name: 'Admin Gudang & Purchasing',
+      name: 'Admin Gudang',
       email: 'warehouse@jacs-retail.local',
       status: 'Active',
       role: 'Inventory Staff',
       division: 'WAREHOUSE',
       pin: '2222',
+    },
+    FINANCE: {
+      id: 'rbac-finance-01',
+      user_id: 'rbac-finance-01',
+      name: 'Staf Keuangan & Akuntansi',
+      email: 'finance@jacs-retail.local',
+      status: 'Active',
+      role: 'Finance Staff',
+      division: 'FINANCE',
+      pin: '3333',
+    },
+    PURCHASING: {
+      id: 'rbac-purchasing-01',
+      user_id: 'rbac-purchasing-01',
+      name: 'Staf Pengadaan & PO',
+      email: 'purchasing@jacs-retail.local',
+      status: 'Active',
+      role: 'Purchasing Staff',
+      division: 'PURCHASING',
+      pin: '4444',
+    },
+    HR: {
+      id: 'rbac-hr-01',
+      user_id: 'rbac-hr-01',
+      name: 'Staf SDM & Gaji',
+      email: 'hr@jacs-retail.local',
+      status: 'Active',
+      role: 'HR Staff',
+      division: 'HR',
+      pin: '5555',
     },
     CASHIER: {
       id: 'rbac-cashier-01',

@@ -913,115 +913,127 @@ const MainLayout: React.FC = () => {
           )}
 
           {/* 3. Lencana Peran Aktif & Quick Role Switcher (OWNER / MANAGER / WAREHOUSE / CASHIER) */}
-          <div className="relative shrink-0" ref={roleSwitcherMenuRef}>
-            <button
-              type="button"
-              id="btn-rbac-role-switcher"
-              onClick={() => {
-                setIsWorkspaceMenuOpen(false);
-                setIsCashierStatusMenuOpen(false);
-                setIsRoleSwitcherOpen((prev) => !prev);
-              }}
-              className={`h-[34px] px-2 sm:px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+          {activeRbacRole === 'OWNER' || isDemoSandbox ? (
+            <div className="relative shrink-0" ref={roleSwitcherMenuRef}>
+              <button
+                type="button"
+                id="btn-rbac-role-switcher"
+                onClick={() => {
+                  setIsWorkspaceMenuOpen(false);
+                  setIsCashierStatusMenuOpen(false);
+                  setIsRoleSwitcherOpen((prev) => !prev);
+                }}
+                className={`h-[34px] px-2 sm:px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                  isLight ? activeRoleMeta.badgeLight : activeRoleMeta.badgeDark
+                }`}
+                title={`Peran Aktif: ${activeRoleMeta.label} (${activeRbacRole}) — Klik untuk Ganti Akun / Switch Role`}
+                aria-label={`Peran aktif ${activeRbacRole}, klik untuk ganti peran`}
+              >
+                <UserCog className="w-3.5 h-3.5 shrink-0" />
+                <span className="font-mono tracking-wider">{activeRbacRole}</span>
+                <ChevronDown
+                  className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
+                    isRoleSwitcherOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {isRoleSwitcherOpen && (
+                <div
+                  id="rbac-role-switcher-menu"
+                  className={`absolute right-0 mt-2.5 w-80 max-w-[92vw] rounded-xl border shadow-2xl p-2 z-50 space-y-1.5 ${
+                    isLight
+                      ? 'bg-white border-slate-200 text-slate-900'
+                      : 'bg-slate-900 border-slate-700 text-slate-100'
+                  }`}
+                >
+                  <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold">
+                        {language === 'en' ? 'Switch Account / Role (RBAC)' : 'Ganti Akun / Switch Role (RBAC)'}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        {language === 'en'
+                          ? 'Escalating to Manager / Owner requires Supervisor PIN'
+                          : 'Naik ke Manager / Owner wajib PIN Supervisor'}
+                      </div>
+                    </div>
+                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-500/15 font-bold">
+                      RBAC
+                    </span>
+                  </div>
+                  {RBAC_ROLE_LIST.map((roleKey) => {
+                    const meta = RBAC_ROLE_META[roleKey];
+                    const isCurrent = roleKey === activeRbacRole;
+                    const needsPin = requiresRoleEscalationPin(activeRbacRole, roleKey);
+                    return (
+                      <button
+                        key={roleKey}
+                        type="button"
+                        onClick={() => handleRequestRoleSwitch(roleKey)}
+                        className={`w-full text-left p-2.5 rounded-xl border transition cursor-pointer flex items-start justify-between gap-2 ${
+                          isCurrent
+                            ? isLight
+                              ? 'bg-cyan-50 border-cyan-300'
+                              : 'bg-cyan-500/15 border-cyan-500/40'
+                            : isLight
+                            ? 'bg-slate-50/60 hover:bg-slate-100 border-slate-200'
+                            : 'bg-slate-950/60 hover:bg-slate-800 border-slate-800'
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                                isLight ? meta.badgeLight : meta.badgeDark
+                              }`}
+                            >
+                              {meta.shortLabel}
+                            </span>
+                            <span className="text-xs font-bold truncate">{meta.label}</span>
+                          </div>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                            {meta.description}
+                          </p>
+                        </div>
+                        <div className="shrink-0 pt-0.5">
+                          {isCurrent ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                          ) : needsPin ? (
+                            <span
+                              title={
+                                language === 'en'
+                                  ? 'Requires Supervisor / Owner PIN'
+                                  : 'Wajib PIN Supervisor / Owner'
+                              }
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-500 text-[9px] font-bold"
+                            >
+                              <Lock className="w-2.5 h-2.5" />
+                              PIN
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-slate-400 font-medium">
+                              {language === 'en' ? 'Select' : 'Pilih'}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div
+              className={`h-[34px] px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 isLight ? activeRoleMeta.badgeLight : activeRoleMeta.badgeDark
               }`}
-              title={`Peran Aktif: ${activeRoleMeta.label} (${activeRbacRole}) — Klik untuk Ganti Akun / Switch Role`}
-              aria-label={`Peran aktif ${activeRbacRole}, klik untuk ganti peran`}
+              title={`Peran Aktif: ${activeRoleMeta.label} (${activeRbacRole})`}
             >
               <UserCog className="w-3.5 h-3.5 shrink-0" />
               <span className="font-mono tracking-wider">{activeRbacRole}</span>
-              <ChevronDown
-                className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
-                  isRoleSwitcherOpen ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-
-            {isRoleSwitcherOpen && (
-              <div
-                id="rbac-role-switcher-menu"
-                className={`absolute right-0 mt-2.5 w-80 max-w-[92vw] rounded-xl border shadow-2xl p-2 z-50 space-y-1.5 ${
-                  isLight
-                    ? 'bg-white border-slate-200 text-slate-900'
-                    : 'bg-slate-900 border-slate-700 text-slate-100'
-                }`}
-              >
-                <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs font-bold">
-                      {language === 'en' ? 'Switch Account / Role (RBAC)' : 'Ganti Akun / Switch Role (RBAC)'}
-                    </div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      {language === 'en'
-                        ? 'Escalating to Manager / Owner requires Supervisor PIN'
-                        : 'Naik ke Manager / Owner wajib PIN Supervisor'}
-                    </div>
-                  </div>
-                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-500/15 font-bold">
-                    4 TIER
-                  </span>
-                </div>
-                {RBAC_ROLE_LIST.map((roleKey) => {
-                  const meta = RBAC_ROLE_META[roleKey];
-                  const isCurrent = roleKey === activeRbacRole;
-                  const needsPin = requiresRoleEscalationPin(activeRbacRole, roleKey);
-                  return (
-                    <button
-                      key={roleKey}
-                      type="button"
-                      onClick={() => handleRequestRoleSwitch(roleKey)}
-                      className={`w-full text-left p-2.5 rounded-xl border transition cursor-pointer flex items-start justify-between gap-2 ${
-                        isCurrent
-                          ? isLight
-                            ? 'bg-cyan-50 border-cyan-300'
-                            : 'bg-cyan-500/15 border-cyan-500/40'
-                          : isLight
-                          ? 'bg-slate-50/60 hover:bg-slate-100 border-slate-200'
-                          : 'bg-slate-950/60 hover:bg-slate-800 border-slate-800'
-                      }`}
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
-                              isLight ? meta.badgeLight : meta.badgeDark
-                            }`}
-                          >
-                            {meta.shortLabel}
-                          </span>
-                          <span className="text-xs font-bold truncate">{meta.label}</span>
-                        </div>
-                        <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
-                          {meta.description}
-                        </p>
-                      </div>
-                      <div className="shrink-0 pt-0.5">
-                        {isCurrent ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                        ) : needsPin ? (
-                          <span
-                            title={
-                              language === 'en'
-                                ? 'Requires Supervisor / Owner PIN'
-                                : 'Wajib PIN Supervisor / Owner'
-                            }
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-500 text-[9px] font-bold"
-                          >
-                            <Lock className="w-2.5 h-2.5" />
-                            PIN
-                          </span>
-                        ) : (
-                          <span className="text-[10px] text-slate-400 font-medium">
-                            {language === 'en' ? 'Select' : 'Pilih'}
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* 4. Lencana Status Cloud Ringkas (SYNCED + Tombol Refresh Kecil) */}
           <DualBackendStatusWidget />
