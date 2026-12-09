@@ -797,6 +797,39 @@ class DualBackendSyncEngine {
         });
         if (res.ok) {
           supabaseOutcome = 'SYNCED';
+
+          if (!isDemoSandboxMode() && (item.type.toUpperCase() === 'POS_TRANSACTION' || item.type.toLowerCase() === 'pos_transactions')) {
+            const rawItems = item.payload?.items || item.payload?.cart || item.payload?.products;
+            if (Array.isArray(rawItems) && rawItems.length > 0) {
+              const p_branch_id = String(item.payload?.branchId || item.payload?.branch_id || 'MAIN');
+              const p_tx_id = String(txUuid);
+              for (const it of rawItems) {
+                const p_product_id = String(it.productId || it.product_id || it.id || it.sku || '');
+                const p_qty = Number(it.qty || it.quantity || 1);
+                if (p_product_id && p_qty > 0) {
+                  try {
+                    await fetch(`${baseUrl}/rest/v1/rpc/process_pos_stock_deduction`, {
+                      method: 'POST',
+                      headers: {
+                        ...this.getSignedHeaders(p_tx_id, timestamp),
+                        'apikey': this.config.supabaseAnonKey,
+                        'Authorization': `Bearer ${this.config.supabaseAnonKey}`,
+                        'Content-Type': 'application/json'
+                      },
+                      body: JSON.stringify({
+                        p_tx_id,
+                        p_branch_id,
+                        p_product_id,
+                        p_qty
+                      })
+                    });
+                  } catch (rpcErr) {
+                    console.warn('[DualBackendSync] process_pos_stock_deduction rpc error:', rpcErr);
+                  }
+                }
+              }
+            }
+          }
         } else {
           const errText = await res.text().catch(() => '');
           if (this.isNonRetriableHttpError(res.status, errText)) {
