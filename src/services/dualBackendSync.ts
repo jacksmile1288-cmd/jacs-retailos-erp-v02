@@ -801,31 +801,38 @@ class DualBackendSyncEngine {
           if (!isDemoSandboxMode() && (item.type.toUpperCase() === 'POS_TRANSACTION' || item.type.toLowerCase() === 'pos_transactions')) {
             const rawItems = item.payload?.items || item.payload?.cart || item.payload?.products;
             if (Array.isArray(rawItems) && rawItems.length > 0) {
-              const p_branch_id = String(item.payload?.branchId || item.payload?.branch_id || 'MAIN');
               const p_tx_id = String(txUuid);
-              for (const it of rawItems) {
-                const p_product_id = String(it.productId || it.product_id || it.id || it.sku || '');
-                const p_qty = Number(it.qty || it.quantity || 1);
-                if (p_product_id && p_qty > 0) {
-                  try {
-                    await fetch(`${baseUrl}/rest/v1/rpc/process_pos_stock_deduction`, {
-                      method: 'POST',
-                      headers: {
-                        ...this.getSignedHeaders(p_tx_id, timestamp),
-                        'apikey': this.config.supabaseAnonKey,
-                        'Authorization': `Bearer ${this.config.supabaseAnonKey}`,
-                        'Content-Type': 'application/json'
-                      },
-                      body: JSON.stringify({
-                        p_tx_id,
-                        p_branch_id,
-                        p_product_id,
-                        p_qty
-                      })
-                    });
-                  } catch (rpcErr) {
-                    console.warn('[DualBackendSync] process_pos_stock_deduction rpc error:', rpcErr);
-                  }
+              const p_branch_id = String(item.payload?.branchId || item.payload?.branch_id || 'MAIN');
+              const p_cashier_id = String(item.payload?.cashierId || item.payload?.cashier_id || item.payload?.cashierName || 'Kasir 01');
+              const p_total_amount = Number(item.payload?.totalAmount || item.payload?.total || item.payload?.grandTotal || 0);
+              const p_payment_method = String(item.payload?.paymentMethod || item.payload?.payment_method || 'CASH');
+              const p_items = rawItems.map((it: any) => ({
+                product_id: String(it.productId || it.product_id || it.id || it.sku || ''),
+                qty: Number(it.qty || it.quantity || 1),
+                price: Number(it.price || it.unitPrice || it.sellingPrice || 0)
+              })).filter((x: any) => x.product_id && x.qty > 0);
+
+              if (p_items.length > 0) {
+                try {
+                  await fetch(`${baseUrl}/rest/v1/rpc/process_pos_cart_checkout`, {
+                    method: 'POST',
+                    headers: {
+                      ...this.getSignedHeaders(p_tx_id, timestamp),
+                      'apikey': this.config.supabaseAnonKey,
+                      'Authorization': `Bearer ${this.config.supabaseAnonKey}`,
+                      'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                      p_tx_id,
+                      p_branch_id,
+                      p_cashier_id,
+                      p_total_amount,
+                      p_payment_method,
+                      p_items
+                    })
+                  });
+                } catch (rpcErr) {
+                  console.warn('[DualBackendSync] process_pos_cart_checkout rpc error:', rpcErr);
                 }
               }
             }
