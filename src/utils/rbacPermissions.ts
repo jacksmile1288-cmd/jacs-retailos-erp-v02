@@ -198,9 +198,9 @@ export const RBAC_ALLOWED_MODULES: Record<RbacRole, RbacModuleId[]> = {
     'finance',
     'team-chat',
   ],
-  WAREHOUSE: ['warehouse', 'master-data', 'team-chat'],
-  FINANCE: ['finance', 'master-data', 'team-chat'],
-  PURCHASING: ['purchasing', 'master-data', 'team-chat'],
+  WAREHOUSE: ['warehouse', 'team-chat'],
+  FINANCE: ['finance', 'team-chat'],
+  PURCHASING: ['purchasing', 'team-chat'],
   HR: ['hr', 'team-chat'],
   CASHIER: ['pos'],
 };
