@@ -172,6 +172,14 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
   };
 
   // State Interactive 3D Brand Cover (triggered by 30s idle timer)
+  const [is3dCoverEnabled, setIs3dCoverEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('jacs_3d_cover_enabled_v1');
+      if (saved !== null) return JSON.parse(saved);
+    } catch {}
+    return true;
+  });
+
   const [isCoverVisible, setIsCoverVisible] = useState<boolean>(false);
   const [tiltCoords, setTiltCoords] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const coverPointerStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -197,27 +205,42 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
   const pinInputRef = useRef<HTMLInputElement>(null);
 
   // Judul Utama Bersih: KHANSA SWALAYAN
- const rawStoreName = (
-  (businessProfile as any)?.storeName ||
-  (businessProfile as any)?.businessName ||
-  (businessProfile as any)?.name ||
-  (businessProfile as any)?.companyName ||
-  'KHANSA SWALAYAN'
-)
-  .toString()
-  .trim();
+  const rawStoreName = (
+    (businessProfile as any)?.storeName ||
+    (businessProfile as any)?.businessName ||
+    (businessProfile as any)?.name ||
+    (businessProfile as any)?.companyName ||
+    'KHANSA SWALAYAN'
+  )
+    .toString()
+    .trim();
 
-const storeWords = rawStoreName.split(/\s+/).filter(Boolean);
-const primaryStoreTitle =
-  storeWords.length > 1 ? storeWords.slice(0, -1).join(' ') : storeWords[0] || 'KHANSA';
-const secondaryStoreTitle =
-  storeWords.length > 1 ? storeWords[storeWords.length - 1] : 'SWALAYAN';
-const displayStoreLabel = rawStoreName || 'KHANSA SWALAYAN';
+  const storeWords = rawStoreName.split(/\s+/).filter(Boolean);
+  const primaryStoreTitle =
+    storeWords.length > 1 ? storeWords.slice(0, -1).join(' ') : storeWords[0] || 'KHANSA';
+  const secondaryStoreTitle =
+    storeWords.length > 1 ? storeWords[storeWords.length - 1] : 'SWALAYAN';
+  const displayStoreLabel = rawStoreName || 'KHANSA SWALAYAN';
 
   const customCoverBgUrl =
     (businessProfile as any)?.welcomeCoverImageUrl ||
     (businessProfile as any)?.storePhotoUrl ||
     DEFAULT_SUPERMARKET_BG;
+
+  const toggle3dCoverEnabled = () => {
+    const next = !is3dCoverEnabled;
+    setIs3dCoverEnabled(next);
+    try {
+      localStorage.setItem('jacs_3d_cover_enabled_v1', JSON.stringify(next));
+    } catch {}
+    if (!next) {
+      setIsCoverVisible(false);
+      showToast('Layar Cover 3D dinonaktifkan (OFF)', 'info');
+    } else {
+      showToast('Layar Cover 3D diaktifkan (ON)', 'success');
+      setIsCoverVisible(true);
+    }
+  };
 
   const dismissWelcomeCover = useCallback(() => {
     if (!isCoverVisible) return;
@@ -229,6 +252,7 @@ const displayStoreLabel = rawStoreName || 'KHANSA SWALAYAN';
   }, [isCoverVisible]);
 
   const resetIdleTimer = useCallback(() => {
+    if (!is3dCoverEnabled) return;
     if (isCoverVisible) {
       setIsCoverVisible(false);
     }
@@ -236,14 +260,24 @@ const displayStoreLabel = rawStoreName || 'KHANSA SWALAYAN';
       clearTimeout(idleTimerRef.current);
     }
     idleTimerRef.current = setTimeout(() => {
-      setIsCoverVisible(true);
+      if (is3dCoverEnabled) {
+        setIsCoverVisible(true);
+      }
     }, IDLE_TIMEOUT_MS);
-  }, [isCoverVisible]);
+  }, [isCoverVisible, is3dCoverEnabled]);
 
   useEffect(() => {
+    if (!is3dCoverEnabled) {
+      setIsCoverVisible(false);
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      return;
+    }
+
     // Start initial idle timer
     idleTimerRef.current = setTimeout(() => {
-      setIsCoverVisible(true);
+      if (is3dCoverEnabled) {
+        setIsCoverVisible(true);
+      }
     }, IDLE_TIMEOUT_MS);
 
     const handleUserActivity = () => {
@@ -264,7 +298,7 @@ const displayStoreLabel = rawStoreName || 'KHANSA SWALAYAN';
       window.removeEventListener('scroll', handleUserActivity);
       window.removeEventListener('click', handleUserActivity);
     };
-  }, [resetIdleTimer]);
+  }, [resetIdleTimer, is3dCoverEnabled]);
 
   const handleCoverMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const { innerWidth, innerHeight } = window;
@@ -860,16 +894,27 @@ const displayStoreLabel = rawStoreName || 'KHANSA SWALAYAN';
 
           <button
             type="button"
-            id="btn-gateway-show-cover"
-            onClick={() => {
-              coverPointerStartRef.current = null;
-              setIsCoverVisible(true);
-            }}
-            className="px-2.5 py-1.5 rounded-xl bg-[#F6F8FB]/90 dark:bg-slate-900/70 backdrop-blur-md border border-slate-300/80 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-cyan-600 dark:hover:text-cyan-400 hover:border-cyan-400/50 transition-all duration-200 active:scale-95 cursor-pointer flex items-center gap-1.5 text-xs font-medium font-['Plus_Jakarta_Sans']"
-            title="Tampilkan Jeda Layar Toko (Welcome Cover 3D)"
+            id="btn-gateway-toggle-cover-3d"
+            onClick={toggle3dCoverEnabled}
+            className={`relative p-2.5 rounded-xl backdrop-blur-md border transition-all duration-300 active:scale-95 cursor-pointer flex items-center justify-center ${
+              is3dCoverEnabled
+                ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 shadow-[0_0_15px_rgba(34,211,238,0.5)]'
+                : 'bg-slate-900/40 border-slate-700/60 text-slate-500 opacity-40 hover:opacity-75'
+            }`}
+            title={
+              is3dCoverEnabled
+                ? 'Cover 3D: ON (Aktif - Klik untuk Matikan)'
+                : 'Cover 3D: OFF (Nonaktif - Klik untuk Nyalakan)'
+            }
           >
-            <MonitorPlay className="w-3.5 h-3.5 text-cyan-500" />
-            <span className="hidden sm:inline">Cover 3D</span>
+            <MonitorPlay className={`w-4 h-4 ${is3dCoverEnabled ? 'text-cyan-400 animate-pulse' : 'text-slate-500'}`} />
+            <span
+              className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full ${
+                is3dCoverEnabled
+                  ? 'bg-emerald-400 shadow-[0_0_8px_#34d399] animate-ping'
+                  : 'bg-slate-600'
+              }`}
+            />
           </button>
 
           <button

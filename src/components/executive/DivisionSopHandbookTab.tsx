@@ -22,6 +22,7 @@ import {
   Sun,
   Sunset,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -35,6 +36,7 @@ export type DivisionSopId =
   | 'PURCHASING'
   | 'FINANCE'
   | 'MANAGER'
+  | 'HR'
   | 'OWNER';
 
 export interface DivisionSopRecord {
@@ -348,8 +350,35 @@ export const DIVISION_SOP_RECORDS: DivisionSopRecord[] = [
     ],
   },
   {
-    id: 'OWNER',
+    id: 'HR',
     code: 'DIV-06',
+    name: 'Divisi Human Resources & Penggajian',
+    shortName: 'HR & Gaji',
+    rbacRole: 'MANAGER / OWNER',
+    icon: Users,
+    mission:
+      'Mengelola direktori staf, pencatatan presensi, pengajuan cuti, kalkulasi insentif komisi, serta sinkronisasi rekapitulasi gaji ke modul keuangan.',
+    rbacGuardrail:
+      'Akses khusus modul HR & Gaji. Dilindungi dari akses kasir lapangan dan staf gudang non-HR.',
+    coreStandards: [
+      'Catat kehadiran, clock-in, clock-out, dan rekapitulasi lembur karyawan secara akurat.',
+      'Proses persetujuan atau penolakan pengajuan cuti dan izin staf.',
+      'Sinkronkan rekapitulasi penggajian bulanan dan komponen BPJS ke jurnal Divisi Keuangan.',
+    ],
+    dailyTasks: {
+      awalShift: ['Tinjau absensi staf yang hadir dan verifikasi status clock-in operasional toko.'],
+      saatOperasional: ['Proses permohonan cuti / izin dan perbarui data direktori kepegawaian.'],
+      akhirShift: ['Rekapitulasi jam kerja & lembur untuk persiapan siklus penggajian bulanan.'],
+    },
+    complianceKpis: [
+      '100% data absensi dan komisi terhitung akurat tanpa selisih.',
+      'Sinkronisasi rekap gaji ke jurnal keuangan tepat waktu setiap akhir bulan.',
+    ],
+    keywords: ['HR', 'SDM', 'Gaji', 'Presensi', 'Cuti', 'Absensi', 'Komisi', 'BPJS'],
+  },
+  {
+    id: 'OWNER',
+    code: 'DIV-07',
     name: 'Divisi Owner / Executive',
     shortName: 'Owner / Executive',
     rbacRole: 'OWNER',
