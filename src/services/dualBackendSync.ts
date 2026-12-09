@@ -837,6 +837,46 @@ class DualBackendSyncEngine {
               }
             }
           }
+
+          if (!isDemoSandboxMode() && (item.type.toUpperCase() === 'GOODS_RECEIPT' || item.type.toLowerCase() === 'goods_receipts' || item.type.toUpperCase() === 'GOODS_RECEIPTS')) {
+            const rawGrItems = item.payload?.items || item.payload?.receivedItems || [];
+            if (Array.isArray(rawGrItems) && rawGrItems.length > 0) {
+              const p_receipt_id = String(item.payload?.id || txUuid);
+              const p_po_number = String(item.payload?.poNumber || item.payload?.poId || '');
+              const p_branch_id = String(item.payload?.branchId || item.payload?.warehouseId || 'WH-MAIN');
+              const p_supplier_id = String(item.payload?.vendorId || item.payload?.vendorName || 'SUP-01');
+              const p_received_by = String(item.payload?.receivedByUserId || 'Warehouse Staff');
+              const p_items = rawGrItems.map((it: any) => ({
+                product_id: String(it.productId || it.product_id || it.id || it.sku || ''),
+                qty: Number(it.acceptedQty ?? it.receivedQty ?? it.qty ?? 1),
+                unit_cost: Number(it.unitCost ?? it.unit_cost ?? 0)
+              })).filter((x: any) => x.product_id && x.qty > 0);
+
+              if (p_items.length > 0) {
+                try {
+                  await fetch(`${baseUrl}/rest/v1/rpc/process_po_receiving`, {
+                    method: 'POST',
+                    headers: {
+                      ...this.getSignedHeaders(p_receipt_id, timestamp),
+                      'apikey': this.config.supabaseAnonKey,
+                      'Authorization': `Bearer ${this.config.supabaseAnonKey}`,
+                      'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                      p_receipt_id,
+                      p_po_number,
+                      p_branch_id,
+                      p_supplier_id,
+                      p_received_by,
+                      p_items
+                    })
+                  });
+                } catch (rpcErr) {
+                  console.warn('[DualBackendSync] process_po_receiving rpc error:', rpcErr);
+                }
+              }
+            }
+          }
         } else {
           const errText = await res.text().catch(() => '');
           if (this.isNonRetriableHttpError(res.status, errText)) {

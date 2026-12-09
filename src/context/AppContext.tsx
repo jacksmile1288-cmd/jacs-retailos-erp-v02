@@ -9720,6 +9720,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
 
         setGoodsReceipts((prev) => [newGr, ...prev]);
+        dualBackendSync.enqueue('GOODS_RECEIPT', 'INSERT', {
+          ...newGr,
+          tx_uuid: generateTxUuid()
+        });
 
         // 1. Update stock & Weighted Average Cost Price (dengan Konversi Kubikasi Otomatis m³ jika Satuan Armada)
         newGr.items.forEach((item, idx) => {
@@ -9890,6 +9894,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       setGoodsReceipts((prev) => [grOrPayload, ...prev]);
+      dualBackendSync.enqueue('GOODS_RECEIPT', 'INSERT', {
+        ...grOrPayload,
+        tx_uuid: generateTxUuid()
+      });
       showToast('Penerimaan barang tercatat', 'success');
       return { success: true, message: 'Goods receipt recorded' };
     },
