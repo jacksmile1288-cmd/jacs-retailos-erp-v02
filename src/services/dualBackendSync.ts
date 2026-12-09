@@ -877,6 +877,110 @@ class DualBackendSyncEngine {
               }
             }
           }
+
+          // 1. Stock Transfer / Mutation
+          if (!isDemoSandboxMode() && (item.type.toUpperCase() === 'STOCK_TRANSFER' || item.type.toUpperCase() === 'STOCK_MUTATION' || item.type.toUpperCase() === 'INTERBRANCH_TRANSFER')) {
+            const p_transfer_id = String(item.payload?.transfer_id || item.payload?.id || txUuid);
+            const p_from_branch_id = String(item.payload?.from_branch_id || item.payload?.fromBranch || 'Gudang Pusat');
+            const p_to_branch_id = String(item.payload?.to_branch_id || item.payload?.toBranch || 'Cabang');
+            const p_transferred_by = String(item.payload?.transferred_by || item.payload?.operator || 'Staff');
+            const p_notes = String(item.payload?.notes || 'Stock Transfer');
+            const rawItems = item.payload?.items || [];
+            const p_items = rawItems.map((it: any) => ({
+              product_id: String(it.product_id || it.productId || it.id || it.sku || ''),
+              qty: Number(it.qty || it.quantity || 1)
+            })).filter((x: any) => x.product_id && x.qty > 0);
+
+            if (p_items.length > 0) {
+              try {
+                await fetch(`${baseUrl}/rest/v1/rpc/process_stock_transfer`, {
+                  method: 'POST',
+                  headers: {
+                    ...this.getSignedHeaders(p_transfer_id, timestamp),
+                    'apikey': this.config.supabaseAnonKey,
+                    'Authorization': `Bearer ${this.config.supabaseAnonKey}`,
+                    'Content-Type': 'application/json'
+                  },
+                  body: JSON.stringify({
+                    p_transfer_id,
+                    p_from_branch_id,
+                    p_to_branch_id,
+                    p_transferred_by,
+                    p_notes,
+                    p_items
+                  })
+                });
+              } catch (rpcErr) {
+                console.warn('[DualBackendSync] process_stock_transfer rpc error:', rpcErr);
+              }
+            }
+          }
+
+          // 2. Stock Opname
+          if (!isDemoSandboxMode() && (item.type.toUpperCase() === 'STOCK_OPNAME' || item.type.toUpperCase() === 'OPNAME')) {
+            const p_opname_id = String(item.payload?.opname_id || item.payload?.id || txUuid);
+            const p_branch_id = String(item.payload?.branch_id || item.payload?.branchId || 'WH-MAIN');
+            const p_audited_by = String(item.payload?.audited_by || item.payload?.operator || 'Auditor');
+            const p_notes = String(item.payload?.notes || 'Stock Opname Adjustment');
+            const rawItems = item.payload?.items || [];
+            const p_items = rawItems.map((it: any) => ({
+              product_id: String(it.product_id || it.productId || it.id || it.sku || ''),
+              physical_qty: Number(it.physical_qty ?? it.physicalQty ?? it.qty ?? 0)
+            })).filter((x: any) => x.product_id);
+
+            if (p_items.length > 0) {
+              try {
+                await fetch(`${baseUrl}/rest/v1/rpc/process_stock_opname`, {
+                  method: 'POST',
+                  headers: {
+                    ...this.getSignedHeaders(p_opname_id, timestamp),
+                    'apikey': this.config.supabaseAnonKey,
+                    'Authorization': `Bearer ${this.config.supabaseAnonKey}`,
+                    'Content-Type': 'application/json'
+                  },
+                  body: JSON.stringify({
+                    p_opname_id,
+                    p_branch_id,
+                    p_audited_by,
+                    p_notes,
+                    p_items
+                  })
+                });
+              } catch (rpcErr) {
+                console.warn('[DualBackendSync] process_stock_opname rpc error:', rpcErr);
+              }
+            }
+          }
+
+          // 3. Void / Refund Transaksi POS
+          if (!isDemoSandboxMode() && (item.type.toUpperCase() === 'POS_VOID_REFUND' || item.type.toUpperCase() === 'VOID' || item.type.toUpperCase() === 'REFUND')) {
+            const p_void_id = String(item.payload?.void_id || item.payload?.id || txUuid);
+            const p_original_tx_id = String(item.payload?.original_tx_id || item.payload?.txId || item.payload?.transaction_id || '');
+            const p_branch_id = String(item.payload?.branch_id || item.payload?.branchId || 'POS-01');
+            const p_authorized_by = String(item.payload?.authorized_by || item.payload?.operator || 'Supervisor');
+            const p_reason = String(item.payload?.reason || 'Void Transaction');
+
+            try {
+              await fetch(`${baseUrl}/rest/v1/rpc/process_pos_void_refund`, {
+                method: 'POST',
+                headers: {
+                  ...this.getSignedHeaders(p_void_id, timestamp),
+                  'apikey': this.config.supabaseAnonKey,
+                  'Authorization': `Bearer ${this.config.supabaseAnonKey}`,
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                  p_void_id,
+                  p_original_tx_id,
+                  p_branch_id,
+                  p_authorized_by,
+                  p_reason
+                })
+              });
+            } catch (rpcErr) {
+              console.warn('[DualBackendSync] process_pos_void_refund rpc error:', rpcErr);
+            }
+          }
         } else {
           const errText = await res.text().catch(() => '');
           if (this.isNonRetriableHttpError(res.status, errText)) {

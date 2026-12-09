@@ -608,6 +608,7 @@ export interface AppContextType {
     reason?: string
   ) => { success: boolean; message?: string };
   processGoodsReceipt: (grOrPayload: GoodsReceipt | any) => { success: boolean; message?: string };
+  dispatchStockTransfer: (params: { fromBranch: string; toBranch: string; productName: string; productId?: string; qty: number; notes?: string }) => void;
 
   finance: FinanceEntry[];
   setFinance: React.Dispatch<React.SetStateAction<FinanceEntry[]>>;
@@ -8710,6 +8711,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         prev.map((s) => (s.transaction_id === txId || (s as any).id === txId ? { ...s, status: 'VOIDED', void_reason: reason } : s))
       );
 
+      dualBackendSync.enqueue('POS_VOID_REFUND', 'INSERT', {
+        void_id: `VOID-${Date.now()}`,
+        original_tx_id: txId,
+        branch_id: targetSale?.stationCode || targetSale?.terminal_name || 'POS-01',
+        authorized_by: currentUser?.name || 'Supervisor',
+        reason,
+        tx_uuid: generateTxUuid()
+      });
+
       appendAudit(
         'POS_VOID_TRANSACTION',
         'POS / Kasir',
@@ -9555,6 +9565,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
 
+      dualBackendSync.enqueue('STOCK_OPNAME', 'INSERT', {
+        opname_id: `SO-${Date.now()}`,
+        branch_id: currentUser?.division || 'WH-MAIN',
+        audited_by: operatorName,
+        notes: reason,
+        items: [{ product_id: productId, physical_qty: physicalQty }],
+        tx_uuid: generateTxUuid()
+      });
+
       appendAudit(
         'STOCK_OPNAME_ADJUSTMENT',
         'Gudang / Warehouse',
@@ -9572,6 +9591,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: true, message: 'Koreksi stock opname berhasil disimpan' };
     },
     [products, currentUser, recordStockMutation, appendAudit, showToast]
+  );
+
+  const dispatchStockTransfer = useCallback(
+    (params: { fromBranch: string; toBranch: string; productName: string; productId?: string; qty: number; notes?: string }) => {
+      const transferId = `TRF-${Date.now()}`;
+      dualBackendSync.enqueue('STOCK_TRANSFER', 'INSERT', {
+        transfer_id: transferId,
+        from_branch_id: params.fromBranch,
+        to_branch_id: params.toBranch,
+        transferred_by: currentUser?.name || 'Direksi / Gudang',
+        notes: params.notes || `Transfer ${params.qty} unit [${params.productName}]`,
+        items: [{ product_id: params.productId || params.productName, qty: params.qty }],
+        tx_uuid: generateTxUuid()
+      });
+      showToast(`Mutasi transfer stok ${params.qty} unit [${params.productName}] berhasil dijadwalkan & disinkronkan`, 'success');
+    },
+    [currentUser, showToast]
   );
 
   const processGoodsReceipt = useCallback(
@@ -13722,6 +13758,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     repairStockLedger,
     processStockOpnameAdjustment,
     processGoodsReceipt,
+    dispatchStockTransfer,
 
     finance: domainFinanceEntries,
     setFinance: setFinanceEntries,

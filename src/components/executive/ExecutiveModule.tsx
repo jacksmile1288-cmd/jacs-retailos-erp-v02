@@ -135,6 +135,7 @@ export const ExecutiveModule: React.FC = () => {
     updateUserPin,
     activeCashierQuota,
     openAiAssistant,
+    dispatchStockTransfer,
   } = useApp() as any;
 
   const effectiveUser = currentUser || activeUser;
@@ -1699,6 +1700,13 @@ export const ExecutiveModule: React.FC = () => {
   };
 
   const handleDispatchInterbranchTransfer = (productName: string, fromBranch: string, toBranch: string, qty: number) => {
+    dispatchStockTransfer?.({
+      fromBranch,
+      toBranch,
+      productName,
+      qty,
+    });
+
     recordAudit({
       traceId: `EXEC-INTERBRANCH-${Date.now()}`,
       userId: effectiveUser?.id || 'executive-cockpit',
