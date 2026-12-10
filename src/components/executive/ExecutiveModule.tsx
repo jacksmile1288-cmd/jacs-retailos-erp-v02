@@ -6,6 +6,7 @@ import { AbcMarginMatrixTab } from './AbcMarginMatrixTab';
 import { PromoCampaignCenterTab } from './PromoCampaignCenterTab';
 import { ExecutiveAuditLogTab } from './ExecutiveAuditLogTab';
 import { DivisionSopHandbookTab } from './DivisionSopHandbookTab';
+import { DeploymentHandoverGuideTab } from './DeploymentHandoverGuideTab';
 import {
   BUSINESS_MECHANISM_FAMILIES,
   CANONICAL_SECTOR_META,
@@ -74,6 +75,7 @@ import {
   Award,
   ShieldCheck,
   BookOpen,
+  Server,
 } from 'lucide-react';
 import { fetchExecutiveAiAdvice, ExecutiveRecommendation } from '../../services/executiveAiAdvisor';
 import { extractLaundryOrderMetrics } from '../../utils/laundryCommission';
@@ -153,6 +155,12 @@ export const ExecutiveModule: React.FC = () => {
       idStr === 'USR-SUPERADMIN'
     );
   };
+
+  const isOwnerOrSuperAdmin =
+    isSuperAdminAccountExec(effectiveUser) ||
+    String(effectiveUser?.role || '').toUpperCase().includes('OWNER') ||
+    String(effectiveUser?.role || '').toUpperCase().includes('SUPER') ||
+    String(effectiveUser?.division || '').toUpperCase().includes('SUPER');
 
   const isActiveStaffWithinCashierQuotaExec = (u?: any): boolean => {
     if (!u) return false;
@@ -1977,6 +1985,17 @@ export const ExecutiveModule: React.FC = () => {
       directTabId: 'division_sop',
       badge: null,
     },
+    ...(isOwnerOrSuperAdmin
+      ? [
+          {
+            id: 'deployment_guide',
+            label: isEn ? 'Deployment & Handover' : 'Deployment & Handover',
+            icon: Server,
+            directTabId: 'deployment_guide',
+            badge: null,
+          },
+        ]
+      : []),
   ];
 
   const renderNavBadge = (badge: number | string | null | undefined, tone?: 'rose' | 'amber' | 'purple' | 'cyan') => {
@@ -5772,6 +5791,19 @@ export const ExecutiveModule: React.FC = () => {
       {/* TAB 12: SOP STANDAR PEKERJAAN & CARA KERJA PER DIVISI (SIAP TERUSKAN KE KARYAWAN) */}
       {activeTab === 'division_sop' && (
         <DivisionSopHandbookTab isDark={isDark} />
+      )}
+
+      {/* TAB 13: DEPLOYMENT & HANDOVER GUIDE (OWNER / SUPER ADMIN) */}
+      {activeTab === 'deployment_guide' && (
+        isOwnerOrSuperAdmin ? (
+          <DeploymentHandoverGuideTab isDark={isDark} />
+        ) : (
+          <div className="p-8 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-500 text-center space-y-2">
+            <ShieldAlert className="w-8 h-8 mx-auto" />
+            <h3 className="text-base font-bold">Akses Ditolak</h3>
+            <p className="text-xs">Modul Deployment &amp; Handover Guide khusus untuk peran OWNER / Super Admin.</p>
+          </div>
+        )
       )}
 
       {/* MODAL: DETIL AUDIT SKU */}

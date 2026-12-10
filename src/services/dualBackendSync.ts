@@ -1388,6 +1388,129 @@ class DualBackendSyncEngine {
     return { supabase: supabaseMsg, gas: gasMsg };
   }
 
+  public getLocalStorageUsageInfo(): {
+    bytesUsed: number;
+    percentUsed: number;
+    isHighUsage: boolean;
+    queueCount: number;
+    failedCount: number;
+  } {
+    let totalBytes = 0;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key) {
+            const val = localStorage.getItem(key) || '';
+            totalBytes += (key.length + val.length) * 2;
+          }
+        }
+      }
+    } catch {}
+    const limitBytes = 5 * 1024 * 1024; // 5 MB
+    const percentUsed = Math.min(100, Math.round((totalBytes / limitBytes) * 100));
+    const failedQueue = this.getFailedQueue();
+    const isHighUsage = percentUsed >= 80 || this.queue.length > 500 || failedQueue.length > 0;
+    return {
+      bytesUsed: totalBytes,
+      percentUsed,
+      isHighUsage,
+      queueCount: this.queue.length,
+      failedCount: failedQueue.length
+    };
+  }
+
+  public getFailedQueue(): FailedDualSyncQueueItem[] {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(DUAL_FAILED_QUEUE_KEY) : null;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  }
+
+  public getQueueItems(): SyncQueueItem[] {
+    return [...this.queue];
+  }
+
+  public async retryFailedQueue(): Promise<number> {
+    try {
+      const raw = localStorage.getItem(DUAL_FAILED_QUEUE_KEY);
+      if (!raw) return 0;
+      const failedItems: FailedDualSyncQueueItem[] = JSON.parse(raw);
+      if (!Array.isArray(failedItems) || failedItems.length === 0) return 0;
+
+      for (const item of failedItems) {
+        if (!this.queue.some(q => q.id === item.id)) {
+          this.queue.push({
+            id: item.id,
+            type: item.type,
+            action: item.action,
+            payload: item.payload,
+            timestamp: item.timestamp,
+            retryCount: 0
+          });
+        }
+      }
+      this.saveQueue();
+      localStorage.removeItem(DUAL_FAILED_QUEUE_KEY);
+      this.notify();
+      if (this.isOnline) {
+        return await this.processQueue();
+      }
+    } catch {}
+    return 0;
+  }
+
+  public exportQueueJson() {
+    try {
+      const data = {
+        exportedAt: new Date().toISOString(),
+        activeQueue: this.queue,
+        failedQueue: this.getFailedQueue()
+      };
+      const jsonStr = JSON.stringify(data, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `JacS_RetailOS_Offline_Queue_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {}
+  }
+
+  public async checkClockDrift(): Promise<{ hasDrift: boolean; diffMinutes: number; serverTimeStr?: string }> {
+    if (!this.isOnline || !this.config.supabaseUrl || !this.config.supabaseAnonKey) {
+      return { hasDrift: false, diffMinutes: 0 };
+    }
+    try {
+      const baseUrl = this.config.supabaseUrl.trim().replace(/\/+$/, '');
+      const res = await fetch(`${baseUrl}/rest/v1/`, {
+        method: 'HEAD',
+        headers: {
+          apikey: this.config.supabaseAnonKey,
+          Authorization: `Bearer ${this.config.supabaseAnonKey}`
+        }
+      });
+      const dateHeader = res.headers.get('Date');
+      if (dateHeader) {
+        const serverTime = new Date(dateHeader).getTime();
+        const localTime = Date.now();
+        const diffMs = Math.abs(localTime - serverTime);
+        const diffMinutes = diffMs / (1000 * 60);
+        return {
+          hasDrift: diffMinutes > 5,
+          diffMinutes: Math.round(diffMinutes * 10) / 10,
+          serverTimeStr: new Date(serverTime).toLocaleString('id-ID')
+        };
+      }
+    } catch {}
+    return { hasDrift: false, diffMinutes: 0 };
+  }
+
   public exportBackupJson(data: any) {
     const jsonStr = JSON.stringify(data, null, 2);
     const blob = new Blob([jsonStr], { type: 'application/json' });

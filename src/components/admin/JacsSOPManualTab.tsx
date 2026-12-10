@@ -43,7 +43,7 @@ import { OperationalSopGuide } from '../common/OperationalSopGuide';
 import { DivisionSopHandbookTab } from '../executive/DivisionSopHandbookTab';
 
 export const JacsSOPManualTab: React.FC = () => {
-  const { theme, showToast } = useApp();
+  const { theme, showToast, businessProfile } = useApp();
   const isLight = theme === 'light';
   const [sopViewMode, setSopViewMode] = useState<'operational' | 'divisions' | 'technical'>('operational');
   const [openAccordion, setOpenAccordion] = useState<string | null>('modul-1');
@@ -54,8 +54,14 @@ export const JacsSOPManualTab: React.FC = () => {
     setOpenAccordion(openAccordion === id ? null : id);
   };
 
-  const handleCopySummary = async () => {
-    const summary = `
+  const [showPrintPreview, setShowPrintPreview] = useState<boolean>(false);
+  const storeName = (
+    businessProfile?.name ||
+    businessProfile?.businessName ||
+    'KHANSA SWALAYAN'
+  ).trim();
+
+  const getSopSummaryText = () => `
 JacS RetailOS ERP — Standard Operating Procedure (SOP)
 VERSI: V4.0 — EDISI FINAL PRODUCTION READY (NOVEMBER 2026) & MULTI-INDUSTRI
 ================================================================================
@@ -145,8 +151,10 @@ MODUL 12: SOP OPERASIONAL SETIAP FITUR (SUPERADMIN, POS, THERMAL, RBAC, WHATSAPP
 
 ================================================================================
 JacS RetailOS ERP SOP V4.1 — EDISI PRODUCTION READY (JACS ENTERPRISE)
-    `.trim();
+  `.trim();
 
+  const handleCopySummary = async () => {
+    const summary = getSopSummaryText();
     try {
       await navigator.clipboard.writeText(summary);
       showToast('Ringkasan SOP Operasional & Teknis berhasil disalin ke clipboard.', 'success');
@@ -155,8 +163,76 @@ JacS RetailOS ERP SOP V4.1 — EDISI PRODUCTION READY (JACS ENTERPRISE)
     }
   };
 
-  const handlePrintSOP = () => {
-    window.print();
+  const handleOpenPrintPreview = () => {
+    setShowPrintPreview(true);
+  };
+
+  const handleExecutePrintNow = () => {
+    const printWindow = window.open('', '_blank', 'width=900,height=700');
+    if (printWindow) {
+      const summary = getSopSummaryText();
+      printWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>Dokumen SOP & Panduan Teknis - JacS RetailOS ERP</title>
+          <style>
+            body { font-family: Arial, sans-serif; padding: 20px; color: #0f172a; background: #ffffff; }
+            .kop { border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; }
+            h1 { font-size: 18px; font-weight: 800; margin: 0; text-transform: uppercase; }
+            p { margin: 0; font-size: 11px; color: #475569; }
+            .sig { margin-top: 50px; display: flex; justify-content: space-between; page-break-inside: avoid; }
+            .sig-box { text-align: center; width: 220px; }
+            .sig-line { margin-top: 65px; border-bottom: 1px solid #0f172a; }
+            @media print { body { padding: 0; } }
+          </style>
+        </head>
+        <body>
+          <div class="kop">
+            <div>
+              <h1>JACS RETAILOS ERP ENTERPRISE</h1>
+              <p>Dokumen Resmi Standard Operating Procedure (SOP) &amp; Panduan Teknis (${storeName})</p>
+            </div>
+            <div style="text-align: right; font-size: 10px; color: #475569;">
+              Tanggal: ${new Date().toLocaleDateString('id-ID')}<br/>
+              Pengembang Tunggal: Jacs Enterprise
+            </div>
+          </div>
+          <div style="font-family: monospace; font-size: 11px; white-space: pre-wrap; line-height: 1.5;">${summary}</div>
+          <div class="sig">
+            <div class="sig-box">
+              <p style="font-size: 11px; margin: 0;">Disetujui Oleh (Pemilik Toko),</p>
+              <div class="sig-line"></div>
+              <p style="font-size: 11px; margin: 4px 0 0 0; font-weight: bold;">Owner / Direktur Utama</p>
+            </div>
+            <div class="sig-box">
+              <p style="font-size: 11px; margin: 0;">Diserahkan Oleh (Implementator),</p>
+              <div class="sig-line"></div>
+              <p style="font-size: 11px; margin: 4px 0 0 0; font-weight: bold;">Super Admin / Manajer</p>
+            </div>
+          </div>
+          <script>
+            window.onload = function() { window.print(); window.close(); };
+          </script>
+        </body>
+        </html>
+      `);
+      printWindow.document.close();
+    } else {
+      window.print();
+    }
+  };
+
+  const handleDownloadFile = () => {
+    const summary = getSopSummaryText();
+    const blob = new Blob([summary], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `JacS_RetailOS_SOP_Manual_${new Date().toISOString().slice(0, 10)}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Dokumen SOP berhasil diunduh sebagai cadangan (.txt).', 'success');
   };
 
   const AccordionItem = ({
@@ -407,7 +483,7 @@ JacS RetailOS ERP SOP V4.1 — EDISI PRODUCTION READY (JACS ENTERPRISE)
           </button>
           <button
             type="button"
-            onClick={handlePrintSOP}
+            onClick={handleOpenPrintPreview}
             className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-[11px] uppercase tracking-widest font-medium flex items-center gap-2 transition cursor-pointer shadow-lg shadow-indigo-500/20 active:scale-95"
           >
             <Printer className="w-3.5 h-3.5" />
@@ -1213,6 +1289,80 @@ JacS RetailOS ERP SOP V4.1 — EDISI PRODUCTION READY (JACS ENTERPRISE)
           Dokumen standar operasional ini bersifat resmi dan konfidensial, diperuntukkan bagi SuperAdmin, Manajemen Operasional, dan Tim Implementasi Produksi Multi-Industri.
         </p>
       </div>
+        </div>
+      )}
+
+      {/* PRINT PREVIEW MODAL */}
+      {showPrintPreview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 overflow-y-auto">
+          <div className="w-full max-w-4xl bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 flex flex-col max-h-[92vh] overflow-hidden">
+            {/* Modal Header */}
+            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between border-b border-slate-800 shrink-0">
+              <div>
+                <span className="text-[10px] font-mono text-cyan-400 font-bold uppercase">Pratinjau Cetak Dokumen A4</span>
+                <h3 className="text-base font-bold">Pratinjau Cetak SOP &amp; Petunjuk Teknis</h3>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExecutePrintNow}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition cursor-pointer shadow-md"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Cetak Sekarang / Simpan PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadFile}
+                  className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition cursor-pointer border border-slate-700"
+                >
+                  <span>Unduh File (.txt)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPrintPreview(false)}
+                  className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold rounded-xl transition cursor-pointer border border-slate-700"
+                >
+                  Tutup Pratinjau
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Paper Preview Body (A4 White Paper Style) */}
+            <div className="flex-1 overflow-y-auto p-8 sm:p-12 bg-slate-100">
+              <div className="max-w-3xl mx-auto bg-white text-slate-900 p-8 sm:p-12 shadow-xl rounded-xl border border-slate-200 font-sans space-y-6">
+                {/* Kop Surat Resmi */}
+                <div className="border-b-2 border-slate-900 pb-4 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-lg font-black uppercase text-slate-900">JACS RETAILOS ERP ENTERPRISE</h2>
+                    <p className="text-xs text-slate-600">Dokumen Resmi Standard Operating Procedure (SOP) &amp; Panduan Teknis ({storeName})</p>
+                  </div>
+                  <div className="text-right text-[11px] text-slate-600 font-mono">
+                    Tanggal: {new Date().toLocaleDateString('id-ID')}<br/>
+                    Pengembang Tunggal: Jacs Enterprise
+                  </div>
+                </div>
+
+                <div className="space-y-4 text-xs leading-relaxed text-slate-800 whitespace-pre-wrap font-mono">
+                  {getSopSummaryText()}
+                </div>
+
+                {/* Signature Block */}
+                <div className="pt-8 mt-8 border-t border-slate-200 flex justify-between items-end page-break-inside-avoid">
+                  <div className="text-center w-48">
+                    <p className="text-xs font-medium text-slate-700 mb-12">Disetujui Oleh (Pemilik Toko),</p>
+                    <div className="border-b border-slate-900 mb-1"></div>
+                    <p className="text-xs font-bold text-slate-900">Owner / Direktur Utama</p>
+                  </div>
+                  <div className="text-center w-48">
+                    <p className="text-xs font-medium text-slate-700 mb-12">Diserahkan Oleh (Implementator),</p>
+                    <div className="border-b border-slate-900 mb-1"></div>
+                    <p className="text-xs font-bold text-slate-900">Super Admin / Manajer</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

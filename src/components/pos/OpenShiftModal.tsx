@@ -45,6 +45,15 @@ export const OpenShiftModal: React.FC<OpenShiftModalProps> = ({
   const [initialCash, setInitialCash] = useState<number>(200000);
   const [notes, setNotes] = useState<string>('Modal awal kasir operasional reguler');
   const [error, setError] = useState<string | null>(null);
+  const [clockDrift, setClockDrift] = useState<{ hasDrift: boolean; diffMinutes: number; serverTimeStr?: string } | null>(null);
+
+  React.useEffect(() => {
+    if (isOpen) {
+      dualBackendSync.checkClockDrift().then((res) => {
+        setClockDrift(res);
+      });
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -128,6 +137,15 @@ export const OpenShiftModal: React.FC<OpenShiftModalProps> = ({
             </button>
           )}
         </div>
+
+        {clockDrift?.hasDrift && (
+          <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+            <div>
+              <span className="font-bold">Peringatan Jam Perangkat:</span> Selisih waktu perangkat lokal dengan server Supabase melebihi 5 menit ({clockDrift.diffMinutes} menit, Server: {clockDrift.serverTimeStr}). Harap sesuaikan tanggal &amp; jam Windows/perangkat Anda sebelum mulai bertransaksi!
+            </div>
+          </div>
+        )}
 
         {/* Info Petugas & Terminal */}
         <div

@@ -883,9 +883,17 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
     }
   });
 
+  const [storageInfo, setStorageInfo] = useState(() => dualBackendSync.getLocalStorageUsageInfo());
+  const [isQueueDrawerOpen, setIsQueueDrawerOpen] = useState(false);
+  const [failedQueueItems, setFailedQueueItems] = useState<any[]>(() => dualBackendSync.getFailedQueue());
+  const [activeQueueItems, setActiveQueueItems] = useState<any[]>(() => dualBackendSync.getQueueItems());
+
   useEffect(() => {
     const unsub = dualBackendSync.subscribe((snap) => {
       setPendingQueueCount(snap.queuedCount);
+      setStorageInfo(dualBackendSync.getLocalStorageUsageInfo());
+      setFailedQueueItems(dualBackendSync.getFailedQueue());
+      setActiveQueueItems(dualBackendSync.getQueueItems());
     });
     return () => unsub();
   }, []);
@@ -5408,9 +5416,39 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
                 >
                   {syncMode === 'REALTIME_HYBRID' ? 'Realtime' : 'Shift Batch'}
                 </button>
-                <span className="font-mono text-slate-600 dark:text-slate-300">
-                  Pending: <strong className="font-bold text-cyan-600 dark:text-cyan-400">{pendingQueueCount}</strong>
-                </span>
+
+                {syncMode === 'SHIFT_BATCH_ONLY' && (
+                  <span
+                    className={`font-mono px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                      storageInfo.isHighUsage
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 animate-pulse'
+                        : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-600'
+                    }`}
+                    title={`Estimasi Pemakaian localStorage: ${storageInfo.percentUsed}% dari 5MB`}
+                  >
+                    Storage: {storageInfo.percentUsed}%
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setIsQueueDrawerOpen(true)}
+                  className={`font-mono px-1.5 py-0.5 rounded cursor-pointer transition flex items-center gap-1 border ${
+                    storageInfo.failedCount > 0 || storageInfo.queueCount > 500 || storageInfo.percentUsed >= 80
+                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 animate-pulse'
+                      : 'bg-transparent text-slate-600 dark:text-slate-300 border-transparent hover:border-slate-400'
+                  }`}
+                  title="Klik untuk melihat detail antrean offline & transaksi gagal"
+                >
+                  <span>Pending:</span>
+                  <strong className="font-bold text-cyan-600 dark:text-cyan-400">{pendingQueueCount}</strong>
+                  {storageInfo.failedCount > 0 && (
+                    <span className="px-1 rounded bg-rose-600 text-white text-[9px] font-bold">
+                      Fail: {storageInfo.failedCount}
+                    </span>
+                  )}
+                </button>
+
                 <button
                   type="button"
                   id="btn-pos-manual-sync-close"
@@ -10140,6 +10178,139 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
           }
         }}
       />
+
+      {/* OFFLINE QUEUE & FAILED TRANSACTIONS DRAWER / MODAL */}
+      {isQueueDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-2xl shadow-2xl border border-slate-300 dark:border-slate-700 flex flex-col max-h-[90vh] overflow-hidden">
+            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between border-b border-slate-800 shrink-0">
+              <div>
+                <span className="text-[10px] font-mono text-cyan-400 font-bold uppercase">Manajemen Antrean Offline &amp; Gagal Sync</span>
+                <h3 className="text-base font-bold">Detail Antrean Transaksi Tertunda &amp; Gagal</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsQueueDrawerOpen(false)}
+                className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 overflow-y-auto flex-1 text-xs">
+              {/* Storage Summary Box */}
+              <div className={`p-3.5 rounded-xl border flex items-center justify-between ${
+                storageInfo.isHighUsage
+                  ? 'bg-amber-500/10 border-amber-500/40 text-amber-700 dark:text-amber-300'
+                  : 'bg-slate-100 dark:bg-slate-800/60 border-slate-300 dark:border-slate-700'
+              }`}>
+                <div>
+                  <div className="font-bold text-sm">Kapasitas localStorage: {storageInfo.percentUsed}% ({Math.round(storageInfo.bytesUsed / 1024)} KB / 5.120 KB)</div>
+                  <div className="text-[11px] opacity-80">Antrean Aktif: {storageInfo.queueCount} transaksi | Gagal Sync: {storageInfo.failedCount} transaksi</div>
+                </div>
+                {storageInfo.isHighUsage && (
+                  <span className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-[10px]">
+                    PERINGATAN KAPASITAS TINGGI
+                  </span>
+                )}
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    showToast('Memproses ulang antrean gagal (Retry)...');
+                    const retried = await dualBackendSync.retryFailedQueue();
+                    showToast(`Selesai memproses retry. ${retried} item berhasil disinkronkan.`);
+                    setStorageInfo(dualBackendSync.getLocalStorageUsageInfo());
+                    setFailedQueueItems(dualBackendSync.getFailedQueue());
+                    setActiveQueueItems(dualBackendSync.getQueueItems());
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1.5 cursor-pointer shadow-md"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Kirim Ulang Semua (Retry)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dualBackendSync.exportQueueJson();
+                    showToast('Cadangan JSON antrean offline berhasil diunduh.', 'success');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold flex items-center gap-1.5 cursor-pointer border border-slate-700"
+                >
+                  <span>Ekspor Cadangan JSON</span>
+                </button>
+              </div>
+
+              {/* Failed Queue Section */}
+              <div className="space-y-2">
+                <h4 className="font-bold text-rose-500 uppercase font-mono text-[11px]">Transaksi Gagal Sinkronisasi ({failedQueueItems.length})</h4>
+                {failedQueueItems.length === 0 ? (
+                  <p className="text-slate-500 italic p-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center">
+                    Tidak ada transaksi gagal sinkronisasi.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {failedQueueItems.map((item, idx) => (
+                      <div key={idx} className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/5 space-y-1 font-mono">
+                        <div className="flex justify-between items-center text-[10px] text-rose-400 font-bold">
+                          <span>Tipe: {item.type} ({item.action})</span>
+                          <span>{new Date(item.failedAt || item.timestamp).toLocaleString('id-ID')}</span>
+                        </div>
+                        <div className="text-slate-800 dark:text-slate-200 text-xs truncate">
+                          ID/UUID: {item.payload?.tx_uuid || item.payload?.id || item.id}
+                        </div>
+                        <div className="text-[11px] text-rose-500 bg-rose-500/10 p-1.5 rounded">
+                          Error: {item.reason || item.lastError || 'Gagal server / validasi'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Active Queue Section */}
+              <div className="space-y-2">
+                <h4 className="font-bold text-cyan-500 uppercase font-mono text-[11px]">Antrean Tertunda / Pending ({activeQueueItems.length})</h4>
+                {activeQueueItems.length === 0 ? (
+                  <p className="text-slate-500 italic p-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center">
+                    Antrean kosong (Semua transaksi sudah tersinkronisasi).
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {activeQueueItems.map((item, idx) => (
+                      <div key={idx} className="p-3 rounded-xl border border-cyan-500/30 bg-cyan-500/5 space-y-1 font-mono">
+                        <div className="flex justify-between items-center text-[10px] text-cyan-400 font-bold">
+                          <span>Tipe: {item.type} ({item.action})</span>
+                          <span>{new Date(item.timestamp).toLocaleString('id-ID')}</span>
+                        </div>
+                        <div className="text-slate-800 dark:text-slate-200 text-xs truncate">
+                          ID/UUID: {item.payload?.tx_uuid || item.payload?.id || item.id}
+                        </div>
+                        {item.retryCount ? (
+                          <div className="text-[10px] text-amber-500">Retry Count: {item.retryCount}</div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-slate-100 dark:bg-slate-800/80 px-6 py-3 border-t border-slate-300 dark:border-slate-700 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsQueueDrawerOpen(false)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
