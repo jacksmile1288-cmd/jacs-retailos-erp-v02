@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CashierShift } from '../../types';
 import { resolveSynchronizedTerminalDisplayName } from '../../utils/terminalConfigUtils';
+import { dualBackendSync } from '../../services/dualBackendSync';
 import {
   Wallet,
   Clock,
@@ -53,12 +54,15 @@ export const OpenShiftModal: React.FC<OpenShiftModalProps> = ({
     businessDomainConfig?.primaryBusinessModel || businessProfile?.businessType
   );
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (initialCash < 0) {
       setError('Modal kas awal tidak boleh bernilai negatif.');
       return;
     }
+    try {
+      await dualBackendSync.flushBatchSync();
+    } catch {}
     const newShift = openCashierShift(initialCash, notes);
     if (onSuccess) {
       onSuccess(newShift);

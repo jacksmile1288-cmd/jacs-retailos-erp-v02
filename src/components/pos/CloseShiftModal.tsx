@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CashierShift } from '../../types';
 import { resolveSynchronizedTerminalDisplayName } from '../../utils/terminalConfigUtils';
+import { dualBackendSync } from '../../services/dualBackendSync';
 import {
   buildShiftZReportSummary,
   formatShiftZReportWhatsApp,
@@ -280,7 +281,7 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
     }
   };
 
-  const executeConfirmClose = (sendToOwnerWa: boolean) => {
+  const executeConfirmClose = async (sendToOwnerWa: boolean) => {
     if (isClosingShift) return;
     if (sendToOwnerWa && !normalizedOwnerWa) {
       showToast(
@@ -292,6 +293,9 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
 
     setIsClosingShift(true);
     try {
+      try {
+        await dualBackendSync.flushBatchSync();
+      } catch {}
       // Build denomination breakdown record
       const denominationBreakdown: Record<string, number> = {
         '100000_kertas': banknoteCounts[100000] || 0,

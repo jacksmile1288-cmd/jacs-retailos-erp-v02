@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useApp } from '../../context/AppContext';
+import { dualBackendSync } from '../../services/dualBackendSync';
 import { Product, CartItem, Sale, PaymentMethod, Terminal, PriceTier, CustomerMaster, CashierShift, ActiveNavModule, BuildingFleetType, LaundryPaymentStatus, ServiceItemFormat } from '../../types';
 import {
   filterProductsByTerminal,
@@ -865,6 +866,47 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
   const [closedShiftForReceipt, setClosedShiftForReceipt] = useState<CashierShift | null>(null);
   const [isSalesHistoryModalOpen, setIsSalesHistoryModalOpen] = useState(false);
   const [thermalReceiptSale, setThermalReceiptSale] = useState<Sale | null>(null);
+
+  const [syncMode, setSyncMode] = useState<'REALTIME_HYBRID' | 'SHIFT_BATCH_ONLY'>(() => {
+    try {
+      return dualBackendSync.getRetailosSyncMode();
+    } catch {
+      return 'REALTIME_HYBRID';
+    }
+  });
+
+  const [pendingQueueCount, setPendingQueueCount] = useState<number>(() => {
+    try {
+      return dualBackendSync.getQueuedCount();
+    } catch {
+      return 0;
+    }
+  });
+
+  useEffect(() => {
+    const unsub = dualBackendSync.subscribe((snap) => {
+      setPendingQueueCount(snap.queuedCount);
+    });
+    return () => unsub();
+  }, []);
+
+  const handleToggleSyncMode = () => {
+    const next = syncMode === 'REALTIME_HYBRID' ? 'SHIFT_BATCH_ONLY' : 'REALTIME_HYBRID';
+    setSyncMode(next);
+    dualBackendSync.setRetailosSyncMode(next);
+    showToast(
+      next === 'SHIFT_BATCH_ONLY'
+        ? 'Mode Sinkronisasi: SHIFT_BATCH_ONLY (Tahan transaksi ke antrean lokal, sync saat Buka/Tutup Shift)'
+        : 'Mode Sinkronisasi: REALTIME_HYBRID (Auto-sync tiap transaksi aktif)'
+    );
+  };
+
+  const handleManualSyncAndClose = async () => {
+    showToast('Menjalankan sinkronisasi antrean tertunda ke Supabase...');
+    const flushed = await dualBackendSync.flushBatchSync();
+    showToast(`Sinkronisasi selesai: ${flushed} item berhasil dikirim. Membuka Rekonsiliasi Tutup Shift...`);
+    setIsCloseShiftModalOpen(true);
+  };
 
   useEffect(() => {
     setIsCashierWorkspaceActive(isRegisterOpen);
@@ -5350,6 +5392,36 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
                 <Inbox className="w-3 h-3" />
                 <span className="hidden md:inline">Laci [F12]</span>
               </button>
+
+              {/* Sync Mode Switcher & Pending Queue Indicator */}
+              <div className="flex items-center gap-1.5 px-2 py-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-[11px] shrink-0">
+                <button
+                  type="button"
+                  id="btn-pos-sync-mode-toggle"
+                  onClick={handleToggleSyncMode}
+                  className={`px-1.5 py-0.5 rounded font-mono font-bold text-[10px] cursor-pointer transition ${
+                    syncMode === 'REALTIME_HYBRID'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-violet-600 text-white'
+                  }`}
+                  title="Klik untuk mengganti mode sinkronisasi (REALTIME_HYBRID vs SHIFT_BATCH_ONLY)"
+                >
+                  {syncMode === 'REALTIME_HYBRID' ? 'Realtime' : 'Shift Batch'}
+                </button>
+                <span className="font-mono text-slate-600 dark:text-slate-300">
+                  Pending: <strong className="font-bold text-cyan-600 dark:text-cyan-400">{pendingQueueCount}</strong>
+                </span>
+                <button
+                  type="button"
+                  id="btn-pos-manual-sync-close"
+                  onClick={handleManualSyncAndClose}
+                  className="px-2 py-0.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-[10px] flex items-center gap-1 cursor-pointer"
+                  title="Sync antrean tertunda & Tutup Shift"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Sync / Tutup Shift</span>
+                </button>
+              </div>
 
               {activeStationShift ? (
                 <div

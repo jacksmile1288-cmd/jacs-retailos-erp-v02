@@ -400,6 +400,29 @@ class DualBackendSyncEngine {
     return this.storageMode;
   }
 
+  public getRetailosSyncMode(): 'REALTIME_HYBRID' | 'SHIFT_BATCH_ONLY' {
+    try {
+      const mode = typeof localStorage !== 'undefined' ? localStorage.getItem('retailos_sync_mode') : null;
+      if (mode === 'SHIFT_BATCH_ONLY' || mode === 'REALTIME_HYBRID') {
+        return mode;
+      }
+    } catch {}
+    return 'REALTIME_HYBRID';
+  }
+
+  public setRetailosSyncMode(mode: 'REALTIME_HYBRID' | 'SHIFT_BATCH_ONLY') {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('retailos_sync_mode', mode);
+      }
+    } catch {}
+    this.notify();
+  }
+
+  public async flushBatchSync(): Promise<number> {
+    return await this.processQueue();
+  }
+
   public setStorageMode(mode: StorageOperationalMode) {
     this.storageMode = mode;
     try {
@@ -671,6 +694,11 @@ class DualBackendSyncEngine {
     this.queue.push(item);
     this.saveQueue();
     this.notify();
+
+    const syncMode = this.getRetailosSyncMode();
+    if (syncMode === 'SHIFT_BATCH_ONLY') {
+      return;
+    }
 
     if (this.isOnline && mode === 'ONLINE_CLOUD') {
       this.processQueue();
