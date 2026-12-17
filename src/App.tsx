@@ -28,19 +28,19 @@ import {
   EyeOff,
   KeyRound,
   Sparkles,
-  FlaskConical,
   UserCog,
   BookOpen,
   MessageSquare,
+  Truck,
 } from 'lucide-react';
 import { AuditProvider } from './AuditProvider';
 import { AppProvider, useApp } from './context/AppContext';
-import { isDemoSandboxMode } from './utils/demoSandbox';
 import { DualBackendStatusWidget } from './components/DualBackendStatusWidget';
 import { PublicGateway } from './components/auth/PublicGateway';
 import { MasterDataModule } from './components/master/MasterDataModule';
 import SuperAdminModule from './components/admin/SuperAdminModule';
 import POSModule from './components/pos/PosModule';
+import { PureDistributionModule, PureDistributionTab } from './components/distribution/PureDistributionModule';
 import { ReceiptModal } from './components/pos/ReceiptModal';
 import { ModuleErrorBoundary } from './components/common/ModuleErrorBoundary';
 import { SupervisorPinModal } from './components/common/SupervisorPinModal';
@@ -125,6 +125,22 @@ const HYBRID_MANAGEMENT_PILLARS: Array<{
   { id: 'team-chat', label: 'Chat Tim', labelEn: 'Team Chat', shortLabel: 'Chat Tim', shortLabelEn: 'Team Chat', icon: MessageSquare },
 ];
 
+const PURE_B2B_DIVISIONS: Array<{
+  id: string;
+  label: string;
+  tabKey: PureDistributionTab;
+  tabs: PureDistributionTab[];
+  icon: React.ComponentType<{ className?: string }>;
+  isLocked?: boolean;
+}> = [
+  { id: 'executive', label: 'Executive & Command Center', tabKey: 'command', tabs: ['command'], icon: Briefcase },
+  { id: 'purchasing', label: 'Purchasing & Pricing', tabKey: 'promo', tabs: ['promo'], icon: ShoppingBag },
+  { id: 'sales_b2b', label: 'Sales B2B', tabKey: 'sales_order', tabs: ['sales_order', 'outlets'], icon: Users },
+  { id: 'pos', label: 'Point of Sale (POS)', tabKey: 'command', tabs: [], icon: Store, isLocked: true },
+  { id: 'warehouse_fleet', label: 'Warehouse & Fleet', tabKey: 'warehouse_fleet', tabs: ['warehouse_fleet'], icon: Truck },
+  { id: 'finance_gl', label: 'Finance & GL', tabKey: 'billing', tabs: ['billing', 'finance_gl'], icon: CreditCard },
+];
+
 const ToastOverlay: React.FC = () => {
   const { toastMessage, toastType, clearToast } = useApp();
   if (!toastMessage) return null;
@@ -197,9 +213,6 @@ const MainLayout: React.FC = () => {
     idleAutoLockMinutes,
     unlockIdleScreen,
     openAiAssistant,
-    isDemoSandbox,
-    resetDemoSandboxSession,
-    exitDemoSandboxSession,
     internalChatMessages,
     activeInternalChatRoom,
     setActiveInternalChatRoom,
@@ -207,6 +220,26 @@ const MainLayout: React.FC = () => {
 
   const [moduleResetCounter, setModuleResetCounter] = useState(0);
   const [posEntrySignal, setPosEntrySignal] = useState(0);
+  const [activeB2bTab, setActiveB2bTab] = useState<PureDistributionTab>(() => {
+    try {
+      const saved = sessionStorage.getItem('jacs_b2b_initial_tab') || localStorage.getItem('jacs_b2b_initial_tab');
+      if (saved && ['command', 'outlets', 'promo', 'sales_order', 'warehouse_fleet', 'billing', 'finance_gl'].includes(saved)) {
+        return saved as PureDistributionTab;
+      }
+    } catch {}
+    return 'command';
+  });
+  const [selectedBusinessUnit, setSelectedBusinessUnit] = useState<string>(() => {
+    try {
+      return (
+        sessionStorage.getItem('jacs_selected_business_unit') ||
+        localStorage.getItem('jacs_selected_business_unit') ||
+        ''
+      );
+    } catch {
+      return '';
+    }
+  });
   const [isWorkspaceMenuOpen, setIsWorkspaceMenuOpen] = useState(false);
   const [isCashierStatusMenuOpen, setIsCashierStatusMenuOpen] = useState(false);
   const [isRoleSwitcherOpen, setIsRoleSwitcherOpen] = useState(false);
@@ -237,6 +270,35 @@ const MainLayout: React.FC = () => {
     window.addEventListener(RBAC_POLICY_UPDATED_EVENT, onPolicyUpdate);
     return () => window.removeEventListener(RBAC_POLICY_UPDATED_EVENT, onPolicyUpdate);
   }, []);
+
+  useEffect(() => {
+    const syncUnit = () => {
+      try {
+        setSelectedBusinessUnit(
+          sessionStorage.getItem('jacs_selected_business_unit') ||
+            localStorage.getItem('jacs_selected_business_unit') ||
+            ''
+        );
+      } catch {}
+    };
+    window.addEventListener('jacs_business_unit_changed', syncUnit);
+    window.addEventListener('storage', syncUnit);
+    return () => {
+      window.removeEventListener('jacs_business_unit_changed', syncUnit);
+      window.removeEventListener('storage', syncUnit);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activeNav === 'pure_distribution') {
+      try {
+        const saved = sessionStorage.getItem('jacs_b2b_initial_tab') || localStorage.getItem('jacs_b2b_initial_tab');
+        if (saved && ['command', 'outlets', 'promo', 'sales_order', 'warehouse_fleet', 'billing', 'finance_gl'].includes(saved)) {
+          setActiveB2bTab(saved as PureDistributionTab);
+        }
+      } catch {}
+    }
+  }, [activeNav, currentUser]);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -381,7 +443,29 @@ const MainLayout: React.FC = () => {
   const isHybridWorkspaceSwitcherVisible = allowedModules.length > 1;
   // Fitur Tanya AI & AI Executive Advisor HANYA aktif untuk OWNER dan MANAGER
   const isAiFeatureAuthorized = canUseExecutiveAi(activeRbacRole);
+  const isPureB2bMode =
+    currentModule === 'pure_distribution' ||
+    selectedBusinessUnit.toLowerCase() === 'pure_distribution' ||
+    String(currentUser?.division || '').toUpperCase() === 'PURE_DISTRIBUTION';
   const activePillarMeta = HYBRID_MANAGEMENT_PILLARS.find((p) => p.id === currentModule);
+  const activeB2bDivision =
+    PURE_B2B_DIVISIONS.find((d) => !d.isLocked && d.tabs.includes(activeB2bTab)) || PURE_B2B_DIVISIONS[0];
+
+  const handleSelectB2bDivision = (div: (typeof PURE_B2B_DIVISIONS)[number]) => {
+    if (div.isLocked) {
+      showToast('Point of Sale (POS) terkunci pada mode Pure B2B Distribution (enablePOS: false).', 'warning');
+      return;
+    }
+    setActiveB2bTab(div.tabKey);
+    try {
+      sessionStorage.setItem('jacs_b2b_initial_tab', div.tabKey);
+      localStorage.setItem('jacs_b2b_initial_tab', div.tabKey);
+    } catch {}
+    if (currentModule !== 'pure_distribution') {
+      setActiveNav('pure_distribution');
+    }
+    setIsWorkspaceMenuOpen(false);
+  };
 
   const executeRoleSwitch = (
     targetRole: RbacRole,
@@ -392,7 +476,11 @@ const MainLayout: React.FC = () => {
     const nextUser = createRoleProfileUser(targetRole, users || []);
     setCurrentUser(nextUser);
     setIsCashierWorkspaceActive(false);
-    setActiveNav(RBAC_ROLE_META[targetRole].defaultModule as ActiveNavModule);
+    setActiveNav(
+      isPureB2bMode
+        ? 'pure_distribution'
+        : (RBAC_ROLE_META[targetRole].defaultModule as ActiveNavModule)
+    );
     setIsRoleSwitcherOpen(false);
     setIsWorkspaceMenuOpen(false);
     setIsCashierStatusMenuOpen(false);
@@ -443,6 +531,10 @@ const MainLayout: React.FC = () => {
     }
 
     if (targetMod === 'pos') {
+      if (isPureB2bMode) {
+        showToast('POS Hard-Locked (enablePOS: false): Modul Kasir POS dinonaktifkan pada Pure B2B Distribution.', 'warning');
+        return;
+      }
       setPendingAuthTarget(null);
       setIsCashierWorkspaceActive(false);
       setPosEntrySignal((prev) => prev + 1);
@@ -510,29 +602,7 @@ const MainLayout: React.FC = () => {
       <ToastOverlay />
       {isAiFeatureAuthorized && <JacsAiAssistantDrawer />}
 
-      {/* Bar Tipis Indikator Mode Demo Interaktif (?demo=1) */}
-      {isDemoSandbox && (
-        <div
-          id="demo-sandbox-top-banner"
-          className="shrink-0 z-50 w-full px-3 sm:px-4 lg:px-5 py-1.5 bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 text-white border-b border-indigo-400/40 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold shadow-sm"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <FlaskConical className="w-3.5 h-3.5 shrink-0 text-cyan-200" />
-            <span className="truncate tracking-wide font-bold">
-              MODE DEMO INTERAKTIF (Data Simulasi Terisolasi)
-            </span>
-          </div>
-          <button
-            type="button"
-            id="btn-reset-demo-sandbox"
-            onClick={() => resetDemoSandboxSession()}
-            className="px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/30 text-white text-[10.5px] font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0 active:scale-95"
-          >
-            <RefreshCw className="w-3 h-3" />
-            <span>Reset Simulasi Demo</span>
-          </button>
-        </div>
-      )}
+
 
       {/* Top Header 3-Zona: Identitas (Kiri) · Navigasi & Status Inti (Tengah) · Utilitas & Profil (Kanan) */}
       <header
@@ -546,13 +616,24 @@ const MainLayout: React.FC = () => {
         {/* ZONA KIRI: Identitas (Logo + Nama Toko + Sub-label Jacs Enterprise) */}
         {(() => {
           const isEn = language === 'en';
-          const storeName = businessProfile?.name || businessProfile?.businessName || (isEn ? 'MAIN STORE' : 'TOKO UTAMA');
+          const rawStoreName = String(
+            businessProfile?.name || businessProfile?.businessName || 'Jacs Enterprise'
+          ).trim();
+          const storeName =
+            !rawStoreName ||
+            /grosir\s*&\s*distributor\s*demo/i.test(rawStoreName) ||
+            /^jacs\s+.*\s+demo$/i.test(rawStoreName)
+              ? 'Jacs Enterprise'
+              : rawStoreName;
           const stationNumber = activeDeviceStationCode.replace(/^POS-/i, '').padStart(2, '0');
-          const subIdentityLabel = isSuperAdminSession
-            ? 'Jacs Enterprise'
-            : currentModule === 'pos'
-            ? `${isEn ? 'Cashier' : 'Kasir'} ${stationNumber} · Jacs Enterprise`
-            : `${(isEn ? activePillarMeta?.shortLabelEn : activePillarMeta?.shortLabel) || currentUser.division || 'ERP'} · Jacs Enterprise`;
+          const subIdentityLabel =
+            isPureB2bMode
+              ? 'Pure B2B Distribution · Jacs Enterprise'
+              : isSuperAdminSession
+              ? 'Jacs Enterprise'
+              : currentModule === 'pos'
+              ? `${isEn ? 'Cashier' : 'Kasir'} ${stationNumber} · Jacs Enterprise`
+              : `${(isEn ? activePillarMeta?.shortLabelEn : activePillarMeta?.shortLabel) || currentUser.division || 'ERP'} · Jacs Enterprise`;
 
           return (
             <div
@@ -604,28 +685,38 @@ const MainLayout: React.FC = () => {
 
         {/* ZONA TENGAH: Navigasi & Status Inti (Dropdown Kasir · Pill Kasir POS & SuperAdmin · Cloud Sync) */}
         <div className="flex items-center justify-center gap-1.5 sm:gap-2 shrink-0">
-          {isDemoSandbox && (
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-400/40 animate-pulse">
-                DEMO SANDBOX
-              </span>
+          {isPureB2bMode && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div
+                className={`h-[34px] px-2.5 sm:px-3 rounded-full border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-not-allowed ${
+                  isLight
+                    ? 'bg-cyan-50 border-cyan-300 text-cyan-800'
+                    : 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
+                }`}
+                title="Unit Bisnis terkunci pada Pure B2B Distribution (POS Hard-Locked)"
+              >
+                <Truck className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Pure B2B Distribution</span>
+                <Lock className="w-3 h-3 shrink-0 opacity-80" />
+              </div>
               <button
                 type="button"
-                onClick={exitDemoSandboxSession}
-                className="h-[32px] px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/45 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition shadow-sm"
-                title={
-                  language === 'en'
-                    ? 'Exit demo session and reset sandbox'
-                    : 'Keluar dari sesi demo dan bersihkan sandbox'
-                }
+                onClick={handleSafeLogout}
+                className={`h-[34px] px-2.5 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                  isLight
+                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+                    : 'bg-slate-800/90 hover:bg-slate-700 border-slate-700 text-slate-200'
+                }`}
+                title="Kembali ke Portal 6 Divisi & Pemilihan Unit Bisnis"
               >
-                {language === 'en' ? 'Exit Demo' : 'Keluar Demo'}
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden xl:inline">Portal 6 Divisi</span>
               </button>
             </div>
           )}
 
-          {/* 1. Dropdown Ringkas Status Kasir (1/2 Online) — Executive & SuperAdmin */}
-          {(currentModule === 'executive' || isSuperAdminSession) && (
+          {/* 1. Dropdown Ringkas Status Kasir (1/2 Online) — Executive & SuperAdmin (Disembunyikan saat Pure B2B POS Hard-Lock) */}
+          {(currentModule === 'executive' || isSuperAdminSession) && !isPureB2bMode && (
             <div className="relative shrink-0" ref={cashierStatusMenuRef}>
               <button
                 type="button"
@@ -763,7 +854,7 @@ const MainLayout: React.FC = () => {
                   : 'bg-slate-900/90 border-slate-800'
               }`}
             >
-              {allowedModules.includes('pos') && (
+              {allowedModules.includes('pos') && !isPureB2bMode && (
                 <button
                   type="button"
                   id="btn-workspace-switcher-pos"
@@ -793,7 +884,9 @@ const MainLayout: React.FC = () => {
                     setIsWorkspaceMenuOpen((prev) => !prev);
                   }}
                   title={
-                    currentModule === 'admin'
+                    isPureB2bMode
+                      ? `${activeB2bDivision.label} — Klik untuk pindah Divisi Pure B2B`
+                      : currentModule === 'admin'
                       ? language === 'en'
                         ? 'SuperAdmin — Click to switch module'
                         : 'SuperAdmin — Klik untuk pindah modul'
@@ -807,20 +900,27 @@ const MainLayout: React.FC = () => {
                   }
                   aria-label={language === 'en' ? 'Module Navigation' : 'Navigasi Modul'}
                   className={`h-[28px] px-2 sm:px-2.5 md:px-3 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
-                    currentModule !== 'pos'
+                    currentModule !== 'pos' || isPureB2bMode
                       ? 'bg-amber-500 text-slate-950 shadow-sm'
                       : isLight
                       ? 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
                   }`}
                 >
-                  {currentModule !== 'pos' && currentModule !== 'admin' ? (
+                  {isPureB2bMode ? (
+                    (() => {
+                      const ActiveB2bIcon = activeB2bDivision.icon;
+                      return <ActiveB2bIcon className="w-3.5 h-3.5 shrink-0" />;
+                    })()
+                  ) : currentModule !== 'pos' && currentModule !== 'admin' ? (
                     <Layers className="w-3.5 h-3.5 shrink-0" />
                   ) : (
                     <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                   )}
                   <span className="hidden md:inline">
-                    {currentModule === 'admin'
+                    {isPureB2bMode
+                      ? activeB2bDivision.label
+                      : currentModule === 'admin'
                       ? 'SuperAdmin'
                       : activePillarMeta && currentModule !== 'pos'
                       ? language === 'en'
@@ -849,7 +949,9 @@ const MainLayout: React.FC = () => {
                   >
                     <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 text-[10px] font-mono uppercase tracking-wider text-amber-700 dark:text-amber-500 flex items-center justify-between">
                       <span>
-                        {language === 'en' ? 'Active Modules' : 'Modul Aktif'} • {activeRbacRole}
+                        {isPureB2bMode
+                          ? '6 Divisi Operasional • PURE B2B'
+                          : `${language === 'en' ? 'Active Modules' : 'Modul Aktif'} • ${activeRbacRole}`}
                       </span>
                       <span
                         className={
@@ -858,53 +960,90 @@ const MainLayout: React.FC = () => {
                             : 'px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[9px] font-bold'
                         }
                       >
-                        RBAC
+                        {isPureB2bMode ? 'PURE B2B' : 'RBAC'}
                       </span>
                     </div>
-                    {HYBRID_MANAGEMENT_PILLARS.filter((p) => allowedModules.includes(p.id)).map((pillar) => {
-                      const PIcon = pillar.icon;
-                      const isActivePillar = currentModule === pillar.id;
-                      return (
-                        <button
-                          key={pillar.id}
-                          type="button"
-                          onClick={() => handleWorkspaceSwitch(pillar.id)}
-                          className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition ${
-                            isActivePillar
-                              ? 'bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 border border-cyan-500/40 font-semibold'
-                              : isLight
-                              ? 'hover:bg-slate-100 text-slate-800'
-                              : 'hover:bg-slate-800 text-slate-200'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <PIcon className="w-3.5 h-3.5 shrink-0" />
-                            <span className="truncate">
-                              {language === 'en' ? pillar.labelEn : pillar.label}
+                    {isPureB2bMode ? (
+                      PURE_B2B_DIVISIONS.map((div) => {
+                        const DIcon = div.icon;
+                        const isActiveDiv = !div.isLocked && activeB2bDivision.id === div.id;
+                        return (
+                          <button
+                            key={div.id}
+                            type="button"
+                            disabled={div.isLocked}
+                            onClick={() => handleSelectB2bDivision(div)}
+                            className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-2 transition ${
+                              div.isLocked
+                                ? 'opacity-55 cursor-not-allowed text-slate-400 dark:text-slate-500 bg-slate-100/60 dark:bg-slate-950/40'
+                                : isActiveDiv
+                                ? 'bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 border border-cyan-500/40 font-semibold cursor-pointer'
+                                : isLight
+                                ? 'hover:bg-slate-100 text-slate-800 cursor-pointer'
+                                : 'hover:bg-slate-800 text-slate-200 cursor-pointer'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <DIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">{div.label}</span>
                             </span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                    {allowedModules.includes('admin') && (
-                      <button
-                        type="button"
-                        onClick={() => handleWorkspaceSwitch('admin')}
-                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition border-t mt-1 pt-2 ${
-                          currentModule === 'admin'
-                            ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/40'
-                            : isLight
-                            ? 'border-slate-200 hover:bg-slate-100 text-slate-800'
-                            : 'border-slate-800 hover:bg-slate-800 text-amber-300'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                          <span>
-                            {language === 'en' ? 'SuperAdmin Console (Owner)' : 'Konsol SuperAdmin (Owner)'}
-                          </span>
-                        </span>
-                      </button>
+                            {div.isLocked && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-500 text-[9px] font-mono font-bold shrink-0">
+                                <Lock className="w-2.5 h-2.5" />
+                                Terkunci
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <>
+                        {HYBRID_MANAGEMENT_PILLARS.filter((p) => allowedModules.includes(p.id)).map((pillar) => {
+                          const PIcon = pillar.icon;
+                          const isActivePillar = currentModule === pillar.id;
+                          return (
+                            <button
+                              key={pillar.id}
+                              type="button"
+                              onClick={() => handleWorkspaceSwitch(pillar.id)}
+                              className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition ${
+                                isActivePillar
+                                  ? 'bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 border border-cyan-500/40 font-semibold'
+                                  : isLight
+                                  ? 'hover:bg-slate-100 text-slate-800'
+                                  : 'hover:bg-slate-800 text-slate-200'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <PIcon className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">
+                                  {language === 'en' ? pillar.labelEn : pillar.label}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                        {allowedModules.includes('admin') && (
+                          <button
+                            type="button"
+                            onClick={() => handleWorkspaceSwitch('admin')}
+                            className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition border-t mt-1 pt-2 ${
+                              currentModule === 'admin'
+                                ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/40'
+                                : isLight
+                                ? 'border-slate-200 hover:bg-slate-100 text-slate-800'
+                                : 'border-slate-800 hover:bg-slate-800 text-amber-300'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {language === 'en' ? 'SuperAdmin Console (Owner)' : 'Konsol SuperAdmin (Owner)'}
+                              </span>
+                            </span>
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
@@ -913,7 +1052,7 @@ const MainLayout: React.FC = () => {
           )}
 
           {/* 3. Lencana Peran Aktif & Quick Role Switcher (OWNER / MANAGER / WAREHOUSE / CASHIER) */}
-          {activeRbacRole === 'OWNER' || isDemoSandbox ? (
+          {activeRbacRole === 'OWNER' ? (
             <div className="relative shrink-0" ref={roleSwitcherMenuRef}>
               <button
                 type="button"
@@ -1035,8 +1174,8 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          {/* 4. Lencana Status Cloud Ringkas (SYNCED + Tombol Refresh Kecil) */}
-          <DualBackendStatusWidget />
+          {/* 4. Lencana Status Cloud Ringkas / Mode PURE B2B Terkunci */}
+          <DualBackendStatusWidget isPureB2bMode={isPureB2bMode} />
         </div>
 
         {/* ZONA KANAN: Utilitas & Profil (Panduan SOP · Tanya AI · Bahasa ID · Tema · Keluar) */}
@@ -1325,15 +1464,21 @@ const MainLayout: React.FC = () => {
                 </div>
               }
             >
-              {currentModule === 'executive' && <ExecutiveModule />}
-              {currentModule === 'pos' && <POSModule returnToRegisterSignal={posEntrySignal} />}
-              {currentModule === 'master-data' && <MasterDataModule />}
-              {currentModule === 'warehouse' && <WarehouseModule />}
-              {currentModule === 'purchasing' && <PurchasingModule />}
-              {currentModule === 'finance' && <FinanceModule />}
-              {currentModule === 'hr' && <HRModule />}
+              {currentModule === 'executive' && !isPureB2bMode && <ExecutiveModule />}
+              {currentModule === 'pos' && !isPureB2bMode && <POSModule returnToRegisterSignal={posEntrySignal} />}
+              {currentModule === 'master-data' && !isPureB2bMode && <MasterDataModule />}
+              {currentModule === 'warehouse' && !isPureB2bMode && <WarehouseModule />}
+              {currentModule === 'purchasing' && !isPureB2bMode && <PurchasingModule />}
+              {currentModule === 'finance' && !isPureB2bMode && <FinanceModule />}
+              {currentModule === 'hr' && !isPureB2bMode && <HRModule />}
               {currentModule === 'team-chat' && <InternalTeamChatModule />}
               {currentModule === 'admin' && <SuperAdminModule />}
+              {(currentModule === 'pure_distribution' || (isPureB2bMode && currentModule !== 'admin' && currentModule !== 'team-chat')) && (
+                <PureDistributionModule
+                  activeTabOverride={activeB2bTab}
+                  onTabChange={setActiveB2bTab}
+                />
+              )}
             </Suspense>
           </ModuleErrorBoundary>
         )}

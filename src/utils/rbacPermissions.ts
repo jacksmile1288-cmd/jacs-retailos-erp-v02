@@ -12,7 +12,8 @@ export type RbacModuleId =
   | 'hr'
   | 'master-data'
   | 'team-chat'
-  | 'security';
+  | 'security'
+  | 'pure_distribution';
 
 export type SupervisorActionType =
   | 'VOID_NOTA'
@@ -187,6 +188,7 @@ export const RBAC_ALLOWED_MODULES: Record<RbacRole, RbacModuleId[]> = {
     'master-data',
     'team-chat',
     'security',
+    'pure_distribution',
   ],
   MANAGER: [
     'executive',
@@ -197,6 +199,7 @@ export const RBAC_ALLOWED_MODULES: Record<RbacRole, RbacModuleId[]> = {
     'hr',
     'finance',
     'team-chat',
+    'pure_distribution',
   ],
   WAREHOUSE: ['warehouse', 'team-chat'],
   FINANCE: ['finance', 'team-chat'],

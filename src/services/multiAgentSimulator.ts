@@ -254,6 +254,11 @@ export const SIM_AGENTS: SimAgentProfile[] = [
   { id: 'Gudang-Ops-01', name: 'Gudang-Ops-01 (Staf Gudang)', role: 'GUDANG', roleLabel: 'Staf Gudang', specialty: 'Mutasi, Opname & Karantina Expired' },
   // 1 Agen Manajer & HR
   { id: 'Manager-HR-01', name: 'Manager-HR-01 (Manajer & HR)', role: 'MANAGER_HR', roleLabel: 'Manajer & HR', specialty: 'Approval Retur, Payroll & Audit GL' },
+  // 4 Agen B2B Distribution (Agents 18-21)
+  { id: 'Agent-18', name: 'Agent-18 (B2B Taking Order & Promo Engine)', role: 'DISTRIBUTOR', roleLabel: 'B2B Distribution', specialty: 'Uji strata diskon, Buy X Get Y & Smart Credit Lock' },
+  { id: 'Agent-19', name: 'Agent-19 (Mobile Van Canvaser)', role: 'GUDANG', roleLabel: 'B2B Distribution', specialty: 'Uji transfer stok mobil & Auto-Settlement sore hari' },
+  { id: 'Agent-20', name: 'Agent-20 (Fleet Delivery & Sales Return)', role: 'GUDANG', roleLabel: 'B2B Distribution', specialty: 'Uji FEFO Picking, short-shipped & Credit Note karantina' },
+  { id: 'Agent-21', name: 'Agent-21 (Collector & QRIS/Giro Clearing)', role: 'MANAGER_HR', roleLabel: 'B2B Distribution', specialty: 'Uji pelunasan QRIS, kliring Giro cair CLEARED & penolakan BOUNCED' },
 ];
 
 const AGENT_MAP: Record<string, SimAgentProfile> = Object.fromEntries(

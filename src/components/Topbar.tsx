@@ -65,12 +65,18 @@ export const Topbar: React.FC<TopbarProps> = ({
         String(user.division || '').toUpperCase().includes('EXEC'))
   );
 
-  const activeStoreName = (
+  const rawStoreName = (
     businessProfile?.name ||
     businessProfile?.businessName ||
     businessProfile?.companyName ||
-    'TOKO UTAMA'
+    'Jacs Enterprise'
   ).trim();
+  const activeStoreName =
+    !rawStoreName ||
+    /grosir\s*&\s*distributor\s*demo/i.test(rawStoreName) ||
+    /^jacs\s+.*\s+demo$/i.test(rawStoreName)
+      ? 'Jacs Enterprise'
+      : rawStoreName;
 
   const divisionShortName =
     activeNav === 'executive'

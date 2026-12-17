@@ -1712,14 +1712,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   >(() =>
     loadActiveBusinessProfileFromStorage({
       ...DEFAULT_BUSINESS_PROFILE,
-      name: 'KHANSA RETAIL',
+      name: 'Jacs Enterprise',
       category: 'Minimarket',
       address: 'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245',
       phone: '(021) 515-8888 / 0812-8888-9999',
       email: 'official@jacs-retailos.id',
-      companyName: 'KHANSA RETAIL',
+      companyName: 'Jacs Enterprise',
       brandTitle: 'RetailOS ERP V2',
-      tagline: 'Minimarket & Kebutuhan Harian Terlengkap',
+      tagline: 'Enterprise Resource Planning Terpadu',
       currency: 'IDR',
     })
   );

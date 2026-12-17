@@ -1387,6 +1387,7 @@ export type ActiveNavModule =
   | 'warehouse'
   | 'hr'
   | 'pos'
+  | 'pure_distribution'
   | 'master-data'
   | 'team-chat'
   | 'admin'

@@ -1611,14 +1611,14 @@ import { generateTerminalConfigs } from '../utils/terminalConfigUtils';
 import { createBusinessDomainConfig } from '../utils/businessDomainConfig';
 
 export const DEFAULT_BUSINESS_PROFILE: import('../types').BusinessEntityProfile = {
-  name: 'KHANSA RETAIL',
+  name: 'Jacs Enterprise',
   category: 'Minimarket',
   address: 'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245',
   phone: '(021) 515-8888 / 0812-8888-9999',
   email: 'official@jacs-retailos.id',
   logoUrl: '/logo-jacs-enterprise.png',
-  headerNote: 'KHANSA RETAIL • Minimarket & Kebutuhan Harian Terlengkap',
-  footerNote: 'Terima kasih atas kunjungan & kepercayaan Anda berbelanja di KHANSA RETAIL.',
+  headerNote: 'Jacs Enterprise • JacS RetailOS ERP Enterprise V2',
+  footerNote: 'Terima kasih atas kunjungan & kepercayaan Anda bersama Jacs Enterprise.',
   isConfigured: true,
   domainConfig: createBusinessDomainConfig('MINIMARKET', {
     isHybridMultiUnit: false,

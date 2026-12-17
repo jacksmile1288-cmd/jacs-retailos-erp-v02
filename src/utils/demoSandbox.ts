@@ -31,61 +31,61 @@ export interface DemoBusinessProfileMeta {
 export const DEMO_BUSINESS_PROFILE_META: Record<string, DemoBusinessProfileMeta> = {
   RETAIL: {
     businessType: 'RETAIL',
-    unitName: 'JacS Minimarket Demo',
+    unitName: 'Jacs Enterprise',
     tagline: 'Retail & Minimarket Modern Terpadu',
     modelHint: 'MINIMARKET',
   },
   FNB: {
     businessType: 'FNB',
-    unitName: 'JacS Cafe & Resto Demo',
+    unitName: 'Jacs Enterprise',
     tagline: 'Restoran, Kafe & Kitchen BOM Terpadu',
     modelHint: 'RESTO_CAFE',
   },
   PHARMACY: {
     businessType: 'PHARMACY',
-    unitName: 'JacS Apotek & Klinik Demo',
+    unitName: 'Jacs Enterprise',
     tagline: 'Apotek, Nomor Batch & Kontrol Kedaluwarsa',
     modelHint: 'TOKO_OBAT_KESEHATAN',
   },
   WORKSHOP: {
     businessType: 'WORKSHOP',
-    unitName: 'JacS Bengkel & Otomotif Demo',
+    unitName: 'Jacs Enterprise',
     tagline: 'Servis Kendaraan & Sparepart Otomotif',
     modelHint: 'BENGKEL_OTOMOTIF',
   },
   SALON: {
     businessType: 'SALON',
-    unitName: 'JacS Salon & Barbershop Demo',
+    unitName: 'Jacs Enterprise',
     tagline: 'Grooming, Stylist & Paket Perawatan',
     modelHint: 'BARBERSHOP_SALON',
   },
   FASHION: {
     businessType: 'FASHION',
-    unitName: 'JacS Fashion & Butik Demo',
+    unitName: 'Jacs Enterprise',
     tagline: 'Butik Busana Varian Ukuran & Warna',
     modelHint: 'FASHION_BUTIK',
   },
   CONSTRUCTION: {
     businessType: 'CONSTRUCTION',
-    unitName: 'JacS Depo Bangunan Demo',
+    unitName: 'Jacs Enterprise',
     tagline: 'Toko Bangunan, Material & Pengiriman Proyek',
     modelHint: 'BAHAN_BANGUNAN_MATERIAL',
   },
   ELECTRONICS: {
     businessType: 'ELECTRONICS',
-    unitName: 'JacS Elektronik & Gadget Demo',
+    unitName: 'Jacs Enterprise',
     tagline: 'Gadget, Serial Number / IMEI & Garansi',
     modelHint: 'ELEKTRONIK_GADGET',
   },
   LAUNDRY: {
     businessType: 'LAUNDRY',
-    unitName: 'JacS Laundry Express Demo',
+    unitName: 'Jacs Enterprise',
     tagline: 'Laundry Kiloan, Satuan & Monitoring SLA',
     modelHint: 'LAUNDRY',
   },
   WHOLESALE: {
     businessType: 'WHOLESALE',
-    unitName: 'JacS Grosir & Distributor Demo',
+    unitName: 'Jacs Enterprise',
     tagline: 'Distribusi B2B, MOQ & Tempo Kredit',
     modelHint: 'GROSIR_BESAR',
   },
@@ -263,20 +263,25 @@ export const getDemoSandboxBusinessType = (): string => {
 
 export const isDemoSandboxActive = (): boolean => {
   try {
-    if (typeof window === 'undefined') return false;
-    return localStorage.getItem(DEMO_SANDBOX_ACTIVE_FLAG) === 'true' || sessionStorage.getItem(DEMO_SANDBOX_ACTIVE_FLAG) === 'true';
-  } catch {
-    return false;
-  }
+    if (typeof window !== 'undefined') {
+      if (localStorage.getItem(DEMO_SANDBOX_ACTIVE_FLAG)) {
+        localStorage.removeItem(DEMO_SANDBOX_ACTIVE_FLAG);
+      }
+      if (sessionStorage.getItem(DEMO_SANDBOX_ACTIVE_FLAG)) {
+        sessionStorage.removeItem(DEMO_SANDBOX_ACTIVE_FLAG);
+      }
+    }
+  } catch {}
+  return false;
 };
 
-export const isDemoSandboxMode = (): boolean => isDemoSandboxActive();
+export const isDemoSandboxMode = (): boolean => false;
 
 export const activateDemoSandbox = (): void => {
   try {
     if (typeof window === 'undefined') return;
-    localStorage.setItem(DEMO_SANDBOX_ACTIVE_FLAG, 'true');
-    sessionStorage.setItem(DEMO_SANDBOX_ACTIVE_FLAG, 'true');
+    localStorage.removeItem(DEMO_SANDBOX_ACTIVE_FLAG);
+    sessionStorage.removeItem(DEMO_SANDBOX_ACTIVE_FLAG);
   } catch {}
 };
 

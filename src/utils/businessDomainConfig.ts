@@ -1000,12 +1000,28 @@ export const normalizeBusinessProfileDomain = <T extends BusinessEntityProfile>(
   const domainConfig = getEffectiveBusinessDomainConfig(profile);
   const def = getBusinessModelDefinition(domainConfig.primaryBusinessModel);
   const canonicalSector = resolveCanonicalSector(domainConfig);
-  const effectiveName = profile.name || profile.businessName || 'JacS Enterprise';
+  const rawName = String(
+    profile.name || profile.businessName || (profile as any).companyName || 'Jacs Enterprise'
+  ).trim();
+  const isLegacyDemo =
+    /grosir\s*&\s*distributor\s*demo/i.test(rawName) ||
+    /^jacs\s+.*\s+demo$/i.test(rawName) ||
+    /demo\s+sandbox/i.test(rawName);
+  const effectiveName = isLegacyDemo || !rawName ? 'Jacs Enterprise' : rawName;
+  const sanitizeNote = (val?: string) =>
+    typeof val === 'string'
+      ? val
+          .replace(/JacS\s+Grosir\s*&\s*Distributor\s+Demo/gi, 'Jacs Enterprise')
+          .replace(/JacS\s+[A-Za-z& ]+\s+Demo/gi, 'Jacs Enterprise')
+      : val;
   const effectiveStations = domainConfig.activeStationCount ?? 2;
   return {
     ...profile,
     name: effectiveName,
     businessName: effectiveName,
+    ...((profile as any).companyName !== undefined ? { companyName: effectiveName } : {}),
+    ...(profile.headerNote !== undefined ? { headerNote: sanitizeNote(profile.headerNote) } : {}),
+    ...(profile.footerNote !== undefined ? { footerNote: sanitizeNote(profile.footerNote) } : {}),
     category: def.categoryValue,
     businessType: def.id,
     activeSector: canonicalSector,
