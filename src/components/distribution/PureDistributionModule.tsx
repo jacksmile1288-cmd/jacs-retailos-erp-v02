@@ -1,5 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import {
+  PureB2bProvider,
+  usePureB2b,
+  formatIDR,
+} from '../../context/PureB2bContext';
 import {
   Truck,
   Package,
@@ -11,90 +16,144 @@ import {
   QrCode,
   CheckCircle2,
   AlertTriangle,
-  Clock,
-  Plus,
-  Search,
-  Printer,
-  FileSpreadsheet,
-  ShieldCheck,
-  Send,
-  MapPin,
-  Phone,
-  User,
-  Tag,
   ShieldAlert,
-  AlertCircle,
-  ExternalLink,
-  RotateCcw,
-  Edit,
-  Trash2,
   X,
-  Check,
-  Info,
-  Calculator,
-  Percent,
-  Lock,
-  Unlock,
-  History,
-  Boxes,
-  ClipboardList,
-  CheckCircle,
-  XCircle,
   Sparkles,
   Database,
   Upload,
-  Bot
+  Bot,
+  Building2,
+  Lock,
+  ChevronDown,
+  ShoppingBag,
+  CreditCard,
+  Box,
 } from 'lucide-react';
-
-export type PureDistributionTab =
-  | 'command'
-  | 'outlets'
-  | 'promo'
-  | 'sales_order'
-  | 'warehouse_fleet'
-  | 'billing'
-  | 'finance_gl';
+import { B2bOutletsHistoryTab } from './B2bOutletsHistoryTab';
+import { B2bPromoPricingTab } from './B2bPromoPricingTab';
+import { B2bSalesOrderTab } from './B2bSalesOrderTab';
+import { B2bWarehouseFleetTab } from './B2bWarehouseFleetTab';
+import { B2bBillingQrisGiroTab } from './B2bBillingQrisGiroTab';
+import { B2bFinanceGlTab } from './B2bFinanceGlTab';
+import { B2bProcurementApTab } from './B2bProcurementApTab';
+import {
+  resolveRbacRole,
+  isManagerAuthority,
+  canSwitchB2bDivisions,
+  B2bDivisionId,
+  B2bScopedFeatureId,
+  B2B_DIVISIONS_META,
+  getB2bDivisionMeta,
+  loadSavedB2bDivision,
+  saveB2bDivision,
+  resolveB2bDivisionForUser,
+  isOwnerReadOnlyOperational,
+} from '../../utils/rbacPermissions';
 
 export interface PureDistributionModuleProps {
-  activeTabOverride?: PureDistributionTab;
-  onTabChange?: (tab: PureDistributionTab) => void;
+  activeDivisionOverride?: B2bDivisionId;
+  activeFeatureOverride?: B2bScopedFeatureId;
+  onDivisionChange?: (div: B2bDivisionId) => void;
+  onFeatureChange?: (feature: B2bScopedFeatureId) => void;
 }
 
-export const PureDistributionModule: React.FC<PureDistributionModuleProps> = ({
-  activeTabOverride,
-  onTabChange,
+const PureDistributionWorkspace: React.FC<PureDistributionModuleProps> = ({
+  activeDivisionOverride,
+  activeFeatureOverride,
+  onDivisionChange,
+  onFeatureChange,
 }) => {
-  const { showToast, addAuditLog, businessProfile } = useApp();
-  const [internalTab, setInternalTab] = useState<PureDistributionTab>(() => {
-    try {
-      const saved = sessionStorage.getItem('jacs_b2b_initial_tab') || localStorage.getItem('jacs_b2b_initial_tab');
-      if (saved && ['command', 'outlets', 'promo', 'sales_order', 'warehouse_fleet', 'billing', 'finance_gl'].includes(saved)) {
-        return saved as PureDistributionTab;
-      }
-    } catch {}
-    return 'command';
+  const { showToast, addAuditLog, businessProfile, currentUser, isSuperAdminAuthenticated } = useApp();
+  const activeEntityName = useMemo(() => {
+    const raw = String(businessProfile?.name || businessProfile?.businessName || 'PT Mitra Niaga Utama').trim();
+    return !raw || /indonesia\s+midi/i.test(raw) ? 'PT Mitra Niaga Utama' : raw;
+  }, [businessProfile]);
+
+  const activeRbacRole = useMemo(
+    () => resolveRbacRole(currentUser, isSuperAdminAuthenticated),
+    [currentUser, isSuperAdminAuthenticated]
+  );
+  const isManager = isManagerAuthority(activeRbacRole);
+  const isOwnerReadOnly = isOwnerReadOnlyOperational(activeRbacRole);
+  const canSwitchDivisions = canSwitchB2bDivisions(activeRbacRole);
+
+  const defaultDivision = useMemo(() => {
+    return resolveB2bDivisionForUser(currentUser, activeRbacRole);
+  }, [currentUser, activeRbacRole]);
+
+  const [internalDivision, setInternalDivision] = useState<B2bDivisionId>(() => {
+    return loadSavedB2bDivision() || resolveB2bDivisionForUser(currentUser, activeRbacRole);
   });
 
-  const activeTab: PureDistributionTab = activeTabOverride ?? internalTab;
+  const activeDivision: B2bDivisionId = isOwnerReadOnly
+    ? 'finance_gl'
+    : canSwitchDivisions
+    ? (activeDivisionOverride ?? internalDivision)
+    : defaultDivision;
 
-  const setActiveTab = (tab: PureDistributionTab) => {
-    setInternalTab(tab);
-    try {
-      sessionStorage.setItem('jacs_b2b_initial_tab', tab);
-      localStorage.setItem('jacs_b2b_initial_tab', tab);
-    } catch {}
-    onTabChange?.(tab);
+  const setActiveDivision = (div: B2bDivisionId) => {
+    if (!canSwitchDivisions) return;
+    setInternalDivision(div);
+    saveB2bDivision(div);
+    const meta = getB2bDivisionMeta(div);
+    setActiveFeature(meta.defaultFeature);
+    onDivisionChange?.(div);
   };
+
+  const currentDivisionMeta = useMemo(() => getB2bDivisionMeta(activeDivision), [activeDivision]);
+
+  const [internalFeature, setInternalFeature] = useState<B2bScopedFeatureId>(() => {
+    return isOwnerReadOnly ? 'pl_neraca' : currentDivisionMeta.defaultFeature;
+  });
+
+  const activeFeature: B2bScopedFeatureId =
+    activeFeatureOverride ??
+    (currentDivisionMeta.features.some((f) => f.id === internalFeature)
+      ? internalFeature
+      : currentDivisionMeta.defaultFeature);
+
+  const setActiveFeature = (feature: B2bScopedFeatureId) => {
+    setInternalFeature(feature);
+    onFeatureChange?.(feature);
+  };
+
+  const {
+    state,
+    commandMetrics,
+    financialSummary,
+    getOutletCreditMetrics,
+    createPromoScheme,
+  } = usePureB2b();
 
   // AI Co-Pilot & Ask AI state
   const [askAiQuery, setAskAiQuery] = useState('');
   const [aiResponse, setAiResponse] = useState<string | null>(null);
   const [isAiThinking, setIsAiThinking] = useState(false);
+  const [preselectedSoOutletId, setPreselectedSoOutletId] = useState<string | null>(null);
 
   // Migration & History Preview state
   const [showMigrationModal, setShowMigrationModal] = useState(false);
   const [migrationMode, setMigrationMode] = useState<'pull_existing' | 'import_file'>('pull_existing');
   const [dryRunPreviewDone, setDryRunPreviewDone] = useState(false);
+
+  // Real-time sentinel targets from global store
+  const topLockedOutlet = useMemo(() => {
+    return (
+      state.outlets.find((o) => getOutletCreditMetrics(o.id).computedStatus === 'LOCKED') || null
+    );
+  }, [state.outlets, getOutletCreditMetrics]);
+
+  const nearestExpiryBatch = useMemo(() => {
+    return (
+      state.batches
+        .filter((b) => b.condition === 'NEAR_EXPIRY' && b.qtyOnHand > 0)
+        .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate))[0] ||
+      state.batches
+        .filter((b) => b.condition !== 'QUARANTINE' && b.qtyOnHand > 0)
+        .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate))[0] ||
+      null
+    );
+  }, [state.batches]);
 
   const handleAskAi = () => {
     if (!askAiQuery.trim()) return;
@@ -102,357 +161,355 @@ export const PureDistributionModule: React.FC<PureDistributionModuleProps> = ({
     setAiResponse(null);
     setTimeout(() => {
       const q = askAiQuery.toLowerCase();
-      if (q.includes('piutang') || q.includes('macet') || q.includes('overdue')) {
-        setAiResponse('AI Sentinel: Total piutang overdue B2B tercatat Rp 34.200.000 (didominasi Toko Grosir Maju Jaya akibat Giro Bounced). Disarankan blokir kredit sementara dan jadwalkan penagihan fisik oleh kolektor.');
-      } else if (q.includes('salesman') || q.includes('kunjungan')) {
-        setAiResponse('AI Performance: Rasio Call vs Effective Call salesman minggu ini mencapai 82% (Sangat Sehat). Rute Makassar Timur mencatat omzet tertinggi.');
-      } else if (q.includes('stok') || q.includes('kritis') || q.includes('expiry')) {
-        setAiResponse('AI Optimizer: Batch Minyak Goreng BATCH-OIL-A1 (150 Dus) mendekati ED (15 Mar 2027). Rekomendasi: Buat Paket Bundling Promo Diskon 5% untuk outlet Warung.');
+      if (q.includes('piutang') || q.includes('macet') || q.includes('overdue') || q.includes('giro')) {
+        const lockedNames = state.outlets
+          .filter((o) => getOutletCreditMetrics(o.id).computedStatus === 'LOCKED')
+          .map((o) => o.name)
+          .join(', ');
+        setAiResponse(
+          `AI Sentinel (Live Data): Total piutang aktif tercatat ${formatIDR(
+            commandMetrics.totalArRemaining
+          )} dengan ${commandMetrics.overdueInvoiceCount} faktur overdue senilai ${formatIDR(
+            commandMetrics.overdueAmount
+          )}. Outlet terkunci Smart Credit Lock (${commandMetrics.lockedOutletsCount}): ${
+            lockedNames || 'Tidak ada'
+          }.`
+        );
+      } else if (q.includes('salesman') || q.includes('kunjungan') || q.includes('order')) {
+        const activeSoCount = state.salesOrders.filter((s) => s.status !== 'COMPLETED').length;
+        setAiResponse(
+          `AI Performance (Live Data): Total kunjungan salesman tercatat ${commandMetrics.totalCalls} call dengan ${commandMetrics.effectiveCalls} Effective Call (${commandMetrics.effectiveCallRate.toFixed(
+            1
+          )}%). Saat ini ada ${activeSoCount} Sales Order aktif dalam pipeline.`
+        );
+      } else if (q.includes('stok') || q.includes('kritis') || q.includes('expiry') || q.includes('gudang')) {
+        setAiResponse(
+          nearestExpiryBatch
+            ? `AI Optimizer (Live FEFO): Terdeteksi ${commandMetrics.nearExpiryBatchCount} batch mendekati ED, prioritas tertinggi ${nearestExpiryBatch.batchNo} (${nearestExpiryBatch.productName} — ${nearestExpiryBatch.qtyOnHand} ${nearestExpiryBatch.uom}, ED ${nearestExpiryBatch.expiryDate}). Disarankan buat Bundling Promo clearance.`
+            : 'AI Optimizer (Live FEFO): Seluruh stok multi-gudang dalam kondisi aman & terkendali sesuai urutan FEFO.'
+        );
+      } else if (q.includes('laba') || q.includes('omzet') || q.includes('kas') || q.includes('gl')) {
+        setAiResponse(
+          `AI Finance GL (Live Data): Pendapatan B2B Bersih ${formatIDR(
+            financialSummary.netRevenue
+          )}, Laba Bersih Berjalan ${formatIDR(financialSummary.netProfit)} (Margin ${financialSummary.netMarginPct.toFixed(
+            1
+          )}%), Saldo Kas & Bank Resmi ${formatIDR(financialSummary.cashAndBanks)}, dan Neraca ${
+            financialSummary.isBalanced ? 'SEIMBANG 100%' : 'Perlu Rekonsiliasi'
+          }.`
+        );
       } else {
-        setAiResponse(`AI Co-Pilot Owner: Berdasarkan data analitik B2B, ekosistem distribusi stabil dengan omzet bulanan Rp 482.500.000 dan rasio klaim prinsipal Rp 18.500.000.`);
+        setAiResponse(
+          `AI Co-Pilot Owner (Real-Time): Omzet B2B berjalan ${formatIDR(
+            commandMetrics.netRevenue
+          )}, Piutang aktif ${formatIDR(commandMetrics.totalArRemaining)} (${
+            commandMetrics.overdueInvoiceCount
+          } overdue), Klaim Prinsipal berjalan ${formatIDR(
+            commandMetrics.runningPrincipalClaims
+          )}, dengan ${state.deliveryOrders.filter((d) => d.status === 'ON_DELIVERY').length} pengiriman sedang di jalan.`
+        );
       }
       setIsAiThinking(false);
-    }, 600);
+    }, 350);
+  };
+
+  const handleAiCreateBundlingPromo = () => {
+    if (!isManager) {
+      showToast('Akses ditolak: Pembuatan Trade Promo khusus otoritas MANAGER / Sales & CRM.', 'error');
+      return;
+    }
+    const sku = nearestExpiryBatch?.sku || 'SKU-OIL-2L-01';
+    const productLabel = nearestExpiryBatch?.productName || 'Minyak Goreng 2L';
+    createPromoScheme({
+      name: `AI Clearance FEFO ${nearestExpiryBatch?.batchNo || 'Bundling 5%'}`,
+      principal: 'PT Wilmar Nabati Indonesia',
+      mechanism: 'Bundling',
+      mechanismRule: `Min 10 Dus ${productLabel} -> Diskon Clearance 5.0%`,
+      minQty: 10,
+      discountPct: 5.0,
+      applicableTiers: ['Warung', 'Semi-Grosir', 'Grosir Besar'],
+      startDate: '17 Des 2026',
+      endDate: '31 Des 2026',
+      quotaCap: nearestExpiryBatch?.qtyOnHand || 150,
+      quotaUnit: nearestExpiryBatch?.uom || 'Dus',
+      principalSharePct: 70,
+      status: 'AKTIF',
+      skuScope: sku,
+      notes: 'Dibuat otomatis oleh AI Expiry & Dead-Stock Optimizer dari Command Center.',
+    });
+    setActiveDivision('sales_crm');
+    setActiveFeature('promo');
   };
 
   const handlePullExistingMaster = () => {
-    showToast('Berhasil menarik master produk, kategori, dan saldo dari divisi existing (0 input ulang)', 'success');
-    addAuditLog('B2B_MIGRATION_PULL', 'Menarik master data & saldo dari divisi existing ke PURE_DISTRIBUTION', 'INFO');
+    showToast(
+      `Sinkronisasi aktif: ${state.outlets.length} Outlet B2B, ${state.priceMatrix.length} SKU 4-Tier & ${state.batches.length} Batch FEFO terhubung ke Single Source of Truth.`,
+      'success'
+    );
+    addAuditLog(
+      'B2B_MIGRATION_PULL',
+      'Sinkronisasi master data & saldo real-time pada PURE_DISTRIBUTION',
+      'INFO'
+    );
     setShowMigrationModal(false);
   };
 
   const handleDryRunImport = () => {
     setDryRunPreviewDone(true);
-    showToast('Dry-Run Validation Preview Berhasil: 45 Outlet B2B & 120 Cut-Off Invoice valid tanpa error format.', 'success');
+    showToast(
+      `Dry-Run Validation Preview Berhasil: ${state.outlets.length} Outlet B2B & ${state.invoices.length} Faktur AR valid tanpa error format.`,
+      'success'
+    );
   };
 
   return (
     <div className="flex flex-col h-full bg-slate-50 dark:bg-[#070d1e] text-slate-900 dark:text-slate-100 font-sans">
-      {/* Header Divisi */}
+      {/* HEADER DIVISI & SWITCHER 5 DIVISI (Hanya Manager) */}
       <div className="px-6 py-4 bg-white dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4 shadow-sm">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-400 shadow-lg shadow-cyan-500/10">
+          <div className="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-400 shadow-lg shadow-cyan-500/10 shrink-0">
             <Truck className="w-6 h-6" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold tracking-tight">Pure B2B Distribution</h1>
-              <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-400 text-xs font-mono font-bold">
-                POS HARD-LOCKED (B2B ONLY)
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-xl font-bold tracking-tight">
+                Pure B2B Distribution
+              </h1>
+              <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 text-xs font-mono font-bold">
+                {currentDivisionMeta.roleTitle}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10.5px] font-mono font-bold">
+                LIVE SYNC STORE
               </span>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Order-to-Cash, Armada &amp; Piutang B2B • Terintegrasi Ekosistem RetailOS ERP Enterprise
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              {activeEntityName}
             </p>
           </div>
         </div>
 
-        {/* Tab Navigasi 7 Modul */}
-        <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0">
-          {[
-            { id: 'command', label: 'Command Center', icon: TrendingUp },
-            { id: 'outlets', label: 'Outlet & Histori', icon: Store },
-            { id: 'promo', label: 'Promo & Harga', icon: Layers },
-            { id: 'sales_order', label: 'Sales Order', icon: FileText },
-            { id: 'warehouse_fleet', label: 'Gudang & Armada', icon: Truck },
-            { id: 'billing', label: 'Tagihan & QRIS/Giro', icon: QrCode },
-            { id: 'finance_gl', label: 'Finance GL', icon: DollarSign },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
+        {/* 5-Division Switcher (Manager Only) or Locked Division Badge (Non-Manager) */}
+        {canSwitchDivisions ? (
+          <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-950 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+            {B2B_DIVISIONS_META.map((div) => {
+              const isActive = activeDivision === div.id;
+              return (
+                <button
+                  key={div.id}
+                  type="button"
+                  onClick={() => setActiveDivision(div.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 ${
+                    isActive
+                      ? 'bg-cyan-500 text-slate-950 shadow-md font-extrabold'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800'
+                  }`}
+                  title={`Alihkan ke divisi ${div.label} (Otoritas MANAGER)`}
+                >
+                  {div.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : isOwnerReadOnly ? (
+          <div className="px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-800 dark:text-amber-300 text-xs font-bold font-mono flex items-center gap-1.5">
+            <Lock className="w-3.5 h-3.5" />
+            <span>Mode Audit Read-Only: Finance &amp; GL (OWNER)</span>
+          </div>
+        ) : (
+          <div className="px-4 py-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-700 dark:text-cyan-300 text-xs font-bold font-mono">
+            Divisi Terkunci: {currentDivisionMeta.label} ({activeRbacRole})
+          </div>
+        )}
+      </div>
+
+      {/* SCOPED FEATURE NAVBAR (Hanya Menampilkan Fitur Inti Divisi Terkait) */}
+      <div className="px-6 py-2.5 bg-slate-100/80 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800/80 flex items-center justify-between gap-4 flex-wrap">
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          {currentDivisionMeta.features.map((feat) => {
+            const isFeatActive = activeFeature === feat.id;
             return (
               <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id as any)}
-                className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
-                  isActive
-                    ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/25 font-bold'
-                    : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
+                key={feat.id}
+                type="button"
+                onClick={() => setActiveFeature(feat.id)}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 flex items-center gap-1.5 ${
+                  isFeatActive
+                    ? 'bg-slate-900 dark:bg-cyan-500 text-white dark:text-slate-950 shadow-sm font-extrabold'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                <span>{tab.label}</span>
+                <span>{feat.label}</span>
               </button>
             );
           })}
         </div>
+
+        {/* Manager Command Center Access Button */}
+        {isManager && activeFeature !== 'so' && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveDivision('sales_crm');
+              setActiveFeature('so');
+              showToast('Membuka Command Center & Sales Order (Otoritas Manager).', 'info');
+            }}
+            className="px-3 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 border border-indigo-500/35 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <TrendingUp className="w-3.5 h-3.5" /> Command Center &amp; AI
+          </button>
+        )}
       </div>
 
-      {/* Konten Tab Workspace */}
+      {/* KONTEN FITUR TERAKSES SESUAI DIVISI */}
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
         {/* ========================================================================
-            TAB COMMAND CENTER & AI CO-PILOT OWNER
+            1. SALES & CRM DIVISION (`sales_crm`: SO, Outlet, Promo)
         ======================================================================== */}
-        {activeTab === 'command' && (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-              <div>
-                <h3 className="font-bold text-base flex items-center gap-2">
-                  <TrendingUp className="w-5 h-5 text-cyan-400" /> Command Center &amp; AI Co-Pilot Khusus Owner
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Monitoring KPI real-time, analisis proaktif AI Sentinel, dan migrasi histori data B2B.
-                </p>
-              </div>
-
-              <button
-                onClick={() => setShowMigrationModal(true)}
-                className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow"
-              >
-                <Database className="w-4 h-4" /> Tarik Master &amp; Migrasi Histori B2B
-              </button>
-            </div>
-
-            {/* Main KPI Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between">
-                <div>
-                  <p className="text-xs text-slate-500 font-medium">Total Omzet B2B (Bulan Ini)</p>
-                  <h3 className="text-2xl font-bold font-mono mt-1 text-cyan-500">Rp 482.500.000</h3>
-                  <span className="text-[11px] text-emerald-500 font-semibold flex items-center gap-1 mt-1">
-                    <TrendingUp className="w-3 h-3" /> +18.4% dari bulan lalu
-                  </span>
-                </div>
-                <div className="w-12 h-12 rounded-xl bg-cyan-500/10 flex items-center justify-center text-cyan-400">
-                  <DollarSign className="w-6 h-6" />
-                </div>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between">
-                <div>
-                  <p className="text-xs text-slate-500 font-medium">Piutang Berjalan &amp; Overdue</p>
-                  <h3 className="text-2xl font-bold font-mono mt-1 text-amber-500">Rp 34.200.000</h3>
-                  <span className="text-[11px] text-rose-400 font-semibold mt-1 block">2 Faktur melewati TOP</span>
-                </div>
-                <div className="w-12 h-12 rounded-xl bg-amber-500/10 flex items-center justify-center text-amber-400">
-                  <AlertTriangle className="w-6 h-6" />
-                </div>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between">
-                <div>
-                  <p className="text-xs text-slate-500 font-medium">Kunjungan Salesman (Call vs Eff)</p>
-                  <h3 className="text-2xl font-bold font-mono mt-1">42 / 35 Toko</h3>
-                  <span className="text-[11px] text-emerald-400 font-semibold mt-1 block">83.3% Effective Call Rate</span>
-                </div>
-                <div className="w-12 h-12 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-400">
-                  <Store className="w-6 h-6" />
-                </div>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between">
-                <div>
-                  <p className="text-xs text-slate-500 font-medium">Nilai Klaim Prinsipal</p>
-                  <h3 className="text-2xl font-bold font-mono mt-1 text-purple-400">Rp 18.500.000</h3>
-                  <span className="text-[11px] text-purple-300 font-semibold mt-1 block">Siap ditagih ke pabrik</span>
-                </div>
-                <div className="w-12 h-12 rounded-xl bg-purple-500/10 flex items-center justify-center text-purple-400">
-                  <Layers className="w-6 h-6" />
-                </div>
-              </div>
-            </div>
-
-            {/* AI Co-Pilot Owner Panel */}
-            <div className="p-6 rounded-2xl bg-gradient-to-br from-slate-900 via-cyan-950 to-slate-950 text-white border border-cyan-500/30 shadow-xl space-y-6">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300">
-                    <Sparkles className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-lg text-cyan-300">AI Co-Pilot Owner (Analisis Proaktif &amp; Rekomendasi)</h3>
-                    <p className="text-xs text-slate-300">Mesin kecerdasan buatan terintegrasi memantau risiko kredit, dead-stock, dan jadwal PO prinsipal.</p>
-                  </div>
-                </div>
-                <span className="px-3 py-1 rounded-full bg-cyan-500/20 text-cyan-300 text-xs font-mono font-bold border border-cyan-400/35">
-                  ACTIVE AI ENGINE
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                {/* Engine A: Credit & Fraud Sentinel */}
-                <div className="p-5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
-                  <div className="flex items-center gap-2 text-amber-400 font-bold text-sm">
-                    <ShieldAlert className="w-4 h-4" /> AI Credit &amp; Fraud Sentinel
-                  </div>
-                  <p className="text-xs text-slate-300">
-                    Terdeteksi 1 outlet Grosir Maju Jaya mendekati gagal bayar akibat Giro Bounced. Direkomendasikan mempertahankan status CREDIT_HOLD.
-                  </p>
-                  <button
-                    onClick={() => showToast('AI Sentinel: Laporan risiko kredit terkirim ke WhatsApp manajer.', 'success')}
-                    className="w-full py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold text-xs transition cursor-pointer"
-                  >
-                    Kirim Peringatan Penagihan
-                  </button>
-                </div>
-
-                {/* Engine B: Expiry & Dead-Stock Optimizer */}
-                <div className="p-5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
-                  <div className="flex items-center gap-2 text-cyan-400 font-bold text-sm">
-                    <Package className="w-4 h-4" /> AI Expiry &amp; Dead-Stock Optimizer
-                  </div>
-                  <p className="text-xs text-slate-300">
-                    Batch BATCH-OIL-A1 (150 Dus Minyak Goreng) mendekati ED (15 Mar 2027). Buat paket bundling promo diskon 5% untuk outlet Warung.
-                  </p>
-                  <button
-                    onClick={() => showToast('Paket Bundling Promo Expired berhasil dipublish ke tab Promo!', 'success')}
-                    className="w-full py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-300 font-bold text-xs transition cursor-pointer"
-                  >
-                    Buat Paket Bundling Promo
-                  </button>
-                </div>
-
-                {/* Engine C: Principal Rebate & PO Forecaster */}
-                <div className="p-5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
-                  <div className="flex items-center gap-2 text-purple-400 font-bold text-sm">
-                    <TrendingUp className="w-4 h-4" /> AI Principal Rebate &amp; PO Forecaster
-                  </div>
-                  <p className="text-xs text-slate-300">
-                    Klaim prinsipal Rp 18.500.000 siap ditagih. Run-rate Beras Premium menyarankan PO ulang ke PT Indofood dalam 3 hari.
-                  </p>
-                  <button
-                    onClick={() => showToast('Draft PO prinsipal otomatis dibuat dan dikirim ke supervisor.', 'success')}
-                    className="w-full py-2 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/40 text-purple-300 font-bold text-xs transition cursor-pointer"
-                  >
-                    Generate Jadwal PO Prinsipal
-                  </button>
-                </div>
-              </div>
-
-              {/* Ask AI Owner Box */}
-              <div className="pt-4 border-t border-cyan-500/20 space-y-3">
-                <label className="block text-xs font-semibold text-cyan-300">Ask AI Owner (Tanya Jawab Cepat Analisis B2B)</label>
-                <div className="flex items-center gap-3">
-                  <div className="relative flex-1">
-                    <Bot className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-cyan-400" />
-                    <input
-                      type="text"
-                      placeholder="Contoh: 'Bagaimana ringkasan piutang macet?' atau 'Bagaimana performa salesman minggu ini?'"
-                      value={askAiQuery}
-                      onChange={(e) => setAskAiQuery(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') handleAskAi(); }}
-                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-cyan-500/40 bg-slate-950 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400"
-                    />
-                  </div>
-                  <button
-                    onClick={handleAskAi}
-                    disabled={isAiThinking}
-                    className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow cursor-pointer shrink-0"
-                  >
-                    {isAiThinking ? 'Menganalisis...' : 'Tanya AI Owner'}
-                  </button>
-                </div>
-
-                {aiResponse && (
-                  <div className="p-4 rounded-xl bg-cyan-950/80 border border-cyan-400/40 text-cyan-200 text-xs flex items-start gap-3 animate-fadeIn">
-                    <Sparkles className="w-5 h-5 shrink-0 text-cyan-400 mt-0.5" />
-                    <p className="leading-relaxed">{aiResponse}</p>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+        {activeDivision === 'sales_crm' && (
+          <>
+            {activeFeature === 'so' && (
+              <B2bSalesOrderTab
+                preselectedOutletId={preselectedSoOutletId}
+                onClearPreselectedOutlet={() => setPreselectedSoOutletId(null)}
+                onNavigateToWarehouse={(soNumber) => {
+                  setActiveDivision('warehouse_logistics');
+                  setActiveFeature('armada');
+                  showToast(`Membuka Gudang & Armada untuk memantau pengiriman ${soNumber}.`, 'info');
+                }}
+              />
+            )}
+            {activeFeature === 'outlets' && (
+              <B2bOutletsHistoryTab
+                onCreateSalesOrder={(outlet) => {
+                  setPreselectedSoOutletId(outlet.id);
+                  setActiveFeature('so');
+                  showToast(
+                    `Membuka form Sales Order untuk ${outlet.name} (${outlet.priceTier} • TOP ${outlet.top}).`,
+                    'info'
+                  );
+                }}
+              />
+            )}
+            {activeFeature === 'promo' && <B2bPromoPricingTab />}
+          </>
         )}
 
-        {/* Other Tabs Placeholder */}
-        {activeTab === 'outlets' && <div className="p-8 text-center text-slate-500">Outlet &amp; Histori B2B</div>}
-        {activeTab === 'promo' && <div className="p-8 text-center text-slate-500">Promo &amp; Harga B2B</div>}
-        {activeTab === 'sales_order' && <div className="p-8 text-center text-slate-500">Sales Order B2B</div>}
-        {activeTab === 'warehouse_fleet' && <div className="p-8 text-center text-slate-500">Gudang &amp; Armada B2B</div>}
-        {activeTab === 'billing' && <div className="p-8 text-center text-slate-500">Tagihan &amp; QRIS/Giro</div>}
-        {activeTab === 'finance_gl' && <div className="p-8 text-center text-slate-500">Finance GL B2B</div>}
+        {/* ========================================================================
+            2. WAREHOUSE & LOGISTICS DIVISION (`warehouse_logistics`: Gudang, Armada, GRN/Karantina)
+        ======================================================================== */}
+        {activeDivision === 'warehouse_logistics' && (
+          <>
+            {activeFeature === 'gudang' && (
+              <B2bWarehouseFleetTab
+                forcedSubTab="fefo"
+                hideSubTabSwitcher={true}
+                onNavigateToBilling={(invoiceNo) => {
+                  setActiveDivision('ar_collection');
+                  setActiveFeature('tagihan');
+                  showToast(`Membuka Tagihan AR untuk memantau faktur ${invoiceNo}.`, 'info');
+                }}
+              />
+            )}
+            {activeFeature === 'armada' && (
+              <B2bWarehouseFleetTab
+                forcedSubTab="fleet_do"
+                hideSubTabSwitcher={true}
+                onNavigateToBilling={(invoiceNo) => {
+                  setActiveDivision('ar_collection');
+                  setActiveFeature('tagihan');
+                  showToast(`Membuka Tagihan AR untuk memantau faktur ${invoiceNo}.`, 'info');
+                }}
+              />
+            )}
+            {activeFeature === 'grn_karantina' && (
+              <B2bWarehouseFleetTab
+                forcedSubTab="grn_karantina"
+                hideSubTabSwitcher={true}
+              />
+            )}
+          </>
+        )}
+
+        {/* ========================================================================
+            3. AR & COLLECTION DIVISION (`ar_collection`: Tagihan, QRIS/Giro, CN)
+        ======================================================================== */}
+        {activeDivision === 'ar_collection' && (
+          <>
+            {activeFeature === 'tagihan' && (
+              <B2bBillingQrisGiroTab
+                forcedSubTab="invoices"
+                hideSubTabSwitcher={true}
+              />
+            )}
+            {activeFeature === 'qris_giro' && (
+              <B2bBillingQrisGiroTab
+                forcedSubTab="giro_recon"
+                hideSubTabSwitcher={true}
+              />
+            )}
+            {activeFeature === 'cn' && (
+              <B2bBillingQrisGiroTab
+                forcedSubTab="returns"
+                hideSubTabSwitcher={true}
+              />
+            )}
+          </>
+        )}
+
+        {/* ========================================================================
+            4. PROCUREMENT & AP DIVISION (`procurement_ap`: PO Prinsipal, AP)
+        ======================================================================== */}
+        {activeDivision === 'procurement_ap' && (
+          <>
+            {activeFeature === 'po_prinsipal' && (
+              <B2bProcurementApTab
+                forcedSubTab="po_prinsipal"
+                hideSubTabSwitcher={true}
+              />
+            )}
+            {activeFeature === 'ap' && (
+              <B2bProcurementApTab
+                forcedSubTab="ap"
+                hideSubTabSwitcher={true}
+              />
+            )}
+          </>
+        )}
+
+        {/* ========================================================================
+            5. FINANCE & GL DIVISION (`finance_gl`: Jurnal, COA, P&L & Neraca)
+        ======================================================================== */}
+        {activeDivision === 'finance_gl' && (
+          <>
+            {activeFeature === 'jurnal' && (
+              <B2bFinanceGlTab
+                forcedSubTab="journals"
+                hideSubTabSwitcher={true}
+              />
+            )}
+            {activeFeature === 'coa' && (
+              <B2bFinanceGlTab
+                forcedSubTab="coa"
+                hideSubTabSwitcher={true}
+              />
+            )}
+            {activeFeature === 'pl_neraca' && (
+              <B2bFinanceGlTab
+                forcedSubTab="statements"
+                hideSubTabSwitcher={true}
+              />
+            )}
+          </>
+        )}
       </div>
-
-      {/* ========================================================================
-          MODAL MIGRASI DATA & PRESERVASI HISTORI B2B
-      ======================================================================== */}
-      {showMigrationModal && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
-          onClick={() => setShowMigrationModal(false)}
-        >
-          <div
-            className="w-full max-w-xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-6 py-4 bg-gradient-to-r from-slate-900 via-slate-800 to-cyan-950 text-white flex items-center justify-between">
-              <h3 className="font-bold text-base flex items-center gap-2">
-                <Database className="w-5 h-5 text-cyan-400" /> Migrasi Data &amp; Preservasi Histori B2B
-              </h3>
-              <button onClick={() => setShowMigrationModal(false)} className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-5">
-              <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-                <button
-                  onClick={() => setMigrationMode('pull_existing')}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                    migrationMode === 'pull_existing' ? 'bg-cyan-500 text-slate-950 shadow' : 'bg-slate-100 dark:bg-slate-800 text-slate-600'
-                  }`}
-                >
-                  Tarik Master dari Divisi Existing
-                </button>
-                <button
-                  onClick={() => setMigrationMode('import_file')}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                    migrationMode === 'import_file' ? 'bg-cyan-500 text-slate-950 shadow' : 'bg-slate-100 dark:bg-slate-800 text-slate-600'
-                  }`}
-                >
-                  Impor File Excel / CSV / JSON
-                </button>
-              </div>
-
-              {migrationMode === 'pull_existing' ? (
-                <div className="space-y-4 text-center py-4">
-                  <div className="w-14 h-14 rounded-2xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-400 mx-auto">
-                    <Database className="w-7 h-7" />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-sm">Sinkronisasi Instan Tanpa Input Ulang</h4>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
-                      Menarik seluruh katalog produk, kategori, pelanggan retail, dan saldo awal persediaan dari sistem existing ke modul Pure B2B Distribution.
-                    </p>
-                  </div>
-                  <button
-                    onClick={handlePullExistingMaster}
-                    className="px-6 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs shadow cursor-pointer mx-auto block"
-                  >
-                    Tarik Master &amp; Saldo Sekarang
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-4 py-2">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Unggah file master outlet B2B, cut-off piutang open-invoice, atau arsip histori transaksi (`DB_History_Archive`).
-                  </p>
-                  <div className="border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-6 text-center space-y-3">
-                    <Upload className="w-8 h-8 text-cyan-400 mx-auto" />
-                    <div>
-                      <p className="text-xs font-bold">Seret file Excel / CSV / JSON ke sini, atau klik untuk memilih</p>
-                      <span className="text-[10px] text-slate-400">Format didukung: .xlsx, .csv, .json (Maks 25MB)</span>
-                    </div>
-                    <button
-                      onClick={handleDryRunImport}
-                      className="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 text-xs font-bold transition cursor-pointer"
-                    >
-                      Jalankan Dry-Run Validation Preview
-                    </button>
-                  </div>
-
-                  {dryRunPreviewDone && (
-                    <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>Dry-Run Berhasil: 45 baris valid, 0 error format, siap diimpor permanen.</span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
+  );
+};
+
+export const PureDistributionModule: React.FC<PureDistributionModuleProps> = (props) => {
+  return (
+    <PureB2bProvider>
+      <PureDistributionWorkspace {...props} />
+    </PureB2bProvider>
   );
 };

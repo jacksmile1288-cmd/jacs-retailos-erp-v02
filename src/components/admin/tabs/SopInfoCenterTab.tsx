@@ -500,12 +500,20 @@ export const SopInfoCenterTab: React.FC<{ isLight: boolean }> = ({ isLight }) =>
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDivisionTab, setSelectedDivisionTab] = useState<string>(() => {
-    const saved = localStorage.getItem('jacs_sop_active_division');
-    return saved && saved !== 'all' ? saved : 'all';
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('jacs_sop_active_division') : null;
+      return saved && saved !== 'all' ? saved : 'all';
+    } catch {
+      return 'all';
+    }
   });
   const [activeAccordion, setActiveAccordion] = useState<string | null>(() => {
-    const saved = localStorage.getItem('jacs_sop_active_division');
-    return saved && saved !== 'all' ? saved : 'executive';
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('jacs_sop_active_division') : null;
+      return saved && saved !== 'all' ? saved : 'executive';
+    } catch {
+      return 'executive';
+    }
   });
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 

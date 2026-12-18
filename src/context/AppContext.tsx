@@ -118,6 +118,14 @@ import {
 } from '../utils/terminalConfigUtils';
 import { buildSalePromoAccountingBreakdown } from '../utils/promoEngine';
 import {
+  canConfigureEntityProfile,
+  canManageGovernance,
+  canManageUsersAndRoles,
+  canResetSupervisorPin,
+  isOwnerReadOnlyOperational,
+  resolveRbacRole,
+} from '../utils/rbacPermissions';
+import {
   BUILDING_HARDWARE_PRODUCTS,
   FASHION_APPAREL_PRODUCTS,
   FASHION_CATEGORY_SEEDS,
@@ -433,7 +441,10 @@ export interface AppContextType {
   isBuilding: boolean;
   isService: boolean;
   isRetail: boolean;
-  updateBusinessProfile: (updated: Partial<BusinessEntityProfile>, options?: { silent?: boolean }) => void;
+  updateBusinessProfile: (
+    updated: Partial<BusinessEntityProfile>,
+    options?: { silent?: boolean; source?: 'USER' | 'CLOUD_SYNC' | 'SYSTEM' }
+  ) => void;
   resetBusinessProfileToDefault: () => void;
   businessVertical: CanonicalBusinessSector;
   isFirstRunSetup: boolean;
@@ -1712,19 +1723,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   >(() =>
     loadActiveBusinessProfileFromStorage({
       ...DEFAULT_BUSINESS_PROFILE,
-      name: 'Jacs Enterprise',
+      name: 'PT Mitra Niaga Utama',
       category: 'Minimarket',
       address: 'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245',
-      phone: '(021) 515-8888 / 0812-8888-9999',
-      email: 'official@jacs-retailos.id',
-      companyName: 'Jacs Enterprise',
-      brandTitle: 'RetailOS ERP V2',
-      tagline: 'Enterprise Resource Planning Terpadu',
+      phone: '(0411) 510-8820 / 0812-8888-9999',
+      email: 'finance@mitraniaga.co.id',
+      companyName: 'PT Mitra Niaga Utama',
+      brandTitle: 'Mitra Retail & Distribusi',
+      tagline: 'Operasional Retail & Distribusi Terpadu',
       currency: 'IDR',
     })
   );
   const businessProfileRef = useRef(businessProfile);
   businessProfileRef.current = businessProfile;
+  const currentUserRef = useRef(currentUser);
+  currentUserRef.current = currentUser;
+  const isSuperAdminAuthRef = useRef(isSuperAdminAuthenticated);
+  isSuperAdminAuthRef.current = isSuperAdminAuthenticated;
+  const getActorRbacRole = useCallback(
+    () => resolveRbacRole(currentUserRef.current, isSuperAdminAuthRef.current),
+    []
+  );
 
   // Sinkronisasi lintas tab/iframe jika profil diperbarui dari jendela lain tanpa menimpa saat mount
   useEffect(() => {
@@ -1760,15 +1779,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       {
         id: 'BR-001',
         branchCode: 'HO-MKS',
-        name: 'KHANSA RETAIL Makassar',
+        name: 'Kantor Pusat & Cabang Utama',
         industryCategory: 'RETAIL',
         isHeadquarters: true,
         address: 'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245',
         phone: '(021) 515-8888 / 0812-8888-9999',
         whatsapp: '081288889999',
         activeCashierCount: 3,
-        slogan: 'Minimarket & Kebutuhan Harian Terlengkap',
-        footerNote: 'Terima kasih telah berbelanja di KHANSA RETAIL',
+        slogan: 'Minimarket & Distribusi Terpadu',
+        footerNote: 'Terima kasih atas kunjungan & kepercayaan Anda.',
         status: 'ACTIVE'
       }
     ];
@@ -4200,6 +4219,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [currentUser, showToast]);
 
   const initializeCleanClientData = useCallback(() => {
+    if (currentUserRef.current && !canManageGovernance(getActorRbacRole())) {
+      const msg = 'Akses ditolak: Inisialisasi/pembersihan data klien hanya dapat dijalankan oleh otoritas OWNER.';
+      showToast(msg, 'error');
+      return { success: false, message: msg };
+    }
     const nowIso = new Date().toISOString();
     const activeSec = resolveCanonicalSector(businessProfileRef.current);
     const activeBiz = businessProfileRef.current?.name || 'Entitas Aktif';
@@ -5744,6 +5768,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const restoreSystemSnapshot = useCallback(
     (snapshot: any): { success: boolean; restoredKeys: string[]; message: string } => {
       try {
+        if (currentUserRef.current && !canManageGovernance(getActorRbacRole())) {
+          const msg = 'Akses ditolak: Restore snapshot sistem hanya diizinkan untuk otoritas OWNER.';
+          showToast(msg, 'error');
+          return { success: false, restoredKeys: [], message: msg };
+        }
         if (!snapshot || typeof snapshot !== 'object') {
           return { success: false, restoredKeys: [], message: 'Format file snapshot tidak valid.' };
         }
@@ -10188,6 +10217,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Finance Manual & Jurnal
   const addFinanceEntry = useCallback((entry: any) => {
+    if (currentUserRef.current && isOwnerReadOnlyOperational(getActorRbacRole())) {
+      showToast('Mode Audit Read-Only (OWNER): Tidak diizinkan mencatat entri kas/keuangan operasional.', 'warning');
+      return;
+    }
     const activeSec = resolveCanonicalSector(businessProfileRef.current);
     const activeBiz = businessProfileRef.current?.name || '';
     const newEntry: FinanceEntry = {
@@ -10208,9 +10241,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...newEntry,
       tx_uuid: generateTxUuid()
     });
-  }, []);
+  }, [getActorRbacRole, showToast]);
 
   const addJournalVoucher = useCallback((voucher: Omit<JournalEntry, 'id'>) => {
+    if (currentUserRef.current && isOwnerReadOnlyOperational(getActorRbacRole())) {
+      showToast('Mode Audit Read-Only (OWNER): Tidak diizinkan membuat voucher jurnal.', 'warning');
+      return;
+    }
     const activeSec = resolveCanonicalSector(businessProfileRef.current);
     const activeBiz = businessProfileRef.current?.name || '';
     const entry: JournalEntry = {
@@ -10220,10 +10257,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       businessName: voucher.businessName || activeBiz,
     };
     setJournalEntries((prev) => [entry, ...prev]);
-  }, []);
+  }, [getActorRbacRole, showToast]);
 
   const postGeneralJournalVoucher = useCallback(
     (voucher: any): { success: boolean; message?: string } => {
+      if (currentUserRef.current && isOwnerReadOnlyOperational(getActorRbacRole())) {
+        const msg = 'Mode Audit Read-Only (OWNER): Tidak diizinkan memposting jurnal umum / penyesuaian.';
+        showToast(msg, 'warning');
+        return { success: false, message: msg };
+      }
       const activeSec = resolveCanonicalSector(businessProfileRef.current);
       const activeBiz = businessProfileRef.current?.name || '';
       const rawLines = Array.isArray(voucher.lines) ? voucher.lines : [];
@@ -10447,6 +10489,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       methodOrNotes?: string,
       notesArg?: string
     ): { success: boolean; message?: string; remaining?: number; isFullyPaid?: boolean } => {
+      if (currentUserRef.current && isOwnerReadOnlyOperational(getActorRbacRole())) {
+        const msg = 'Mode Audit Read-Only (OWNER): Tidak diizinkan menerima/mencatat pembayaran piutang (AR).';
+        showToast(msg, 'warning');
+        return { success: false, message: msg };
+      }
       const nowIso = new Date().toISOString();
       const targetInv = invoicesDue.find((inv) => inv.id === invoiceId);
       const prevAmount = Number(targetInv?.amount || 0);
@@ -10575,6 +10622,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       methodOrNotes?: string,
       notesArg?: string
     ): { success: boolean; message?: string; remaining?: number; isFullyPaid?: boolean } => {
+      if (currentUserRef.current && isOwnerReadOnlyOperational(getActorRbacRole())) {
+        const msg = 'Mode Audit Read-Only (OWNER): Tidak diizinkan memproses pembayaran hutang vendor (AP).';
+        showToast(msg, 'warning');
+        return { success: false, message: msg };
+      }
       const nowIso = new Date().toISOString();
       const targetInv = invoicesDue.find((inv) => inv.id === invoiceId);
       const targetPo = purchaseOrders.find(
@@ -10719,6 +10771,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const applySupplierRebateToAP = useCallback(
     (claimIds: string[], targetInvoiceId: string): { success: boolean; message: string; deductedTotal: number } => {
+      if (currentUserRef.current && isOwnerReadOnlyOperational(getActorRbacRole())) {
+        const msg = 'Mode Audit Read-Only (OWNER): Tidak diizinkan memotong AP dengan rebate supplier.';
+        showToast(msg, 'warning');
+        return { success: false, message: msg, deductedTotal: 0 };
+      }
       const selectedClaims = supplierRebateClaims.filter(
         (c) => claimIds.includes(c.id) && c.status === 'CLAIMABLE'
       );
@@ -10861,6 +10918,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const settleRebateClaimCash = useCallback(
     (claimId: string): { success: boolean; message: string } => {
+      if (currentUserRef.current && isOwnerReadOnlyOperational(getActorRbacRole())) {
+        const msg = 'Mode Audit Read-Only (OWNER): Tidak diizinkan mencairkan klaim rebate supplier.';
+        showToast(msg, 'warning');
+        return { success: false, message: msg };
+      }
       const target = supplierRebateClaims.find((c) => c.id === claimId && c.status === 'CLAIMABLE');
       if (!target) {
         return { success: false, message: 'Klaim rebate tidak ditemukan atau sudah diselesaikan.' };
@@ -11327,6 +11389,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateUserPin = useCallback(
     (userId: string, newPin: string) => {
+      const actorRole = getActorRbacRole();
+      const isSelfTarget = Boolean(
+        currentUserRef.current &&
+          (currentUserRef.current.user_id === userId || currentUserRef.current.id === userId)
+      );
+      if (currentUserRef.current && !isSelfTarget && !canManageUsersAndRoles(actorRole)) {
+        showToast(
+          'Akses ditolak: Manajemen PIN user/role lain hanya dapat dilakukan oleh otoritas OWNER.',
+          'error'
+        );
+        return;
+      }
       const target = users.find((u) => u.user_id === userId || u.id === userId);
       if (target && isSuperAdminAccount(target)) {
         showToast(
@@ -11355,11 +11429,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'SECURITY'
       );
     },
-    [users, currentUser, isSuperAdminAccount, showToast, addAuditLog]
+    [users, currentUser, isSuperAdminAccount, getActorRbacRole, showToast, addAuditLog]
   );
 
   const resetAllUserPinsToDefault = useCallback(
     (defaultPin: string = '1234') => {
+      if (currentUserRef.current && !canManageUsersAndRoles(getActorRbacRole())) {
+        showToast(
+          'Akses ditolak: Reset total PIN operasional hanya diizinkan untuk otoritas OWNER.',
+          'error'
+        );
+        return;
+      }
       const cleanedDefault = String(defaultPin || '1234').trim() || '1234';
       setUsers((prev) =>
         prev.map((u) => (isSuperAdminAccount(u) ? u : { ...u, pin: cleanedDefault }))
@@ -11416,6 +11497,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       nextQuota: number,
       approvedBy: string = 'SuperAdmin - Jacs Enterprise'
     ): { success: boolean; quota: number; message: string } => {
+      if (currentUserRef.current && !canManageGovernance(getActorRbacRole())) {
+        const msg = 'Akses ditolak: Perubahan kuota kasir hanya dapat dilakukan oleh otoritas OWNER.';
+        showToast(msg, 'error');
+        return { success: false, quota: activeCashierQuota, message: msg };
+      }
       const clamped = Math.max(1, Math.min(10, Number(nextQuota) || 2));
       const prevQuota = activeCashierQuota;
 
@@ -11524,6 +11610,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateDivisionPin = useCallback(
     async (divisionId: string, newPin: string): Promise<{ success: boolean; hash?: string; message: string }> => {
+      if (currentUserRef.current && !canResetSupervisorPin(getActorRbacRole())) {
+        const msg = 'Akses ditolak: Perubahan PIN divisi hanya dapat dilakukan oleh otoritas OWNER.';
+        showToast(msg, 'error');
+        return { success: false, message: msg };
+      }
       const cleaned = newPin.trim();
       if (cleaned.length < 4) {
         const msg = 'PIN akses divisi minimal harus 4 karakter/digit!';
@@ -11577,6 +11668,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateManagementAuthPin = useCallback(
     (newPin: string): { success: boolean; message: string } => {
+      if (currentUserRef.current && !canResetSupervisorPin(getActorRbacRole())) {
+        const errMsg = 'Akses ditolak: Reset PIN Supervisor / Manajemen hanya dapat dilakukan oleh otoritas OWNER.';
+        showToast(errMsg, 'error');
+        return { success: false, message: errMsg };
+      }
       const cleaned = newPin.trim();
       if (!/^\d{6}$/.test(cleaned)) {
         const errMsg = 'PIN Otorisasi Manajemen wajib terdiri dari tepat 6 digit angka!';
@@ -11686,6 +11782,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateSuperAdminAuthorityCode = useCallback(
     async (oldCode: string, newCode: string): Promise<{ success: boolean; hash?: string; message: string }> => {
+      if (currentUserRef.current && !canResetSupervisorPin(getActorRbacRole())) {
+        const errMsg = 'Akses ditolak: Perubahan kode otoritas hanya dapat dilakukan oleh otoritas OWNER.';
+        showToast(errMsg, 'error');
+        return { success: false, message: errMsg };
+      }
       const isOldValid = await verifySuperAdminAuthorityCode(oldCode);
       if (!isOldValid) {
         addAuditLog(
@@ -11897,7 +11998,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const unlockModule = useCallback((modId: string) => setUnlockedModules((prev) => (prev.includes(modId) ? prev : [...prev, modId])), []);
 
   const updateBusinessProfile = useCallback(
-    (updated: Partial<BusinessEntityProfile>, options?: { silent?: boolean }) => {
+    (
+      updated: Partial<BusinessEntityProfile>,
+      options?: { silent?: boolean; source?: 'USER' | 'CLOUD_SYNC' | 'SYSTEM' }
+    ) => {
+      const isExternalSync = options?.source === 'CLOUD_SYNC' || options?.source === 'SYSTEM';
+      const patchKeys = Object.keys(updated || {});
+      const isThermalPreferenceOnly =
+        patchKeys.length > 0 &&
+        patchKeys.every(
+          (k) => k === 'thermalPaperWidth' || k === 'autoPrintReceiptAfterSale'
+        );
+      if (!isExternalSync && !isThermalPreferenceOnly && currentUserRef.current && !canConfigureEntityProfile(getActorRbacRole())) {
+        showToast(
+          'Akses ditolak: Perubahan profil entitas / konfigurasi domain hanya dapat dilakukan oleh otoritas OWNER.',
+          'error'
+        );
+        return;
+      }
       const prev = businessProfileRef.current;
       // Sanitize text fields against XSS payloads
       const sanitizedPatch: Partial<BusinessEntityProfile> = { ...updated };
@@ -11953,25 +12071,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showToast('Profil usaha berhasil diperbarui', 'success');
       }
     },
-    [showToast, recordSecurityShieldEvent]
+    [getActorRbacRole, showToast, recordSecurityShieldEvent]
   );
 
   const resetBusinessProfileToDefault = useCallback(() => {
+    if (currentUserRef.current && !canConfigureEntityProfile(getActorRbacRole())) {
+      showToast(
+        'Akses ditolak: Reset profil entitas hanya dapat dilakukan oleh otoritas OWNER.',
+        'error'
+      );
+      return;
+    }
     const defaultNorm = saveActiveBusinessProfileToStorage({
       ...DEFAULT_BUSINESS_PROFILE,
-      name: 'KHANSA RETAIL',
+      name: 'PT Mitra Niaga Utama',
       category: 'Minimarket',
       address: 'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245',
       phone: '(021) 515-8888 / 0812-8888-9999',
-      email: 'official@jacs-retailos.id',
-      companyName: 'KHANSA RETAIL',
-      brandTitle: 'RetailOS ERP V2',
-      tagline: 'Minimarket & Kebutuhan Harian Terlengkap',
+      email: 'finance@mitraniaga.co.id',
+      companyName: 'PT Mitra Niaga Utama',
+      brandTitle: 'JacS ERP Enterprise V2',
+      tagline: 'Operasional Retail & Distribusi Terpadu',
       currency: 'IDR',
     });
     businessProfileRef.current = defaultNorm;
     setBusinessProfile(defaultNorm);
-    showToast('Profil usaha direset ke pengaturan awal (KHANSA RETAIL)', 'info');
+    showToast('Profil usaha direset ke pengaturan awal (PT Mitra Niaga Utama)', 'info');
   }, [showToast]);
 
   const updateSheetConfig = useCallback((cfg: Partial<SheetConfig>) => setSheetConfig((prev) => ({ ...prev, ...cfg })), []);
@@ -12079,7 +12204,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               {
                 id: 'default-snapshot',
                 businessName:
-                  businessProfile?.name || DEFAULT_BUSINESS_PROFILE.name || 'JACS ENTERPRISE',
+                  businessProfile?.name || DEFAULT_BUSINESS_PROFILE.name || 'PT Mitra Niaga Utama',
                 productsCount: syncedCounts.products,
                 transactionsCount: syncedCounts.transactions,
                 financeCount: syncedCounts.financeEntries,
@@ -12466,7 +12591,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               (typeof bp.phone === 'string' && bp.phone.trim())
           );
           if (hasProfileData) {
-            updateBusinessProfile(bp, { silent: true });
+            updateBusinessProfile(bp, { silent: true, source: 'CLOUD_SYNC' });
             profileUpdated = true;
           }
         }
@@ -12698,7 +12823,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             name: magicResult.payload.businessName.trim(),
             businessName: magicResult.payload.businessName.trim(),
           },
-          { silent: true }
+          { silent: true, source: 'CLOUD_SYNC' }
         );
       }
 
@@ -13422,6 +13547,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const resetDemoData = useCallback(() => {
+    if (currentUserRef.current && !canManageGovernance(getActorRbacRole())) {
+      const msg = 'Akses ditolak: Reset data demo sistem hanya diizinkan untuk otoritas OWNER.';
+      showToast(msg, 'error');
+      return { success: false, message: msg };
+    }
     setIsLedgerReset(false);
     isMasterCatalogWipedRef.current = false;
     setIsMasterCatalogWiped(false);
@@ -13458,11 +13588,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const msg = 'Data demo berhasil direset ke kondisi awal';
     showToast(msg, 'info');
     return { success: true, message: msg };
-  }, [showToast]);
+  }, [getActorRbacRole, showToast]);
 
   const resetDemoSalesAndRestock = useCallback(() => {
+    if (currentUserRef.current && !canManageGovernance(getActorRbacRole())) {
+      const msg = 'Akses ditolak: Reset data demo sistem hanya diizinkan untuk otoritas OWNER.';
+      showToast(msg, 'error');
+      return { success: false, message: msg };
+    }
     return resetDemoData();
-  }, [resetDemoData]);
+  }, [getActorRbacRole, resetDemoData, showToast]);
 
   const clearAllCacheAndRepair = useCallback(() => {
     resetDemoData();

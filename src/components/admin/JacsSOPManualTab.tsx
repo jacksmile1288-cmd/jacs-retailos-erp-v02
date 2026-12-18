@@ -58,7 +58,7 @@ export const JacsSOPManualTab: React.FC = () => {
   const storeName = (
     businessProfile?.name ||
     businessProfile?.businessName ||
-    'KHANSA SWALAYAN'
+    'PT Mitra Niaga Utama'
   ).trim();
 
   const getSopSummaryText = () => `
@@ -142,15 +142,15 @@ MODUL 11: SOP KONFIGURASI MULTI-PROVIDER AI ENGINE (BYOK) & AUTO-FAILOVER
   * Selalu klik "Tes Koneksi [Provider]" sebelum menekan "Simpan Konfigurasi", dan jangan pernah membagikan API Key kepada pihak luar atau kasir reguler.
 
 MODUL 12: SOP OPERASIONAL SETIAP FITUR (SUPERADMIN, POS, THERMAL, RBAC, WHATSAPP & CLOUD)
-- Pengembang Tunggal: Jacs Enterprise | Profil Toko: INDONESIA MIDI (alamat, kontak, NPWP), ukuran kertas 58mm/80mm, toggle Auto-Print, toggle Struk WA Otomatis di Layar Sukses POS, Nomor WhatsApp Owner (Penerima Z-Report), & Live Preview Kop Struk POS.
+- Profil Toko Aktif: ${storeName} (alamat, kontak, NPWP), ukuran kertas 58mm/80mm, toggle Auto-Print, toggle Struk WA Otomatis di Layar Sukses POS, Nomor WhatsApp Owner (Penerima Z-Report), & Live Preview Kop Struk POS.
 - Cloud Dual-Backend (Supabase + Google Apps Script): Uji Koneksi & Sync Sekarang / Pull Sync -> jacs_erp_snapshots & 5 tab spreadsheet (SNAPSHOT_SYSTEM, MASTER_PRODUK, TRANSAKSI_POS, ARUS_KEUANGAN, JURNAL_AKUNTANSI), Salin Magic Link Auto-Connect Toko (?jacs_autoconnect=...), lalu klik Kunci Kembali Akses Kunci.
 - RBAC 4 Tingkat & PIN Supervisor: default 123456, wajib PIN untuk Void Nota, Hapus Item Keranjang, Diskon Manual, Buka Laci Kas via SupervisorPinModal (tanpa membagikan PIN ke kasir); peran CASHIER terkunci dari SuperAdmin, Keuangan, Pembelian, Executive AI, HPP/Margin, & nilai aset gudang; semua tercatat di Audit Trail Log.
 - Kasir POS, Thermal & Label Rak: Cetak Struk 58mm/80mm & Auto-Print di ReceiptModal atau cetak ulang dari Riwayat Transaksi; cetak label rak/barcode (60x35mm, 70x40mm, 40x25mm) dengan jumlah copy sesuai kebutuhan.
 - WhatsApp Pelanggan & Z-Report Owner: Normalisasi 0812... -> 62812..., Kirim Struk ke WA Pelanggan / Salin Teks Struk WA; Tutup Shift dengan Saldo Kas Fisik Aktual -> Simpan Tutup Shift & Kirim Z-Report ke WA Owner.
-- Rilis Produksi: tsc --noEmit lulus, status build Built, klik Publish di Google AI Studio -> GitHub (jacksmile1288-cmd/jacs-retailos-erp-v02) & Vercel, lalu uji di tab/perangkat terpisah.
+- Rilis Produksi: tsc --noEmit lulus, status build Built, uji di tab/perangkat terpisah.
 
 ================================================================================
-JacS RetailOS ERP SOP V4.1 — EDISI PRODUCTION READY (JACS ENTERPRISE)
+${storeName.toUpperCase()} — STANDAR OPERASIONAL PROSEDUR V4.1
   `.trim();
 
   const handleCopySummary = async () => {
@@ -175,7 +175,7 @@ JacS RetailOS ERP SOP V4.1 — EDISI PRODUCTION READY (JACS ENTERPRISE)
         <!DOCTYPE html>
         <html>
         <head>
-          <title>Dokumen SOP & Panduan Teknis - JacS RetailOS ERP</title>
+          <title>Dokumen SOP & Panduan Teknis - ${storeName}</title>
           <style>
             body { font-family: Arial, sans-serif; padding: 20px; color: #0f172a; background: #ffffff; }
             .kop { border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; }
@@ -190,12 +190,12 @@ JacS RetailOS ERP SOP V4.1 — EDISI PRODUCTION READY (JACS ENTERPRISE)
         <body>
           <div class="kop">
             <div>
-              <h1>JACS RETAILOS ERP ENTERPRISE</h1>
+              <h1>${storeName.toUpperCase()}</h1>
               <p>Dokumen Resmi Standard Operating Procedure (SOP) &amp; Panduan Teknis (${storeName})</p>
             </div>
             <div style="text-align: right; font-size: 10px; color: #475569;">
               Tanggal: ${new Date().toLocaleDateString('id-ID')}<br/>
-              Pengembang Tunggal: Jacs Enterprise
+              Entitas Aktif: ${storeName}
             </div>
           </div>
           <div style="font-family: monospace; font-size: 11px; white-space: pre-wrap; line-height: 1.5;">${summary}</div>
@@ -1334,12 +1334,12 @@ JacS RetailOS ERP SOP V4.1 — EDISI PRODUCTION READY (JACS ENTERPRISE)
                 {/* Kop Surat Resmi */}
                 <div className="border-b-2 border-slate-900 pb-4 flex items-center justify-between">
                   <div>
-                    <h2 className="text-lg font-black uppercase text-slate-900">JACS RETAILOS ERP ENTERPRISE</h2>
+                    <h2 className="text-lg font-black uppercase text-slate-900">{storeName}</h2>
                     <p className="text-xs text-slate-600">Dokumen Resmi Standard Operating Procedure (SOP) &amp; Panduan Teknis ({storeName})</p>
                   </div>
                   <div className="text-right text-[11px] text-slate-600 font-mono">
                     Tanggal: {new Date().toLocaleDateString('id-ID')}<br/>
-                    Pengembang Tunggal: Jacs Enterprise
+                    Entitas Aktif: {storeName}
                   </div>
                 </div>
 

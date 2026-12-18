@@ -99,25 +99,25 @@ export const DEFAULT_SUPERVISOR_POLICY: SupervisorPolicyConfig = {
 export const RBAC_ROLE_META: Record<RbacRole, RbacRoleMeta> = {
   OWNER: {
     role: 'OWNER',
-    label: 'Owner / SuperAdmin',
+    label: 'Owner (Tata Kelola & Audit)',
     shortLabel: 'OWNER',
     description:
-      'Akses penuh seluruh modul, HPP & margin laba, laporan keuangan, pengaturan cloud, serta manajemen PIN Otorisasi.',
+      'Tata kelola entitas: manajemen user/role, reset PIN supervisor, konfigurasi cloud/env, profil entitas, serta audit & laporan keuangan (read-only).',
     badgeDark: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
     badgeLight: 'bg-amber-100 text-amber-900 border-amber-300',
     defaultModule: 'admin',
-    rank: 4,
+    rank: 5,
   },
   MANAGER: {
     role: 'MANAGER',
-    label: 'Manajer Toko / Supervisor',
+    label: 'Manager (Operasional 5 Divisi)',
     shortLabel: 'MANAGER',
     description:
-      'Akses penuh operasional toko, laporan omzet, approval retur/void, stok & pembelian (tanpa ubah kredensial cloud / PIN Owner).',
+      'Operasional lintas 5 divisi: switcher 5 divisi, approval CN/retur, Reversal Entry, lock/unlock Closing Period, & override kredit (tanpa ubah PIN/cloud).',
     badgeDark: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40',
     badgeLight: 'bg-indigo-100 text-indigo-900 border-indigo-300',
     defaultModule: 'executive',
-    rank: 3,
+    rank: 4,
   },
   WAREHOUSE: {
     role: 'WAREHOUSE',
@@ -181,6 +181,13 @@ export const RBAC_ALLOWED_MODULES: Record<RbacRole, RbacModuleId[]> = {
     'admin',
     'executive',
     'finance',
+    'team-chat',
+    'security',
+    'pure_distribution',
+  ],
+  MANAGER: [
+    'executive',
+    'finance',
     'purchasing',
     'pos',
     'warehouse',
@@ -190,21 +197,10 @@ export const RBAC_ALLOWED_MODULES: Record<RbacRole, RbacModuleId[]> = {
     'security',
     'pure_distribution',
   ],
-  MANAGER: [
-    'executive',
-    'pos',
-    'warehouse',
-    'purchasing',
-    'master-data',
-    'hr',
-    'finance',
-    'team-chat',
-    'pure_distribution',
-  ],
-  WAREHOUSE: ['warehouse', 'team-chat'],
-  FINANCE: ['finance', 'team-chat'],
-  PURCHASING: ['purchasing', 'team-chat'],
-  HR: ['hr', 'team-chat'],
+  WAREHOUSE: ['warehouse', 'team-chat', 'pure_distribution'],
+  FINANCE: ['finance', 'team-chat', 'pure_distribution'],
+  PURCHASING: ['purchasing', 'team-chat', 'pure_distribution'],
+  HR: ['hr', 'team-chat', 'pure_distribution'],
   CASHIER: ['pos'],
 };
 
@@ -318,7 +314,15 @@ export function loadActiveRoleOverride(): RbacRole | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(RBAC_ACTIVE_ROLE_OVERRIDE_KEY);
-    if (raw === 'OWNER' || raw === 'MANAGER' || raw === 'WAREHOUSE' || raw === 'CASHIER') {
+    if (
+      raw === 'MANAGER' ||
+      raw === 'OWNER' ||
+      raw === 'WAREHOUSE' ||
+      raw === 'FINANCE' ||
+      raw === 'PURCHASING' ||
+      raw === 'HR' ||
+      raw === 'CASHIER'
+    ) {
       return raw;
     }
   } catch {
@@ -361,6 +365,24 @@ export function resolveRbacRole(
   const roleStr = String(user.role || '').toUpperCase().trim();
   const divisionStr = String(user.division || '').toUpperCase().trim();
   const nameStr = String(user.name || '').toUpperCase().trim();
+
+  if (
+    divisionStr === 'B2B_WAREHOUSE_LOGISTICS'
+  ) {
+    return 'WAREHOUSE';
+  }
+  if (
+    divisionStr === 'B2B_AR_COLLECTION' ||
+    divisionStr === 'B2B_FINANCE_GL'
+  ) {
+    return 'FINANCE';
+  }
+  if (
+    divisionStr === 'B2B_SALES_CRM' ||
+    divisionStr === 'B2B_PROCUREMENT_AP'
+  ) {
+    return 'PURCHASING';
+  }
 
   if (
     roleStr === 'OWNER' ||
@@ -471,6 +493,34 @@ export function canViewWarehouseAssetValue(
   return false;
 }
 
+export function canManageGovernance(role: RbacRole): boolean {
+  return role === 'OWNER';
+}
+
+export function canManageUsersAndRoles(role: RbacRole): boolean {
+  return role === 'OWNER';
+}
+
+export function canResetSupervisorPin(role: RbacRole): boolean {
+  return role === 'OWNER';
+}
+
+export function canConfigureCloudAndEnv(role: RbacRole): boolean {
+  return role === 'OWNER';
+}
+
+export function canConfigureEntityProfile(role: RbacRole): boolean {
+  return role === 'OWNER';
+}
+
+export function isOwnerReadOnlyOperational(role: RbacRole): boolean {
+  return role === 'OWNER';
+}
+
+export function canUseRoleSwitcher(role: RbacRole): boolean {
+  return role === 'OWNER' || role === 'MANAGER';
+}
+
 export function canEditSuperAdminCloudAndOwnerPin(role: RbacRole): boolean {
   return role === 'OWNER';
 }
@@ -481,6 +531,221 @@ export function canUseExecutiveAi(role: RbacRole): boolean {
 
 export function canAccessInternalTeamChat(role: RbacRole): boolean {
   return role !== 'CASHIER';
+}
+
+// ============================================================================
+// PURE B2B DISTRIBUTION — 5 DIVISIONS & MANAGER HIGHEST AUTHORITY RBAC
+// ============================================================================
+export type B2bDivisionId =
+  | 'sales_crm'
+  | 'warehouse_logistics'
+  | 'ar_collection'
+  | 'procurement_ap'
+  | 'finance_gl';
+
+export type B2bScopedFeatureId =
+  | 'so'
+  | 'outlets'
+  | 'promo'
+  | 'gudang'
+  | 'armada'
+  | 'grn_karantina'
+  | 'tagihan'
+  | 'qris_giro'
+  | 'cn'
+  | 'po_prinsipal'
+  | 'ap'
+  | 'jurnal'
+  | 'coa'
+  | 'pl_neraca';
+
+export interface B2bDivisionFeatureMeta {
+  id: B2bScopedFeatureId;
+  label: string;
+}
+
+export interface B2bDivisionMeta {
+  id: B2bDivisionId;
+  label: string;
+  subtitle: string;
+  roleTitle: string;
+  features: B2bDivisionFeatureMeta[];
+  defaultFeature: B2bScopedFeatureId;
+}
+
+export const B2B_ACTIVE_DIVISION_STORAGE_KEY = 'jacs_b2b_active_division_v2';
+export const B2B_DIVISION_UPDATED_EVENT = 'jacs_b2b_division_changed';
+
+export const B2B_DIVISIONS_META: B2bDivisionMeta[] = [
+  {
+    id: 'sales_crm',
+    label: 'Sales & CRM',
+    subtitle: 'SO, Outlet & Promo',
+    roleTitle: 'Sales & CRM B2B',
+    features: [
+      { id: 'so', label: 'SO' },
+      { id: 'outlets', label: 'Outlet' },
+      { id: 'promo', label: 'Promo' },
+    ],
+    defaultFeature: 'so',
+  },
+  {
+    id: 'warehouse_logistics',
+    label: 'Warehouse & Logistics',
+    subtitle: 'Gudang, Armada & GRN/Karantina',
+    roleTitle: 'Warehouse & Logistics B2B',
+    features: [
+      { id: 'gudang', label: 'Gudang' },
+      { id: 'armada', label: 'Armada' },
+      { id: 'grn_karantina', label: 'GRN/Karantina' },
+    ],
+    defaultFeature: 'gudang',
+  },
+  {
+    id: 'ar_collection',
+    label: 'AR & Collection',
+    subtitle: 'Tagihan, QRIS/Giro & CN',
+    roleTitle: 'AR & Collection B2B',
+    features: [
+      { id: 'tagihan', label: 'Tagihan' },
+      { id: 'qris_giro', label: 'QRIS/Giro' },
+      { id: 'cn', label: 'CN' },
+    ],
+    defaultFeature: 'tagihan',
+  },
+  {
+    id: 'procurement_ap',
+    label: 'Procurement & AP',
+    subtitle: 'PO Prinsipal & AP',
+    roleTitle: 'Procurement & AP B2B',
+    features: [
+      { id: 'po_prinsipal', label: 'PO Prinsipal' },
+      { id: 'ap', label: 'AP' },
+    ],
+    defaultFeature: 'po_prinsipal',
+  },
+  {
+    id: 'finance_gl',
+    label: 'Finance & GL',
+    subtitle: 'Jurnal, COA & P&L & Neraca',
+    roleTitle: 'Finance & GL B2B',
+    features: [
+      { id: 'jurnal', label: 'Jurnal' },
+      { id: 'coa', label: 'COA' },
+      { id: 'pl_neraca', label: 'P&L & Neraca' },
+    ],
+    defaultFeature: 'jurnal',
+  },
+];
+
+export function isManagerAuthority(role: RbacRole): boolean {
+  return role === 'MANAGER';
+}
+
+export function canSwitchB2bDivisions(role: RbacRole): boolean {
+  return isManagerAuthority(role);
+}
+
+export function canApproveB2bCreditNote(role: RbacRole): boolean {
+  return isManagerAuthority(role);
+}
+
+export function canReverseB2bJournal(role: RbacRole): boolean {
+  return isManagerAuthority(role);
+}
+
+export function canManageClosingPeriod(role: RbacRole): boolean {
+  return isManagerAuthority(role);
+}
+
+export function canOverrideB2bCreditLimit(role: RbacRole): boolean {
+  return isManagerAuthority(role);
+}
+
+export function getB2bDivisionMeta(divId: B2bDivisionId): B2bDivisionMeta {
+  return B2B_DIVISIONS_META.find((d) => d.id === divId) || B2B_DIVISIONS_META[0];
+}
+
+export function isFeatureInB2bDivision(
+  divId: B2bDivisionId,
+  featureId: string
+): featureId is B2bScopedFeatureId {
+  return getB2bDivisionMeta(divId).features.some((f) => f.id === featureId);
+}
+
+export function loadSavedB2bDivision(): B2bDivisionId | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw =
+      window.sessionStorage?.getItem(B2B_ACTIVE_DIVISION_STORAGE_KEY) ||
+      window.localStorage?.getItem(B2B_ACTIVE_DIVISION_STORAGE_KEY);
+    if (
+      raw === 'sales_crm' ||
+      raw === 'warehouse_logistics' ||
+      raw === 'ar_collection' ||
+      raw === 'procurement_ap' ||
+      raw === 'finance_gl'
+    ) {
+      return raw;
+    }
+  } catch {
+    // Ignore storage read errors safely
+  }
+  return null;
+}
+
+export function saveB2bDivision(divId: B2bDivisionId | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!divId) {
+      window.sessionStorage?.removeItem(B2B_ACTIVE_DIVISION_STORAGE_KEY);
+      window.localStorage?.removeItem(B2B_ACTIVE_DIVISION_STORAGE_KEY);
+    } else {
+      window.sessionStorage?.setItem(B2B_ACTIVE_DIVISION_STORAGE_KEY, divId);
+      window.localStorage?.setItem(B2B_ACTIVE_DIVISION_STORAGE_KEY, divId);
+    }
+    window.dispatchEvent(new CustomEvent(B2B_DIVISION_UPDATED_EVENT, { detail: { division: divId } }));
+  } catch {
+    // Ignore storage write errors safely
+  }
+}
+
+export function resolveB2bDivisionForUser(
+  user?: Partial<User> | null,
+  role?: RbacRole
+): B2bDivisionId {
+  if (role === 'OWNER') return 'finance_gl';
+  const b2bDiv = String(user?.b2bDivision || '').toLowerCase().trim();
+  if (
+    b2bDiv === 'sales_crm' ||
+    b2bDiv === 'warehouse_logistics' ||
+    b2bDiv === 'ar_collection' ||
+    b2bDiv === 'procurement_ap' ||
+    b2bDiv === 'finance_gl'
+  ) {
+    return b2bDiv;
+  }
+
+  const divStr = String(user?.division || '').toUpperCase().trim();
+  if (divStr === 'B2B_SALES_CRM' || divStr === 'SALES_CRM') return 'sales_crm';
+  if (divStr === 'B2B_WAREHOUSE_LOGISTICS' || divStr === 'WAREHOUSE_LOGISTICS' || divStr === 'WAREHOUSE') {
+    return 'warehouse_logistics';
+  }
+  if (divStr === 'B2B_AR_COLLECTION' || divStr === 'AR_COLLECTION') return 'ar_collection';
+  if (divStr === 'B2B_PROCUREMENT_AP' || divStr === 'PROCUREMENT_AP' || divStr === 'PURCHASING') {
+    return 'procurement_ap';
+  }
+  if (divStr === 'B2B_FINANCE_GL' || divStr === 'FINANCE_GL' || divStr === 'FINANCE') {
+    return 'finance_gl';
+  }
+
+  const saved = loadSavedB2bDivision();
+  if (saved) return saved;
+
+  if (role === 'WAREHOUSE') return 'warehouse_logistics';
+  if (role === 'PURCHASING') return 'procurement_ap';
+  if (role === 'FINANCE') return 'finance_gl';
+  return 'sales_crm';
 }
 
 export function getDivisionKeyFromThreadId(threadId: string): InternalChatDivisionKey | null {
@@ -520,7 +785,7 @@ export function canAccessPrivateChatDivision(
 }
 
 export function isSupervisorOrOwner(role: RbacRole): boolean {
-  return role === 'OWNER' || role === 'MANAGER';
+  return role === 'MANAGER' || role === 'OWNER';
 }
 
 export function requiresRoleEscalationPin(

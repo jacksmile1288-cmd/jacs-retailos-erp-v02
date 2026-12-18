@@ -1611,14 +1611,20 @@ import { generateTerminalConfigs } from '../utils/terminalConfigUtils';
 import { createBusinessDomainConfig } from '../utils/businessDomainConfig';
 
 export const DEFAULT_BUSINESS_PROFILE: import('../types').BusinessEntityProfile = {
-  name: 'Jacs Enterprise',
+  name: 'PT Mitra Niaga Utama',
   category: 'Minimarket',
   address: 'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245',
-  phone: '(021) 515-8888 / 0812-8888-9999',
-  email: 'official@jacs-retailos.id',
-  logoUrl: '/logo-jacs-enterprise.png',
-  headerNote: 'Jacs Enterprise • JacS RetailOS ERP Enterprise V2',
-  footerNote: 'Terima kasih atas kunjungan & kepercayaan Anda bersama Jacs Enterprise.',
+  npwp: '02.884.129.4-805.000',
+  phone: '(0411) 510-8820 / 0812-8888-9999',
+  email: 'finance@mitraniaga.co.id',
+  logoUrl: '',
+  headerNote: 'Mitra Retail & Distribusi Terpercaya',
+  footerNote: 'Terima kasih atas kunjungan & kepercayaan Anda.',
+  bankName: 'Bank BCA',
+  bankAccountNumber: '128-045-9910',
+  bankAccountHolder: 'PT Mitra Niaga Utama',
+  directorName: 'Pimpinan / Owner Toko',
+  stampLabel: 'PT MITRA NIAGA UTAMA',
   isConfigured: true,
   domainConfig: createBusinessDomainConfig('MINIMARKET', {
     isHybridMultiUnit: false,

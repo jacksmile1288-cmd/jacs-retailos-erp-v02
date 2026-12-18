@@ -26,9 +26,11 @@ import {
   FlaskConical,
   RefreshCw,
   Building2,
-  Check
+  Check,
+  DollarSign,
 } from 'lucide-react';
-import { User } from '../../types';
+import { RbacRole, saveActiveRoleOverride, saveB2bDivision } from '../../utils/rbacPermissions';
+import { User, UserRole } from '../../types';
 import { signSessionPayload } from '../../utils/securityUtils';
 import {
   DEMO_SANDBOX_ACTIVE_USER_KEY,
@@ -99,54 +101,82 @@ const GATEWAY_MODULES: ModuleCardConfig[] = [
   },
 ];
 
-const PURE_DISTRIBUTION_DIVISIONS = [
+const PURE_DISTRIBUTION_DIVISIONS: Array<{
+  id: string;
+  title: string;
+  subTitle: string;
+  colorHex: string;
+  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+  userRole: UserRole;
+  roleOverride: RbacRole;
+  divisionKey: string;
+  b2bDivision: 'sales_crm' | 'warehouse_logistics' | 'ar_collection' | 'procurement_ap' | 'finance_gl';
+}> = [
   {
-    id: 'executive',
-    title: 'Executive & Command Center',
-    subTitle: 'AI Co-Pilot Owner, Customer 360° & Migrasi',
+    id: 'manager',
+    title: 'Manager (Operasional 5 Divisi)',
+    subTitle: '5 Divisi, Approval CN, Reversal & Closing',
     colorHex: '#3B82F6',
     icon: Briefcase,
-    tabKey: 'command',
+    userRole: 'Manager',
+    roleOverride: 'MANAGER',
+    divisionKey: 'EXECUTIVE',
+    b2bDivision: 'sales_crm',
   },
   {
-    id: 'purchasing',
-    title: 'Purchasing & Pricing',
-    subTitle: 'Trade Promotion Scheme & Revisi Harga',
-    colorHex: '#F97316',
-    icon: ShoppingBag,
-    tabKey: 'promo',
-  },
-  {
-    id: 'sales_b2b',
-    title: 'Sales B2B',
-    subTitle: 'Master Outlet B2B & Sales Order (SO)',
+    id: 'sales_crm',
+    title: 'Sales & CRM',
+    subTitle: 'SO, Outlet & Promo',
     colorHex: '#8B5CF6',
     icon: Users,
-    tabKey: 'sales_order',
+    userRole: 'Purchasing Staff',
+    roleOverride: 'PURCHASING',
+    divisionKey: 'B2B_SALES_CRM',
+    b2bDivision: 'sales_crm',
   },
   {
-    id: 'pos',
-    title: 'Point of Sale (POS)',
-    subTitle: 'POS Hard-Locked (enablePOS: false)',
-    colorHex: '#F43F5E',
-    icon: Store,
-    isLocked: true,
-  },
-  {
-    id: 'warehouse_fleet',
-    title: 'Warehouse & Fleet',
-    subTitle: 'Multi-Gudang FEFO, DO, Manifest & e-POD',
+    id: 'warehouse_logistics',
+    title: 'Warehouse & Logistics',
+    subTitle: 'Gudang, Armada & GRN/Karantina',
     colorHex: '#06B6D4',
     icon: Truck,
-    tabKey: 'warehouse_fleet',
+    userRole: 'Inventory Staff',
+    roleOverride: 'WAREHOUSE',
+    divisionKey: 'B2B_WAREHOUSE_LOGISTICS',
+    b2bDivision: 'warehouse_logistics',
+  },
+  {
+    id: 'ar_collection',
+    title: 'AR & Collection',
+    subTitle: 'Tagihan, QRIS/Giro & CN',
+    colorHex: '#22C55E',
+    icon: CreditCard,
+    userRole: 'Finance Staff',
+    roleOverride: 'FINANCE',
+    divisionKey: 'B2B_AR_COLLECTION',
+    b2bDivision: 'ar_collection',
+  },
+  {
+    id: 'procurement_ap',
+    title: 'Procurement & AP',
+    subTitle: 'PO Prinsipal & AP',
+    colorHex: '#F97316',
+    icon: ShoppingBag,
+    userRole: 'Purchasing Staff',
+    roleOverride: 'PURCHASING',
+    divisionKey: 'B2B_PROCUREMENT_AP',
+    b2bDivision: 'procurement_ap',
   },
   {
     id: 'finance_gl',
     title: 'Finance & GL',
-    subTitle: 'Tagihan QRIS/Giro, Return CN & Ledger',
-    colorHex: '#22C55E',
-    icon: CreditCard,
-    tabKey: 'billing',
+    subTitle: 'Jurnal, COA & P&L & Neraca',
+    colorHex: '#10B981',
+    icon: DollarSign,
+    userRole: 'Finance Staff',
+    roleOverride: 'FINANCE',
+    divisionKey: 'B2B_FINANCE_GL',
+    b2bDivision: 'finance_gl',
   },
 ];
 
@@ -225,17 +255,19 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
       ];
       keys.forEach((k) => {
         const val = localStorage.getItem(k);
-        if (val && /grosir\s*&\s*distributor\s*demo|jacs\s+[a-z& ]+\s+demo/i.test(val)) {
+        if (val && /grosir\s*&\s*distributor\s*demo|jacs\s+[a-z& ]+\s+demo|indonesia\s+midi/i.test(val)) {
           const updated = val
-            .replace(/JacS\s+Grosir\s*&\s*Distributor\s+Demo/gi, 'Jacs Enterprise')
-            .replace(/JacS\s+[A-Za-z& ]+\s+Demo/gi, 'Jacs Enterprise');
+            .replace(/JacS\s+Grosir\s*&\s*Distributor\s+Demo/gi, 'PT Mitra Niaga Utama')
+            .replace(/JacS\s+[A-Za-z& ]+\s+Demo/gi, 'PT Mitra Niaga Utama')
+            .replace(/INDONESIA\s+MIDI/gi, 'PT Mitra Niaga Utama');
           localStorage.setItem(k, updated);
         }
         const sVal = sessionStorage.getItem(k);
-        if (sVal && /grosir\s*&\s*distributor\s*demo|jacs\s+[a-z& ]+\s+demo/i.test(sVal)) {
+        if (sVal && /grosir\s*&\s*distributor\s*demo|jacs\s+[a-z& ]+\s+demo|indonesia\s+midi/i.test(sVal)) {
           const updated = sVal
-            .replace(/JacS\s+Grosir\s*&\s*Distributor\s+Demo/gi, 'Jacs Enterprise')
-            .replace(/JacS\s+[A-Za-z& ]+\s+Demo/gi, 'Jacs Enterprise');
+            .replace(/JacS\s+Grosir\s*&\s*Distributor\s+Demo/gi, 'PT Mitra Niaga Utama')
+            .replace(/JacS\s+[A-Za-z& ]+\s+Demo/gi, 'PT Mitra Niaga Utama')
+            .replace(/INDONESIA\s+MIDI/gi, 'PT Mitra Niaga Utama');
           sessionStorage.setItem(k, updated);
         }
       });
@@ -248,12 +280,17 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
       (businessProfile as any)?.storeName ||
       (businessProfile as any)?.businessName ||
       (businessProfile as any)?.name ||
-      'Jacs Enterprise'
+      'PT Mitra Niaga Utama'
     )
       .toString()
       .trim();
-    if (name.toLowerCase().includes('grosir & distributor demo') || name.toLowerCase().includes('demo')) {
-      return 'Jacs Enterprise';
+    if (
+      !name ||
+      name.toLowerCase().includes('grosir & distributor demo') ||
+      name.toLowerCase().includes('demo') ||
+      /indonesia\s+midi/i.test(name)
+    ) {
+      return 'PT Mitra Niaga Utama';
     }
     return name;
   })();
@@ -295,9 +332,9 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
     };
   };
 
-  const executeOpenModeLogin = async (modId: string) => {
+  const executeOpenModeLogin = async (modId: string, customUser?: User) => {
     const targetModule = selectedBusinessUnit === 'pure_distribution' || modId === 'pure_distribution' ? 'pure_distribution' : modId;
-    const userObj = getDivisionDetails(targetModule, 'OpenMode User');
+    const userObj = customUser || getDivisionDetails(targetModule, 'OpenMode User');
     const signedToken = await signSessionPayload(userObj);
 
     setTimeout(() => {
@@ -318,27 +355,35 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
 
       addAuditLog(
         'GATEWAY_OPEN_MODE_LOGIN',
-        `Open Mode login (PIN Protection OFF) ke modul ${targetModule.toUpperCase()} oleh ${userObj.name}.`,
+        `Open Mode login (PIN Protection OFF) ke modul ${targetModule.toUpperCase()} oleh ${userObj.name} (${userObj.role}).`,
         'INFO'
       );
-      showToast(`Berhasil masuk sebagai ${userObj.name} (${userObj.division}) [Open Mode]`, 'success');
+      showToast(`Berhasil masuk sebagai ${userObj.name} (${userObj.role} • ${userObj.division}) [Open Mode]`, 'success');
       onLoginSuccess(userObj);
     }, 200);
   };
 
-  const handleB2bDivisionClick = (divId: string, tabKey: string) => {
-    if (divId === 'pos') {
-      showToast('POS Hard-Locked (enablePOS: false): Modul POS dinonaktifkan pada mode Pure B2B Distribution.', 'warning');
-      return;
-    }
+  const handleB2bDivisionClick = (div: (typeof PURE_DISTRIBUTION_DIVISIONS)[number]) => {
     try {
       localStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
       sessionStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
-      localStorage.setItem('jacs_b2b_initial_tab', tabKey);
-      sessionStorage.setItem('jacs_b2b_initial_tab', tabKey);
+      saveB2bDivision(div.b2bDivision);
       window.dispatchEvent(new Event('jacs_business_unit_changed'));
     } catch {}
-    executeOpenModeLogin('pure_distribution');
+
+    const customUser: User = {
+      id: `b2b-user-${div.id}`,
+      user_id: `USR-B2B-${div.id.toUpperCase()}`,
+      name: div.roleOverride === 'MANAGER' ? 'Manager Otoritas Tertinggi' : `${div.title} Staff`,
+      role: div.userRole,
+      division: div.divisionKey,
+      b2bDivision: div.b2bDivision,
+      email: `${div.id}@jacs.retailos.id`,
+      status: 'Active',
+      pin: '',
+    };
+    saveActiveRoleOverride(div.roleOverride);
+    executeOpenModeLogin('pure_distribution', customUser);
   };
 
   const handleCardClick = (mod: ModuleCardConfig) => {
@@ -363,7 +408,7 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
           <div className="flex items-center gap-3 select-none">
             <img
               src="/logo-jacs-enterprise.png"
-              alt="JacS Enterprise Logo"
+              alt="Jacs Enterprise Logo"
               className="h-8 w-8 object-contain shrink-0"
               onError={(e) => {
                 (e.currentTarget as HTMLElement).style.display = 'none';
@@ -371,7 +416,7 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
             />
             <div>
               <span className="font-['Plus_Jakarta_Sans'] font-bold text-sm tracking-wide block leading-tight">
-                JacS RetailOS ERP
+                JacS ERP Enterprise V2
               </span>
               <span className="text-[10px] text-cyan-600 dark:text-cyan-400 font-mono font-semibold">
                 {rawCompanyName}
@@ -452,7 +497,7 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
               <div className="absolute inset-0 rounded-full bg-cyan-500/20 blur-3xl animate-pulse" />
               <img
                 src="/logo-jacs-enterprise.png"
-                alt="Brand Logo"
+                alt="Jacs Enterprise Logo"
                 className="relative w-40 h-40 object-contain rounded-3xl shadow-2xl mx-auto transition-transform hover:scale-105 duration-300 bg-white/10 dark:bg-slate-900/40 backdrop-blur-md p-3 border border-cyan-500/30"
                 onError={(e) => {
                   (e.currentTarget as HTMLElement).style.display = 'none';
@@ -462,10 +507,13 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
 
             <div className="space-y-3">
               <h1 className="font-['Plus_Jakarta_Sans'] font-extrabold text-5xl md:text-6xl tracking-tight uppercase bg-gradient-to-r from-cyan-400 via-teal-300 to-emerald-400 bg-clip-text text-transparent drop-shadow-md">
-                JacS RetailOS ERP
+                JacS ERP Enterprise V2
               </h1>
-              <p className="text-xl font-medium text-cyan-600 dark:text-cyan-400 font-['Plus_Jakarta_Sans'] tracking-wide">
+              <p className="text-xl font-semibold text-cyan-600 dark:text-cyan-400 font-['Plus_Jakarta_Sans'] tracking-wide">
                 {rawCompanyName}
+              </p>
+              <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                Powered by Jacs Enterprise
               </p>
             </div>
           </div>
@@ -487,26 +535,21 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
                 PURE_DISTRIBUTION_DIVISIONS.map((mod) => {
                   const Icon = mod.icon;
                   const isHovered = hoveredModuleId === mod.id;
-                  const isLocked = mod.isLocked;
 
                   return (
                     <div
                       key={mod.id}
                       role="button"
                       tabIndex={0}
-                      onClick={() => !isLocked && handleB2bDivisionClick(mod.id, mod.tabKey || 'command')}
+                      onClick={() => handleB2bDivisionClick(mod)}
                       onMouseEnter={() => setHoveredModuleId(mod.id)}
                       onMouseLeave={() => setHoveredModuleId((prev) => (prev === mod.id ? null : prev))}
-                      className={`group relative p-6 rounded-2xl text-left transition-all duration-300 overflow-hidden flex items-center justify-between min-h-[110px] border-2 backdrop-blur-md ${
-                        isLocked
-                          ? 'opacity-60 cursor-not-allowed bg-slate-200/50 dark:bg-slate-900/40 border-rose-500/30'
-                          : 'cursor-pointer bg-white/90 dark:bg-slate-900/80 hover:-translate-y-1 hover:scale-[1.02] active:scale-[0.99] shadow-lg'
-                      }`}
+                      className="group relative p-6 rounded-2xl text-left transition-all duration-300 overflow-hidden flex items-center justify-between min-h-[110px] border-2 backdrop-blur-md cursor-pointer bg-white/90 dark:bg-slate-900/80 hover:-translate-y-1 hover:scale-[1.02] active:scale-[0.99] shadow-lg"
                       style={{
-                        borderColor: isLocked ? '#F43F5E45' : isHovered ? mod.colorHex : `${mod.colorHex}65`,
-                        boxShadow: isLocked ? 'none' : isHovered ? `0 12px 28px -6px ${mod.colorHex}66` : `0 4px 12px -4px rgba(0,0,0,0.2)`,
+                        borderColor: isHovered ? mod.colorHex : `${mod.colorHex}65`,
+                        boxShadow: isHovered ? `0 12px 28px -6px ${mod.colorHex}66` : `0 4px 12px -4px rgba(0,0,0,0.2)`,
                       }}
-                      title={isLocked ? 'POS Hard-Locked (enablePOS: false): Kasir POS dinonaktifkan pada mode B2B Distribution' : ''}
+                      title={`Masuk ke ${mod.title}`}
                     >
                       <div
                         className="absolute top-0 left-0 right-0 h-1"
@@ -534,12 +577,10 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
                       </div>
 
                       <span
-                        className={`text-[10px] font-mono px-2 py-1 rounded-full font-bold shrink-0 ml-2 ${
-                          isLocked ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40' : 'text-white'
-                        }`}
-                        style={{ backgroundColor: isLocked ? undefined : mod.colorHex }}
+                        className="text-[10px] font-mono px-2 py-1 rounded-full font-bold shrink-0 ml-2 text-white"
+                        style={{ backgroundColor: mod.colorHex }}
                       >
-                        {isLocked ? 'LOCKED' : 'MASUK'}
+                        MASUK
                       </span>
                     </div>
                   );
@@ -602,6 +643,25 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
           </div>
         )}
       </main>
+
+      {/* Developer / System Credit Footer */}
+      <footer className="relative z-20 shrink-0 px-6 py-2 border-t border-slate-200/80 dark:border-slate-800/80 bg-white/75 dark:bg-slate-950/75 backdrop-blur-md text-[10.5px] font-mono text-slate-500 dark:text-slate-400 flex items-center justify-between gap-4 print:hidden">
+        <div className="flex items-center gap-2 min-w-0">
+          <img
+            src="/logo-jacs-enterprise.png"
+            alt="Jacs Enterprise"
+            className="w-4 h-4 object-contain rounded-sm shrink-0"
+          />
+          <span className="truncate">
+            Powered by <strong className="text-slate-700 dark:text-slate-200">Jacs Enterprise</strong>
+          </span>
+          <span className="opacity-40">•</span>
+          <span className="truncate">
+            Entitas Aktif: <strong className="text-slate-700 dark:text-slate-200">{rawCompanyName}</strong>
+          </span>
+        </div>
+        <span className="shrink-0 hidden sm:inline">JacS ERP Enterprise V2</span>
+      </footer>
     </div>
   );
 };

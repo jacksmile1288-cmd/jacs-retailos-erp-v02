@@ -1,5 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Product } from '../../types';
+import { DEFAULT_BUSINESS_PROFILE } from '../../data/initialData';
+import { loadActiveBusinessProfileFromStorage } from '../../utils/businessDomainConfig';
 import { X, Printer, Settings, Copy, Tag, Check, RefreshCw } from 'lucide-react';
 
 interface BarcodeLabelStudioModalProps {
@@ -133,25 +135,37 @@ export const BarcodeLabelStudioModal: React.FC<BarcodeLabelStudioModalProps> = (
   const [showStoreName, setShowStoreName] = useState<boolean>(true);
   const [showCategoryCode, setShowCategoryCode] = useState<boolean>(true);
   const [showPrice, setShowPrice] = useState<boolean>(true);
-  const [storeName, setStoreName] = useState<string>('JacS Enterprise');
+  const [storeName, setStoreName] = useState<string>(() => {
+    const active = loadActiveBusinessProfileFromStorage(DEFAULT_BUSINESS_PROFILE);
+    return active?.name || 'PT Mitra Niaga Utama';
+  });
+
+  useEffect(() => {
+    if (isOpen) {
+      const active = loadActiveBusinessProfileFromStorage(DEFAULT_BUSINESS_PROFILE);
+      if (active?.name) setStoreName(active.name);
+    }
+  }, [isOpen]);
 
   // Keep active product in sync if prop changes
+  const safeAllProducts = useMemo(() => (Array.isArray(allProducts) ? allProducts : []), [allProducts]);
   const activeProduct = useMemo(() => {
     if (selectedProdId) {
-      const found = allProducts.find((p) => p.id === selectedProdId);
+      const found = safeAllProducts.find((p) => p.id === selectedProdId);
       if (found) return found;
     }
-    return product || allProducts[0] || null;
-  }, [selectedProdId, product, allProducts]);
+    return product || safeAllProducts[0] || null;
+  }, [selectedProdId, product, safeAllProducts]);
 
   if (!isOpen || !activeProduct) return null;
 
+  const rawId = String(activeProduct.id || '0000');
   const barcodeValue =
-    activeProduct.barcode?.trim() ||
-    activeProduct.plu?.trim() ||
-    (activeProduct.id?.startsWith('INT-')
-      ? activeProduct.id
-      : `INT-${(activeProduct.id || '0000').replace(/[^A-Za-z0-9]/g, '').slice(-4).toUpperCase().padStart(4, '0')}`);
+    (typeof activeProduct.barcode === 'string' && activeProduct.barcode.trim()) ||
+    (typeof activeProduct.plu === 'string' && activeProduct.plu.trim()) ||
+    (rawId.startsWith('INT-')
+      ? rawId
+      : `INT-${rawId.replace(/[^A-Za-z0-9]/g, '').slice(-4).toUpperCase().padStart(4, '0')}`);
   const categoryCodeLabel = String(activeProduct.categoryCode || 10).replace(/^PC\./i, '');
   const categoryNameLabel = activeProduct.category || 'Umum';
   const retailPrice = activeProduct.price_retail ?? activeProduct.sell_price ?? activeProduct.sellingPrice ?? activeProduct.price ?? 0;
@@ -224,7 +238,7 @@ export const BarcodeLabelStudioModal: React.FC<BarcodeLabelStudioModalProps> = (
                 value={activeProduct.id}
                 onChange={(e) => {
                   setSelectedProdId(e.target.value);
-                  const p = allProducts.find((x) => x.id === e.target.value);
+                  const p = safeAllProducts.find((x) => x.id === e.target.value);
                   if (p && onSelectProduct) onSelectProduct(p);
                 }}
                 className={`w-full p-2.5 rounded-xl border text-xs font-semibold focus:outline-none transition ${
@@ -233,7 +247,7 @@ export const BarcodeLabelStudioModal: React.FC<BarcodeLabelStudioModalProps> = (
                     : 'bg-black/40 border-gray-700 text-white focus:border-cyan-500'
                 }`}
               >
-                {allProducts.map((p, pIdx) => (
+                {(safeAllProducts.length > 0 ? safeAllProducts : [activeProduct]).map((p, pIdx) => (
                   <option key={`lbl-prod-${p.id || p.barcode || 'prod'}-${pIdx}`} value={p.id}>
                     {p.name || 'Produk'} [{p.barcode || p.plu || p.id}]
                   </option>
@@ -342,7 +356,7 @@ export const BarcodeLabelStudioModal: React.FC<BarcodeLabelStudioModalProps> = (
                   type="text"
                   value={storeName}
                   onChange={(e) => setStoreName(e.target.value)}
-                  placeholder="Contoh: JacS Enterprise"
+                  placeholder="Contoh: Nama Toko / Entitas Aktif"
                   className={`w-full p-2 rounded-lg border text-xs transition ${
                     isLight
                       ? 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'
@@ -413,7 +427,7 @@ export const BarcodeLabelStudioModal: React.FC<BarcodeLabelStudioModalProps> = (
                   <div className="border-b border-gray-300 pb-1 mb-1 flex items-center justify-between gap-1">
                     {showStoreName ? (
                       <div className="font-extrabold text-[11px] uppercase tracking-wider text-black truncate">
-                        {storeName || 'JacS Enterprise'}
+                        {storeName || 'PT Mitra Niaga Utama'}
                       </div>
                     ) : (
                       <span />

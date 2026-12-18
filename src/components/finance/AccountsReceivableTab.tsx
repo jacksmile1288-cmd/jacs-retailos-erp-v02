@@ -21,14 +21,27 @@ import {
   CreditCard,
   QrCode,
 } from 'lucide-react';
+import { isOwnerReadOnlyOperational, resolveRbacRole } from '../../utils/rbacPermissions';
 
 interface AccountsReceivableTabProps {
   isLight?: boolean;
 }
 
 export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({ isLight = false }) => {
-  const { invoicesReceivable, receiveCustomerPayment, language, businessDomainConfig } = useApp();
+  const {
+    invoicesReceivable,
+    receiveCustomerPayment,
+    language,
+    businessDomainConfig,
+    currentUser,
+    activeUser,
+    isSuperAdminAuthenticated,
+    showToast,
+  } = useApp();
   const isEn = language === 'en';
+  const isOwnerReadOnly = isOwnerReadOnlyOperational(
+    resolveRbacRole(currentUser || activeUser, isSuperAdminAuthenticated)
+  );
 
   const domainInvoicesReceivable = useMemo(
     () => filterArInvoicesByBusinessDomain(invoicesReceivable || [], businessDomainConfig),
@@ -46,6 +59,10 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({ is
   const [isProcessing, setIsProcessing] = useState(false);
 
   const handleOpenReceiveModal = (inv: InvoiceDue) => {
+    if (isOwnerReadOnly) {
+      showToast('Mode Audit Read-Only (OWNER): Penerimaan piutang hanya dapat dilakukan oleh Finance / Manager.', 'warning');
+      return;
+    }
     setActiveInvoiceToReceive(inv);
     setPayAmountInput(String(inv.amount || 0));
     setModalPaymentSource('Kas Kasir');
@@ -115,6 +132,10 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({ is
 
   // Handle Receive Payment Modal Submit
   const handleConfirmReceivePayment = () => {
+    if (isOwnerReadOnly) {
+      showToast('Mode Audit Read-Only (OWNER): Pencatatan penerimaan piutang diblokir.', 'warning');
+      return;
+    }
     if (!activeInvoiceToReceive || currentPayAmount <= 0) return;
     setIsProcessing(true);
 
@@ -368,12 +389,13 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({ is
                       {!isPaid ? (
                         <button
                           type="button"
+                          disabled={isOwnerReadOnly}
                           onClick={() => handleOpenReceiveModal(inv)}
-                          className="px-3 py-1.5 rounded-xl font-medium text-xs leading-5 bg-cyan-600 hover:bg-cyan-700 text-white shadow-sm flex items-center justify-center gap-1.5 mx-auto transition cursor-pointer active:scale-[0.99]"
-                          title="Terima Pelunasan / Cicilan Piutang"
+                          className="px-3 py-1.5 rounded-xl font-medium text-xs leading-5 bg-cyan-600 hover:bg-cyan-700 text-white shadow-sm flex items-center justify-center gap-1.5 mx-auto transition cursor-pointer active:scale-[0.99] disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={isOwnerReadOnly ? 'Mode Audit Read-Only (OWNER)' : 'Terima Pelunasan / Cicilan Piutang'}
                         >
                           <DollarSign className="w-3.5 h-3.5" />
-                          <span>Terima Pelunasan / Cicilan</span>
+                          <span>{isOwnerReadOnly ? 'Read-Only' : 'Terima Pelunasan / Cicilan'}</span>
                         </button>
                       ) : (
                         <div className="text-[11px] leading-4 text-gray-400 font-mono font-normal text-center">

@@ -353,18 +353,26 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ isLight, isEn }) => {
   };
 
   const generateSlipPrintHtml = (item: (typeof payrollItems)[0]) => {
-    const companyName = 'COBA MART';
-    const companyAddress = 'Jl. Veteran Selatan No. 128, Mamajang, Kota Makassar, Sulawesi Selatan 90132';
-    const companyContact = 'Telp: (0411) 876-5432 • Email: finance@cobamart.co.id';
+    const companyName = (businessProfile?.name || 'PT Mitra Niaga Utama').toUpperCase();
+    const companySub = businessProfile?.headerNote || 'DOKUMEN PAYROLL RESMI ENTITAS AKTIF';
+    const companyAddress =
+      businessProfile?.address || 'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245';
+    const companyContact = [
+      businessProfile?.phone ? `Telp: ${businessProfile.phone}` : 'Telp: (0411) 510-8820',
+      businessProfile?.email ? `Email: ${businessProfile.email}` : null,
+      businessProfile?.npwp ? `NPWP: ${businessProfile.npwp}` : null,
+    ]
+      .filter(Boolean)
+      .join(' • ');
     const slipNumber = `SLIP/2026/09/${item.employee.nip.split('-').pop() || item.employee.nip}`;
 
     return `
       <div class="slip-doc">
-        <!-- Kop Surat Resmi COBA MART Makassar -->
+        <!-- Kop Surat Resmi Entitas Aktif -->
         <div class="kop-header">
           <div class="kop-brand">
             <div class="brand-title">${companyName}</div>
-            <div class="brand-sub">MINIMARKET & GROSIR MODERN</div>
+            <div class="brand-sub">${companySub}</div>
             <div class="brand-info">${companyAddress}</div>
             <div class="brand-info">${companyContact}</div>
           </div>
@@ -536,7 +544,7 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ isLight, isEn }) => {
 
         <!-- Footnote Dokumen Resmi -->
         <div class="doc-footnote">
-          * Slip gaji ini merupakan dokumen rahasia dan bukti pembayaran resmi dari COBA MART Makassar. Dibuat dan dicetak melalui JacS RetailOS.
+          * Slip gaji ini merupakan dokumen rahasia dan bukti pembayaran resmi dari ${companyName}.
         </div>
       </div>
     `;
@@ -1667,7 +1675,7 @@ Disetujui Oleh: Siti Rahma, S.E. (Manager Finance & HRD)`;
                     </span>
                   </div>
                   <div className="text-[11px] font-mono font-normal text-slate-400">
-                    {businessProfile?.name || 'JacS RetailOS ERP'} &bull; {businessProfile?.address || 'Jakarta, Indonesia'} &bull; Dokumen Resmi Payroll
+                    {businessProfile?.name || 'PT Mitra Niaga Utama'} &bull; {businessProfile?.address || 'Makassar, Indonesia'} &bull; Dokumen Resmi Payroll
                   </div>
                 </div>
               </div>
@@ -1719,13 +1727,23 @@ Disetujui Oleh: Siti Rahma, S.E. (Manager Finance & HRD)`;
                     {/* Kop Surat Resmi */}
                     <div className="flex items-start justify-between">
                       <div>
-                        <div className="text-xl font-medium tracking-tight text-slate-900">COBA MART</div>
-                        <div className="text-[11px] font-mono font-normal text-sky-700 tracking-widest uppercase">MINIMARKET &amp; GROSIR MODERN</div>
+                        <div className="text-xl font-medium tracking-tight text-slate-900 uppercase">
+                          {businessProfile?.name || 'PT Mitra Niaga Utama'}
+                        </div>
+                        <div className="text-[11px] font-mono font-normal text-sky-700 tracking-widest uppercase">
+                          {businessProfile?.headerNote || 'DOKUMEN PAYROLL RESMI ENTITAS AKTIF'}
+                        </div>
                         <div className="text-xs font-normal text-slate-600 mt-0.5">
-                          Jl. Veteran Selatan No. 128, Mamajang, Kota Makassar, Sulawesi Selatan 90132
+                          {businessProfile?.address || 'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245'}
                         </div>
                         <div className="text-xs font-normal text-slate-600">
-                          Telp: (0411) 876-5432 &bull; Email: finance@cobamart.co.id
+                          {[
+                            businessProfile?.phone ? `Telp: ${businessProfile.phone}` : 'Telp: (0411) 510-8820',
+                            businessProfile?.email ? `Email: ${businessProfile.email}` : null,
+                            businessProfile?.npwp ? `NPWP: ${businessProfile.npwp}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' • ')}
                         </div>
                       </div>
                       <div className="text-right">
@@ -1942,7 +1960,7 @@ Disetujui Oleh: Siti Rahma, S.E. (Manager Finance & HRD)`;
 
                     {/* Catatan Kaki */}
                     <div className="text-[11px] text-slate-400 text-center italic pt-1">
-                      * Slip gaji ini merupakan dokumen rahasia dan bukti pembayaran resmi dari COBA MART Makassar. Dicetak secara otomatis oleh JacS RetailOS.
+                      * Slip gaji ini merupakan dokumen rahasia dan bukti pembayaran resmi dari {businessProfile?.name || 'PT Mitra Niaga Utama'}.
                     </div>
                   </div>
                 );

@@ -48,7 +48,7 @@ export const ShiftSummaryReceiptModal: React.FC<ShiftSummaryReceiptModalProps> =
 }) => {
   const { businessProfile, activeSector, businessDomainConfig, sales, auditLogs, showToast } = useApp();
   const [ownerWaNumber, setOwnerWaNumber] = useState<string>(
-    () => shift.zReportSnapshot?.ownerWaNumber || loadWhatsAppSettings(businessProfile).ownerWhatsapp || ''
+    () => shift?.zReportSnapshot?.ownerWaNumber || loadWhatsAppSettings(businessProfile).ownerWhatsapp || ''
   );
   const [waCopied, setWaCopied] = useState(false);
   const ownerWaInputRef = useRef<HTMLInputElement | null>(null);
@@ -63,6 +63,7 @@ export const ShiftSummaryReceiptModal: React.FC<ShiftSummaryReceiptModalProps> =
   );
 
   const zReportText = useMemo(() => {
+    if (!shift) return '';
     const computed = buildShiftZReportSummary({
       shift,
       sales,
@@ -85,6 +86,8 @@ export const ShiftSummaryReceiptModal: React.FC<ShiftSummaryReceiptModalProps> =
       : computed;
     return formatShiftZReportWhatsApp(merged, businessProfile);
   }, [shift, sales, auditLogs, businessProfile]);
+
+  if (!shift) return null;
 
   const handleSendOwnerWa = () => {
     if (!normalizedOwnerWa) {
@@ -324,7 +327,7 @@ export const ShiftSummaryReceiptModal: React.FC<ShiftSummaryReceiptModalProps> =
             </div>
 
             <div className="text-center text-[9px] text-slate-500 mt-3 pt-2 border-t border-dotted border-slate-300 font-sans">
-              Dicetak otomatis via JacS ERP Cloud • Terintegrasi ke Finance & Accounting
+              Dokumen Z-Report Resmi {businessProfile?.name || 'Toko Aktif'} • Terintegrasi ke Finance &amp; Accounting
             </div>
           </div>
         </div>

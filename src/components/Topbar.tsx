@@ -65,17 +65,19 @@ export const Topbar: React.FC<TopbarProps> = ({
         String(user.division || '').toUpperCase().includes('EXEC'))
   );
 
-  const rawStoreName = (
+  const rawStoreName = String(
     businessProfile?.name ||
     businessProfile?.businessName ||
     businessProfile?.companyName ||
-    'Jacs Enterprise'
+    'PT Mitra Niaga Utama'
   ).trim();
   const activeStoreName =
     !rawStoreName ||
     /grosir\s*&\s*distributor\s*demo/i.test(rawStoreName) ||
-    /^jacs\s+.*\s+demo$/i.test(rawStoreName)
-      ? 'Jacs Enterprise'
+    /^jacs\s+.*\s+demo$/i.test(rawStoreName) ||
+    /^jacs\s+enterprise$/i.test(rawStoreName) ||
+    /indonesia\s+midi/i.test(rawStoreName)
+      ? 'PT Mitra Niaga Utama'
       : rawStoreName;
 
   const divisionShortName =
@@ -95,7 +97,7 @@ export const Topbar: React.FC<TopbarProps> = ({
       ? 'POS'
       : user?.division || 'POS';
 
-  const activePosStationNum = (
+  const activePosStationNum = String(
     user?.assignedTerminalId ||
     boundStation?.stationCode ||
     activeTerminal?.stationCode ||
@@ -109,7 +111,7 @@ export const Topbar: React.FC<TopbarProps> = ({
     activeNav === 'pos'
       ? `Kasir ${activePosStationNum} (POS)`
       : activeNav === 'admin' || isSuperAdminSession
-      ? 'SuperAdmin (Jacs Enterprise)'
+      ? `SuperAdmin (${activeStoreName})`
       : activeNav === 'executive'
       ? 'Executive Manager (Executive)'
       : activeNav === 'finance'
@@ -203,20 +205,26 @@ export const Topbar: React.FC<TopbarProps> = ({
             title={`${activeStoreName} • ${isSuperAdminSession ? divisionProfileLabel : divisionBadgeText}`}
           >
             <div
-              className={`w-8 h-8 flex items-center justify-center font-mono font-normal text-xs transition-transform group-hover:scale-105 shrink-0 ${
+              className={`w-8 h-8 flex items-center justify-center font-mono font-normal text-xs transition-transform group-hover:scale-105 shrink-0 overflow-hidden ${
                 isLight
                   ? 'bg-transparent border-0 shadow-none rounded-none p-0 text-cyan-700'
                   : 'rounded-xl bg-black text-cyan-400 border border-cyan-500/50 shadow-[0_0_12px_rgba(6,182,212,0.35)]'
               }`}
             >
-              <img
-                src={businessProfile?.logoUrl || '/logo-jacs-enterprise.png'}
-                alt="JacS Enterprise Logo"
-                className="w-7 h-7 object-contain"
-                onError={(e) => {
-                  (e.currentTarget as HTMLElement).style.display = 'none';
-                }}
-              />
+              {businessProfile?.logoUrl && !businessProfile.logoUrl.includes('logo-jacs-enterprise') ? (
+                <img
+                  src={businessProfile.logoUrl}
+                  alt={activeStoreName}
+                  className="w-7 h-7 object-contain rounded"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLElement).style.display = 'none';
+                  }}
+                />
+              ) : (
+                <span className="font-black text-xs tracking-wider uppercase">
+                  {activeStoreName.slice(0, 2).toUpperCase()}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-3 min-w-0">
@@ -324,7 +332,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             )}
             <div className="flex flex-col text-left leading-tight hidden md:flex font-mono">
               <span className="text-xs font-bold max-w-[140px] truncate">
-                {isSuperAdminSession ? 'SuperAdmin (Jacs Enterprise)' : (activeEmployeeRecord?.name || user?.name || divisionProfileLabel)}
+                {isSuperAdminSession ? `SuperAdmin (${activeStoreName})` : (activeEmployeeRecord?.name || user?.name || divisionProfileLabel)}
               </span>
               <span className="text-[10px] text-cyan-500 font-medium">
                 {isSuperAdminSession ? 'System Access' : (activeEmployeeRecord?.role || user?.role || contextualProfile?.position || 'User')}

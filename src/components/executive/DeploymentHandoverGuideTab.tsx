@@ -41,7 +41,7 @@ export const DeploymentHandoverGuideTab: React.FC<DeploymentHandoverGuideTabProp
   const storeName = (
     businessProfile?.name ||
     businessProfile?.businessName ||
-    'KHANSA SWALAYAN'
+    'PT Mitra Niaga Utama'
   ).trim();
 
   const toggleCheck = (id: number) => {
@@ -49,9 +49,8 @@ export const DeploymentHandoverGuideTab: React.FC<DeploymentHandoverGuideTabProp
   };
 
   const fullNarrativeText = `
-BUKU PANDUAN DEPLOYMENT & SERAH TERIMA (HANDOVER) — JACS RETAILOS ERP ENTERPRISE
+BUKU PANDUAN DEPLOYMENT & SERAH TERIMA (HANDOVER) — ${storeName.toUpperCase()}
 Toko / Cabang: ${storeName}
-Pengembang: Jacs Enterprise
 
 BAGIAN A — MODE 1: CLOUD PRODUCTION (VERCEL + SUPABASE POSTGRESQL)
 1. Buka URL produksi aplikasi di browser Google Chrome atau Microsoft Edge pada PC/Laptop kasir atau server toko.
@@ -101,7 +100,7 @@ BAGIAN D — CHECKLIST SERAH TERIMA (HANDOVER SIGN-OFF)
         <!DOCTYPE html>
         <html>
         <head>
-          <title>Dokumen Handover Serah Terima - JacS RetailOS ERP</title>
+          <title>Dokumen Handover Serah Terima - ${storeName}</title>
           <style>
             body { font-family: Arial, sans-serif; padding: 20px; color: #0f172a; background: #ffffff; }
             .kop { border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; }
@@ -116,12 +115,12 @@ BAGIAN D — CHECKLIST SERAH TERIMA (HANDOVER SIGN-OFF)
         <body>
           <div class="kop">
             <div>
-              <h1>JACS RETAILOS ERP ENTERPRISE</h1>
+              <h1>${storeName.toUpperCase()}</h1>
               <p>Dokumen Resmi Serah Terima Sistem &amp; Panduan Deployment (${storeName})</p>
             </div>
             <div style="text-align: right; font-size: 10px; color: #475569;">
               Tanggal: ${new Date().toLocaleDateString('id-ID')}<br/>
-              Pengembang Tunggal: Jacs Enterprise
+              Entitas Aktif: ${storeName}
             </div>
           </div>
           <div>${contentHtml}</div>
@@ -434,12 +433,12 @@ BAGIAN D — CHECKLIST SERAH TERIMA (HANDOVER SIGN-OFF)
                 {/* Kop Surat Resmi */}
                 <div className="border-b-2 border-slate-900 pb-4 flex items-center justify-between">
                   <div>
-                    <h2 className="text-lg font-black uppercase text-slate-900">JACS RETAILOS ERP ENTERPRISE</h2>
+                    <h2 className="text-lg font-black uppercase text-slate-900">{storeName}</h2>
                     <p className="text-xs text-slate-600">Dokumen Resmi Serah Terima Sistem &amp; Panduan Deployment ({storeName})</p>
                   </div>
                   <div className="text-right text-[11px] text-slate-600 font-mono">
                     Tanggal: {new Date().toLocaleDateString('id-ID')}<br/>
-                    Pengembang Tunggal: Jacs Enterprise
+                    Entitas Aktif: {storeName}
                   </div>
                 </div>
 

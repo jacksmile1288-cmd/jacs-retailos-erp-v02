@@ -11,8 +11,12 @@ export interface AuditProviderProps {
 export const AuditProvider: React.FC<AuditProviderProps> = ({ children }) => {
   const [logs, setLogs] = useState<AuditLogEntry[]>(() => {
     try {
+      if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
+        return [];
+      }
       const saved = localStorage.getItem(AUDIT_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : [];
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
     } catch (err) {
       console.error('[AuditEngine] Gagal memuat buffer audit lokal:', err);
       return [];
@@ -21,14 +25,17 @@ export const AuditProvider: React.FC<AuditProviderProps> = ({ children }) => {
 
   // Append-only persistence ke storage browser
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
     try {
       localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(logs));
     } catch (err) {
       console.warn('[AuditEngine] Kuota storage lokal penuh, memangkas entri tertua:', err);
-      if (logs.length > 200) {
-        const trimmed = logs.slice(-500);
-        localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(trimmed));
-      }
+      try {
+        if (logs.length > 200) {
+          const trimmed = logs.slice(-500);
+          localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(trimmed));
+        }
+      } catch {}
     }
   }, [logs]);
 
@@ -60,7 +67,11 @@ export const AuditProvider: React.FC<AuditProviderProps> = ({ children }) => {
 
   const clearAuditBuffer = useCallback(() => {
     setLogs([]);
-    localStorage.removeItem(AUDIT_STORAGE_KEY);
+    try {
+      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+        localStorage.removeItem(AUDIT_STORAGE_KEY);
+      }
+    } catch {}
   }, []);
 
   const exportAuditLogsJSON = useCallback(() => {

@@ -32,6 +32,7 @@ import {
   Tag,
   Building2,
   ShieldAlert,
+  Lock,
 } from 'lucide-react';
 import { estimateFleetDeliveryExpense } from '../../utils/buildingTierPricing';
 import { calculateFashionFinanceSummary } from '../../utils/fashionAnalytics';
@@ -46,6 +47,7 @@ import {
   ACCESS_DENIED_HEADLINE,
   RBAC_ROLE_META,
   canAccessModule,
+  isOwnerReadOnlyOperational,
   resolveRbacRole,
 } from '../../utils/rbacPermissions';
 import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
@@ -78,6 +80,7 @@ export const FinanceModule: React.FC = () => {
     activeSector,
     laundryOrders,
     isLedgerReset,
+    showToast,
   } = useApp();
 
   const { recordAudit } = useAudit();
@@ -115,6 +118,8 @@ export const FinanceModule: React.FC = () => {
   };
 
   const effectiveUser = currentUser || activeUser;
+  const activeRbacRole = resolveRbacRole(effectiveUser, isSuperAdminAuthenticated);
+  const isOwnerReadOnly = isOwnerReadOnlyOperational(activeRbacRole);
 
   const t = {
     header: isEn ? 'FINANCIAL CENTER & GENERAL LEDGER' : 'PUSAT KEUANGAN & BUKU BESAR',
@@ -599,7 +604,6 @@ export const FinanceModule: React.FC = () => {
     }, 150);
   };
 
-  const activeRbacRole = resolveRbacRole(effectiveUser, isSuperAdminAuthenticated);
   if (!canAccessModule(activeRbacRole, 'finance')) {
     const meta = RBAC_ROLE_META[activeRbacRole];
     return (
@@ -710,18 +714,38 @@ export const FinanceModule: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {isOwnerReadOnly && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-500 text-xs font-bold">
+                <Lock className="w-3.5 h-3.5" />
+                <span>Audit Read-Only (OWNER)</span>
+              </span>
+            )}
             <button
               type="button"
-              onClick={() => setShowCashEntryModal(true)}
-              className="px-3.5 py-2 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 rounded-xl text-sm font-medium hover:bg-emerald-100 dark:hover:bg-emerald-900/55 transition-all duration-150 cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-[0.99]"
+              disabled={isOwnerReadOnly}
+              onClick={() => {
+                if (isOwnerReadOnly) {
+                  showToast('Mode Audit Read-Only (OWNER): Pencatatan kas masuk/keluar hanya untuk Finance / Manager.', 'warning');
+                  return;
+                }
+                setShowCashEntryModal(true);
+              }}
+              className="px-3.5 py-2 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 rounded-xl text-sm font-medium hover:bg-emerald-100 dark:hover:bg-emerald-900/55 transition-all duration-150 cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-[0.99] disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Wallet className="w-4 h-4" />
               {t.btnCash}
             </button>
             <button
               type="button"
-              onClick={() => setShowJournalModal(true)}
-              className="px-3.5 py-2 border border-cyan-500/40 text-cyan-700 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-950/40 rounded-xl text-sm font-medium hover:bg-cyan-100 dark:hover:bg-cyan-900/55 transition-all duration-150 cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-[0.99]"
+              disabled={isOwnerReadOnly}
+              onClick={() => {
+                if (isOwnerReadOnly) {
+                  showToast('Mode Audit Read-Only (OWNER): Pembuatan jurnal koreksi hanya untuk Finance / Manager.', 'warning');
+                  return;
+                }
+                setShowJournalModal(true);
+              }}
+              className="px-3.5 py-2 border border-cyan-500/40 text-cyan-700 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-950/40 rounded-xl text-sm font-medium hover:bg-cyan-100 dark:hover:bg-cyan-900/55 transition-all duration-150 cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-[0.99] disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <CreditCard className="w-4 h-4" />
               {t.btnJournal}
@@ -1270,6 +1294,11 @@ export const FinanceModule: React.FC = () => {
           isLight={isLight}
           initialData={journalVoucherInitialData}
           onSave={(data) => {
+            if (isOwnerReadOnly) {
+              showToast('Mode Audit Read-Only (OWNER): Posting jurnal umum diblokir.', 'warning');
+              setShowJournalModal(false);
+              return;
+            }
             const totalDebit = data.lines.reduce((acc: number, l: any) => acc + (Number(l.debit) || 0), 0);
             const totalCredit = data.lines.reduce((acc: number, l: any) => acc + (Number(l.credit) || 0), 0);
 

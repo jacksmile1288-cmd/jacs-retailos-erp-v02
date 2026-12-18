@@ -33,9 +33,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
     isSidebarCollapsed,
     toggleSidebar,
     contextualProfile,
+    businessProfile,
     logout,
     t,
   } = useApp();
+
+  const rawSidebarStore = String(
+    businessProfile?.name || businessProfile?.businessName || 'PT Mitra Niaga Utama'
+  ).trim();
+  const activeSidebarStoreName =
+    !rawSidebarStore || /indonesia\s+midi/i.test(rawSidebarStore)
+      ? 'PT Mitra Niaga Utama'
+      : rawSidebarStore;
 
   const role = contextualProfile?.exactRole || 'staff';
 
@@ -102,8 +111,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="p-4 border-b border-slate-800/80 flex items-center justify-between">
         {!isSidebarCollapsed && (
           <div className="overflow-hidden">
-            <h1 className="font-['Plus_Jakarta_Sans'] text-sm font-normal text-cyan-400 tracking-wider truncate">
-              JacS Enterprise
+            <h1 className="font-['Plus_Jakarta_Sans'] text-sm font-bold text-cyan-400 tracking-wider truncate">
+              {activeSidebarStoreName}
             </h1>
             <p className="text-[11px] text-slate-400 truncate mt-0.5">
               {contextualProfile.position}

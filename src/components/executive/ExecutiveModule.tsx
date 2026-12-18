@@ -162,6 +162,17 @@ export const ExecutiveModule: React.FC = () => {
     String(effectiveUser?.role || '').toUpperCase().includes('SUPER') ||
     String(effectiveUser?.division || '').toUpperCase().includes('SUPER');
 
+  const canManageOtherUserPinsExec = (() => {
+    const r = String(effectiveUser?.role || '').toUpperCase();
+    const d = String(effectiveUser?.division || '').toUpperCase();
+    return (
+      isSuperAdminAccountExec(effectiveUser) ||
+      r.includes('OWNER') ||
+      r.includes('SUPER') ||
+      d === 'SUPER_ADMIN'
+    );
+  })();
+
   const isActiveStaffWithinCashierQuotaExec = (u?: any): boolean => {
     if (!u) return false;
     const roleStr = String(u.role || '').toLowerCase();
@@ -5536,7 +5547,7 @@ export const ExecutiveModule: React.FC = () => {
                   </span>
                 </div>
                 <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                  Kewenangan Executive Manager (<strong>Jacs Enterprise</strong>): Dapat mengatur atau mengganti PIN/sandi <strong>satu per satu</strong> bagi staf operasional di bawahnya dalam kuota aktif (<span className="font-mono">Kasir 01 s/d Kasir {String(activeCashierQuota || 2).padStart(2, '0')}</span>, Admin Gudang, Finance, Purchasing, HR). Akun <strong>Master SuperAdmin</strong> terkunci permanen dan fitur <em>Reset Total Semua Sandi Operasional</em> hanya tersedia pada otoritas SuperAdmin.
+                  Kewenangan Executive Manager (<strong>{businessProfile?.name || 'Entitas Aktif'}</strong>): Dapat mengatur atau mengganti PIN/sandi <strong>satu per satu</strong> bagi staf operasional di bawahnya dalam kuota aktif (<span className="font-mono">Kasir 01 s/d Kasir {String(activeCashierQuota || 2).padStart(2, '0')}</span>, Admin Gudang, Finance, Purchasing, HR). Akun <strong>Master SuperAdmin</strong> terkunci permanen dan fitur <em>Reset Total Semua Sandi Operasional</em> hanya tersedia pada otoritas SuperAdmin.
                 </p>
               </div>
 
@@ -5568,7 +5579,7 @@ export const ExecutiveModule: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-[11px] opacity-90">
-                    Penambahan loket kasir &amp; aktivasi sinkronisasi hanya diproses oleh SuperAdmin - Jacs Enterprise
+                    Penambahan loket kasir &amp; aktivasi sinkronisasi hanya diproses oleh Otoritas SuperAdmin Entitas
                   </p>
                 </div>
               </div>
@@ -5658,10 +5669,19 @@ export const ExecutiveModule: React.FC = () => {
                               <Lock className="w-3 h-3" />
                               <span>TERKUNCI PERMANEN (MASTER SUPERADMIN)</span>
                             </button>
+                          ) : !canManageOtherUserPinsExec ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-mono border border-amber-500/30 bg-amber-500/10 text-amber-400">
+                              <Lock className="w-3 h-3" />
+                              <span>Khusus Owner</span>
+                            </span>
                           ) : (
                             <button
                               type="button"
                               onClick={() => {
+                                if (!canManageOtherUserPinsExec) {
+                                  if (showToast) showToast('Akses ditolak: Manajemen PIN user/role hanya untuk otoritas OWNER.', 'error');
+                                  return;
+                                }
                                 const nextPin = (execStaffPinInputs[u.user_id] || '').trim();
                                 if (!nextPin) {
                                   if (showToast) showToast('Masukkan PIN/Sandi baru untuk staf operasional terlebih dahulu!', 'warning');
@@ -5672,18 +5692,18 @@ export const ExecutiveModule: React.FC = () => {
                                 }
                                 recordAudit({
                                   traceId: `EXEC-PIN-UPDATE-${u.user_id}-${Date.now()}`,
-                                  userId: effectiveUser?.id || 'USR-002',
-                                  userName: effectiveUser?.name || 'Executive Manager',
-                                  userRole: 'Executive Manager',
+                                  userId: effectiveUser?.id || 'USR-001',
+                                  userName: effectiveUser?.name || 'Owner',
+                                  userRole: 'Owner',
                                   module: 'AUTH',
                                   action: 'AUTH_OVERRIDE_PIN',
                                   severity: 'WARN',
                                   entityId: u.user_id,
-                                  payloadAfter: { targetUser: u.name, updatedByAuthority: 'EXECUTIVE_MANAGER' },
+                                  payloadAfter: { targetUser: u.name, updatedByAuthority: 'OWNER' },
                                 });
                                 setExecStaffPinInputs((prev) => ({ ...prev, [u.user_id]: '' }));
                                 if (showToast) {
-                                  showToast(`PIN operasional untuk ${u.name} (${u.role}) berhasil diperbarui oleh Executive Manager!`, 'success');
+                                  showToast(`PIN operasional untuk ${u.name} (${u.role}) berhasil diperbarui oleh Owner!`, 'success');
                                 }
                               }}
                               className="px-3 py-1 rounded-lg text-xs font-medium bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer transition active:scale-95"

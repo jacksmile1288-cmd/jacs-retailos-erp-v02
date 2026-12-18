@@ -95,7 +95,15 @@ export const SecurityModule: React.FC = () => {
 
   // --- NEW STATES FOR API KEY & MAINTENANCE ENGINE ---
   const [apiKey, setApiKey] = useState<string>(() => {
-    return localStorage.getItem('jacs_superadmin_api_key') || 'clv_live_wrhnkUi6OMSHOVXlwt9Z1Obs7F3k9wu5A8E7qzt7XF7';
+    try {
+      return (
+        (typeof localStorage !== 'undefined'
+          ? localStorage.getItem('jacs_superadmin_api_key')
+          : null) || 'clv_live_wrhnkUi6OMSHOVXlwt9Z1Obs7F3k9wu5A8E7qzt7XF7'
+      );
+    } catch {
+      return 'clv_live_wrhnkUi6OMSHOVXlwt9Z1Obs7F3k9wu5A8E7qzt7XF7';
+    }
   });
   const [showApiKey, setShowApiKey] = useState<boolean>(false);
   const [terminalLogs, setTerminalLogs] = useState<string[]>([

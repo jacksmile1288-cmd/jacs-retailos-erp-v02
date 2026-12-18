@@ -26,6 +26,7 @@ export interface User {
   status: 'Active' | 'Inactive';
   pin: string;
   assignedTerminalId?: string; // Terminal yang dikunci tetap untuk akun kasir ini
+  b2bDivision?: string; // Pengikatan divisi Pure B2B untuk non-Manager
   avatar?: string | null;
   avatarUrl?: string | null;
 }
@@ -1708,6 +1709,11 @@ export interface BusinessEntityProfile {
   website?: string;
   headerNote?: string;
   footerNote?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankAccountHolder?: string;
+  directorName?: string;
+  stampLabel?: string;
   // Pengaturan Default Printer Struk Thermal POS (Tersimpan di localStorage & Snapshot Cloud)
   thermalPaperWidth?: ThermalPaperWidth;
   autoPrintReceiptAfterSale?: boolean;

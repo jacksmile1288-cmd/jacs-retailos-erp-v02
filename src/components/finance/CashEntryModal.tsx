@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, ArrowUpRight, ArrowDownRight, Wallet, Save } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { isOwnerReadOnlyOperational, resolveRbacRole } from '../../utils/rbacPermissions';
 
 interface CashEntryModalProps {
   isOpen: boolean;
@@ -8,7 +9,10 @@ interface CashEntryModalProps {
 }
 
 export const CashEntryModal: React.FC<CashEntryModalProps> = ({ isOpen, onClose }) => {
-  const { addFinanceEntry, language, theme } = useApp();
+  const { addFinanceEntry, language, theme, currentUser, activeUser, isSuperAdminAuthenticated, showToast } = useApp();
+  const isOwnerReadOnly = isOwnerReadOnlyOperational(
+    resolveRbacRole(currentUser || activeUser, isSuperAdminAuthenticated)
+  );
   const isEn = language === 'en';
   const isLight = theme === 'light';
 
@@ -52,6 +56,11 @@ export const CashEntryModal: React.FC<CashEntryModalProps> = ({ isOpen, onClose 
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isOwnerReadOnly) {
+      showToast('Mode Audit Read-Only (OWNER): Tidak diizinkan menyimpan transaksi kas.', 'warning');
+      onClose();
+      return;
+    }
     if (formData.amount <= 0) return;
 
     const refPrefix = formData.type === 'INCOME' ? 'CSH-IN' : 'CSH-OUT';

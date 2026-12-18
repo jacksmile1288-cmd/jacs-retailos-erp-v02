@@ -997,31 +997,54 @@ export const LEGACY_BUSINESS_PROFILE_KEYS = [
 export const normalizeBusinessProfileDomain = <T extends BusinessEntityProfile>(
   profile: T
 ): T => {
-  const domainConfig = getEffectiveBusinessDomainConfig(profile);
+  const safeProfile = (profile && typeof profile === 'object' ? profile : {}) as T;
+  const domainConfig = getEffectiveBusinessDomainConfig(safeProfile);
   const def = getBusinessModelDefinition(domainConfig.primaryBusinessModel);
   const canonicalSector = resolveCanonicalSector(domainConfig);
-  const rawName = String(
-    profile.name || profile.businessName || (profile as any).companyName || 'Jacs Enterprise'
-  ).trim();
+  const rawNameCandidate =
+    typeof safeProfile.name === 'string' && safeProfile.name.trim()
+      ? safeProfile.name
+      : typeof safeProfile.businessName === 'string' && safeProfile.businessName.trim()
+      ? safeProfile.businessName
+      : typeof (safeProfile as any).companyName === 'string' && (safeProfile as any).companyName.trim()
+      ? (safeProfile as any).companyName
+      : 'PT Mitra Niaga Utama';
+  const rawName = String(rawNameCandidate).trim();
   const isLegacyDemo =
     /grosir\s*&\s*distributor\s*demo/i.test(rawName) ||
     /^jacs\s+.*\s+demo$/i.test(rawName) ||
+    /^jacs\s+enterprise$/i.test(rawName) ||
+    /^pt\s+jacs\s+enterprise(\s+distribusi)?$/i.test(rawName) ||
+    /indonesia\s+midi/i.test(rawName) ||
     /demo\s+sandbox/i.test(rawName);
-  const effectiveName = isLegacyDemo || !rawName ? 'Jacs Enterprise' : rawName;
+  const effectiveName = isLegacyDemo || !rawName ? 'PT Mitra Niaga Utama' : rawName;
   const sanitizeNote = (val?: string) =>
     typeof val === 'string'
       ? val
-          .replace(/JacS\s+Grosir\s*&\s*Distributor\s+Demo/gi, 'Jacs Enterprise')
-          .replace(/JacS\s+[A-Za-z& ]+\s+Demo/gi, 'Jacs Enterprise')
+          .replace(/JacS\s+Grosir\s*&\s*Distributor\s+Demo/gi, effectiveName)
+          .replace(/JacS\s+[A-Za-z& ]+\s+Demo/gi, effectiveName)
+          .replace(/Jacs\s+Enterprise\s*[•|-]\s*JacS\s+RetailOS\s+ERP\s+Enterprise\s+V2/gi, 'Mitra Retail & Distribusi Terpercaya')
+          .replace(/INDONESIA\s+MIDI/gi, effectiveName)
+          .replace(/bersama\s+Jacs\s+Enterprise/gi, `bersama ${effectiveName}`)
+          .replace(/PT\s+Jacs\s+Enterprise(\s+Distribusi)?/gi, effectiveName)
+          .replace(/Jacs\s+Enterprise/gi, effectiveName)
       : val;
+  const rawEmail = typeof safeProfile.email === 'string' && /jacs-retailos|indonesiamidi/i.test(safeProfile.email)
+    ? 'finance@mitraniaga.co.id'
+    : safeProfile.email;
+  const rawLogo = typeof safeProfile.logoUrl === 'string' && safeProfile.logoUrl.includes('logo-jacs-enterprise.png')
+    ? ''
+    : safeProfile.logoUrl;
   const effectiveStations = domainConfig.activeStationCount ?? 2;
   return {
-    ...profile,
+    ...safeProfile,
     name: effectiveName,
     businessName: effectiveName,
-    ...((profile as any).companyName !== undefined ? { companyName: effectiveName } : {}),
-    ...(profile.headerNote !== undefined ? { headerNote: sanitizeNote(profile.headerNote) } : {}),
-    ...(profile.footerNote !== undefined ? { footerNote: sanitizeNote(profile.footerNote) } : {}),
+    ...((safeProfile as any).companyName !== undefined ? { companyName: effectiveName } : {}),
+    ...(safeProfile.email !== undefined ? { email: rawEmail } : {}),
+    ...(safeProfile.logoUrl !== undefined ? { logoUrl: rawLogo } : {}),
+    ...(safeProfile.headerNote !== undefined ? { headerNote: sanitizeNote(safeProfile.headerNote) } : {}),
+    ...(safeProfile.footerNote !== undefined ? { footerNote: sanitizeNote(safeProfile.footerNote) } : {}),
     category: def.categoryValue,
     businessType: def.id,
     activeSector: canonicalSector,
@@ -1117,6 +1140,7 @@ export const loadActiveBusinessProfileFromStorage = <T extends BusinessEntityPro
     Boolean(
       obj &&
         typeof obj === 'object' &&
+        !Array.isArray(obj) &&
         (obj.domainConfig?.primaryBusinessModel ||
           obj.businessType ||
           obj.sector ||

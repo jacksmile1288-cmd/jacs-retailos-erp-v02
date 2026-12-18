@@ -70,19 +70,19 @@ export const OPERATIONAL_SOP_ENTRIES: OperationalSopEntry[] = [
     modules: ['SuperAdminModule.tsx'],
     steps: [
       'Buka Konsol SuperAdmin → tab Legalitas Usaha & Kop Struk POS, pastikan identitas pengembang tunggal tercatat sebagai Jacs Enterprise.',
-      'Lengkapi data profil toko: Nama Toko (contoh: INDONESIA MIDI), alamat lengkap, nomor telepon/WhatsApp toko, dan NPWP (opsional jika toko PKP).',
+      'Lengkapi data profil toko: Nama Toko/Entitas (contoh: PT Mitra Niaga Utama), alamat lengkap, nomor telepon/WhatsApp toko, dan NPWP (opsional jika PKP).',
       'Pilih ukuran kertas printer kasir default (58mm untuk 32 kar/baris atau 80mm untuk 48 kar/baris) dan atur toggle Auto-Print sesuai kebutuhan kasir.',
       'Atur toggle "Tampilkan Tombol Struk WA Otomatis di Layar Sukses POS" serta isi kolom "Nomor WhatsApp Owner (Penerima Z-Report)" dengan format 08xx atau 628xx.',
       'Periksa akurasi tata letak pada panel Live Preview Kop Struk POS, lalu klik "Simpan & Terapkan Profil Entitas Bisnis" agar tersimpan ke localStorage dan Snapshot Cloud.',
     ],
     checkpoints: [
       'Identitas pengembang tunggal: Jacs Enterprise',
-      'Profil toko (INDONESIA MIDI, alamat, kontak, NPWP) tampil akurat di Live Preview Kop Struk POS',
+      'Profil toko/entitas aktif (alamat, kontak, NPWP) tampil akurat di Live Preview Kop Struk POS',
       'Ukuran kertas 58mm/80mm, toggle Auto-Print, toggle Struk WA Otomatis, dan Nomor WA Owner tersimpan permanen',
     ],
     keywords: [
       'Jacs Enterprise',
-      'INDONESIA MIDI',
+      'PT Mitra Niaga Utama',
       'legalitas usaha',
       'kop struk',
       'live preview',

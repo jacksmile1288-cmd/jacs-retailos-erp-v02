@@ -321,7 +321,7 @@ export const InternalTeamChatModule: React.FC<InternalTeamChatModuleProps> = ({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const storeName = businessProfile?.companyName || businessProfile?.name || 'INDONESIA MIDI';
+  const storeName = businessProfile?.companyName || businessProfile?.name || 'PT Mitra Niaga Utama';
 
   const currentActorKey = useMemo(() => {
     if (currentUser?.id) return `user:${currentUser.id}`;

@@ -23,6 +23,7 @@ import {
   Layers,
   QrCode,
 } from 'lucide-react';
+import { isOwnerReadOnlyOperational, resolveRbacRole } from '../../utils/rbacPermissions';
 
 interface AccountsPayableTabProps {
   isLight?: boolean;
@@ -38,7 +39,15 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({ isLight 
     applySupplierRebateToAP,
     businessDomainConfig,
     isLedgerReset,
+    currentUser,
+    activeUser,
+    isSuperAdminAuthenticated,
+    showToast,
   } = useApp();
+
+  const isOwnerReadOnly = isOwnerReadOnlyOperational(
+    resolveRbacRole(currentUser || activeUser, isSuperAdminAuthenticated)
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'UNPAID' | 'ALL' | 'PAID'>('UNPAID');
@@ -142,6 +151,10 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({ isLight 
   }, [allVirtualInvoices, statusFilter, searchQuery, isUnpaid]);
 
   const handleOpenPayModal = (inv: InvoiceDue) => {
+    if (isOwnerReadOnly) {
+      showToast('Mode Audit Read-Only (OWNER): Pelunasan AP hanya dapat dilakukan oleh Finance / Manager.', 'warning');
+      return;
+    }
     const defaultSource = (selectedPaymentSourceMap[inv.id] as any) || 'Bank Operasional';
     setModalPaymentSource(
       defaultSource === 'Kas Kasir' || defaultSource === 'Bank QRIS' ? defaultSource : 'Bank Operasional'
@@ -153,6 +166,10 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({ isLight 
 
   const handleExecutePayment = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (isOwnerReadOnly) {
+      showToast('Mode Audit Read-Only (OWNER): Pembayaran hutang vendor diblokir.', 'warning');
+      return;
+    }
     if (!activeInvoiceToPay || isProcessing || currentPayAmount <= 0) return;
 
     setIsProcessing(true);
@@ -165,6 +182,10 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({ isLight 
   };
 
   const handleDirectPay = (inv: InvoiceDue, source: 'Kas Kasir' | 'Bank Operasional' | 'Bank QRIS') => {
+    if (isOwnerReadOnly) {
+      showToast('Mode Audit Read-Only (OWNER): Pembayaran hutang vendor diblokir.', 'warning');
+      return;
+    }
     payVendorInvoice(inv.id, inv.amount, source);
   };
 
@@ -192,6 +213,10 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({ isLight 
   );
 
   const handleApplyRebateOffsetInModal = () => {
+    if (isOwnerReadOnly) {
+      showToast('Mode Audit Read-Only (OWNER): Offset rebate AP diblokir.', 'warning');
+      return;
+    }
     if (!activeInvoiceToPay || activeModalRebates.length === 0) return;
     const res = applySupplierRebateToAP(
       activeModalRebates.map((c) => c.id),
@@ -573,12 +598,13 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({ isLight 
                             <button
                               type="button"
                               id={`btn-pay-vendor-invoice-${inv.id}`}
+                              disabled={isOwnerReadOnly}
                               onClick={() => handleOpenPayModal(inv)}
-                              className="px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs leading-5 font-medium flex items-center gap-1.5 transition shadow-[0_0_12px_rgba(16,185,129,0.35)] cursor-pointer active:scale-[0.99]"
-                              title="Bayar hutang / cicilan ke vendor & catat jurnal pelunasan AP"
+                              className="px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs leading-5 font-medium flex items-center gap-1.5 transition shadow-[0_0_12px_rgba(16,185,129,0.35)] cursor-pointer active:scale-[0.99] disabled:opacity-40 disabled:cursor-not-allowed"
+                              title={isOwnerReadOnly ? 'Mode Audit Read-Only (OWNER)' : 'Bayar hutang / cicilan ke vendor & catat jurnal pelunasan AP'}
                             >
                               <CreditCard className="w-3.5 h-3.5" />
-                              <span>Bayar Hutang / Cicilan</span>
+                              <span>{isOwnerReadOnly ? 'Read-Only' : 'Bayar Hutang / Cicilan'}</span>
                             </button>
                           </div>
                         ) : (

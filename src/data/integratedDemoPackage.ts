@@ -457,7 +457,7 @@ export const generateIntegratedDemoForBusiness = (
 ): IntegratedDemoPackageResult => {
   const now = params.now ? new Date(params.now.getTime()) : new Date();
   const bKey = String(businessType || params.activeSector || 'RETAIL').toUpperCase();
-  const activeBiz = params.businessName || 'INDONESIA MIDI';
+  const activeBiz = params.businessName || 'PT Mitra Niaga Utama';
 
   const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const yesterdayDate = addDays(todayDate, -1);

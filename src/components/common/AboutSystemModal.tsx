@@ -118,14 +118,14 @@ export const AboutSystemModal: React.FC<AboutSystemModalProps> = ({
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
                   v4.2 ENTERPRISE
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-purple-500/15 border border-purple-500/30 text-purple-300">
-                  KHANSA SWALAYAN
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-blue-500/15 border border-blue-500/30 text-blue-300">
+                  Jacs Enterprise
                 </span>
               </div>
               <h2 className="text-lg sm:text-2xl font-black tracking-tight leading-tight">
                 <span className="text-[#0052FF] dark:text-[#38BDF8]">Jac</span>
                 <span className="text-[#FF7A00]">S</span>{' '}
-                <span>RetailOS ERP Enterprise</span>
+                <span>ERP Enterprise V2</span>
               </h2>
             </div>
           </div>
@@ -157,11 +157,11 @@ export const AboutSystemModal: React.FC<AboutSystemModalProps> = ({
             <div className="flex items-center gap-2">
               <BadgeCheck className="w-5 h-5 text-cyan-400 shrink-0" />
               <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white tracking-tight">
-                JacS RetailOS ERP Enterprise — Sistem Manajemen Ritel Terpadu (Khansa Swalayan)
+                JacS ERP Enterprise V2 — Sistem Manajemen Bisnis &amp; Distribusi Terpadu (Jacs Enterprise)
               </h3>
             </div>
             <p className="text-xs text-slate-600 dark:text-gray-300 leading-relaxed">
-              <strong>JacS RetailOS ERP Enterprise</strong> adalah sistem operasi manajemen ritel terpadu generasi mutakhir yang dikonfigurasikan khusus untuk mendukung ekosistem operasional <strong>Khansa Swalayan</strong>. Sistem ini mengintegrasikan seluruh lini bisnis—mulai dari terminal kasir ritel berkecepatan tinggi, tata kelola stok gudang dan resep (BOM), pengadaan terstandarisasi, rekonsiliasi keuangan akuntansi berbasis <em>3-Way Matching</em>, pengelolaan SDM &amp; jaminan sosial BPJS, hingga telemetri eksekutif analitik dalam satu arsitektur terdesentralisasi yang aman, modular, dan handal.
+              <strong>JacS ERP Enterprise V2</strong> adalah sistem operasi manajemen bisnis &amp; distribusi terpadu yang dikembangkan oleh <strong>Jacs Enterprise</strong>. Sistem ini mengintegrasikan seluruh lini bisnis—mulai dari terminal kasir ritel berkecepatan tinggi, distribusi B2B, tata kelola stok gudang dan resep (BOM), pengadaan terstandarisasi, rekonsiliasi keuangan akuntansi berbasis <em>3-Way Matching</em>, pengelolaan SDM &amp; jaminan sosial BPJS, hingga telemetri eksekutif analitik dalam satu arsitektur yang aman, modular, dan handal.
             </p>
           </div>
 
@@ -385,7 +385,7 @@ export const AboutSystemModal: React.FC<AboutSystemModalProps> = ({
         <div className="p-4 sm:p-6 border-t border-gray-700/20 dark:border-gray-800 flex flex-col sm:flex-row items-center justify-between gap-3 relative z-10 shrink-0 bg-slate-50/50 dark:bg-slate-900/50">
           <div className="flex items-center gap-2 text-[11px] text-gray-400">
             <Award className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>&copy; {new Date().getFullYear()} JacS Studio &amp; Enterprise Solutions. All rights reserved.</span>
+            <span>&copy; {new Date().getFullYear()} Jacs Enterprise. All rights reserved.</span>
           </div>
 
           <div className="flex items-center gap-2.5 w-full sm:w-auto">

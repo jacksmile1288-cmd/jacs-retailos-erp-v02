@@ -101,7 +101,7 @@ export const KotTicketModal: React.FC<KotTicketModalProps> = ({
               )}
             </h3>
             <p className="text-xs text-gray-400 font-normal">
-              Tiket Pesanan Dapur & Barista • JacS Food Engine
+              Tiket Pesanan Dapur &amp; Barista
             </p>
           </div>
         </div>

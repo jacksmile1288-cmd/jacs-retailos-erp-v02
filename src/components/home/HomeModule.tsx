@@ -69,7 +69,7 @@ const ROLE_MODULES: RoleModuleData[] = [
       {
         step: 4,
         title: 'Audit Keamanan & Hak Akses',
-        desc: 'Mengontrol penerbitan kredensial dan hak wewenang akses akun pengguna di lingkungan JacS ERP.',
+        desc: 'Mengontrol penerbitan kredensial dan hak wewenang akses akun pengguna di lingkungan operasional perusahaan.',
       },
     ],
     dataIntegration: [
@@ -386,20 +386,28 @@ const HomeModule: React.FC<HomeModuleProps> = ({ onLoginSuccess }) => {
         }`}
       >
         <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-          <img
-            src="/logo-jacs-enterprise.png"
-            alt="JacS Enterprise"
-            className="w-8 h-8 object-contain"
-          />
+          {businessProfile?.logoUrl && !String(businessProfile.logoUrl).includes('logo-jacs-enterprise') ? (
+            <img
+              src={businessProfile.logoUrl}
+              alt={String(businessProfile?.name || 'Logo Usaha')}
+              className="w-8 h-8 object-contain rounded"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-lg bg-cyan-600/15 border border-cyan-500/30 text-cyan-600 dark:text-cyan-400 flex items-center justify-center font-mono font-bold text-xs shrink-0">
+              {String(businessProfile?.name || businessProfile?.businessName || 'MN').replace(/INDONESIA\s+MIDI/gi, 'MN').slice(0, 2).toUpperCase()}
+            </div>
+          )}
           <div className="flex flex-col min-w-0">
             <h1
               className={`font-bold text-xs tracking-wide ${
                 isLight ? 'text-slate-900' : 'text-white'
               }`}
             >
-              JacS Enterprise
+              {String(businessProfile?.name || businessProfile?.businessName || 'PT Mitra Niaga Utama').replace(/INDONESIA\s+MIDI/gi, 'PT Mitra Niaga Utama')}
             </h1>
-            <p className="text-[9px] text-slate-600 dark:text-slate-400">Enterprise Software Solution &amp; Technology</p>
+            <p className="text-[9px] text-slate-600 dark:text-slate-400">
+              {businessProfile?.headerNote || businessProfile?.address || 'Sistem Manajemen Operasional & Distribusi Terpadu'}
+            </p>
           </div>
         </div>
       </div>

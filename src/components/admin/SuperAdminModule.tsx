@@ -49,6 +49,7 @@ import {
   RBAC_ROLE_META,
   SupervisorPolicyConfig,
   canEditSuperAdminCloudAndOwnerPin,
+  canManageGovernance,
   loadSupervisorPolicy,
   resolveRbacRole,
   saveSupervisorPolicy,
@@ -534,7 +535,12 @@ export const SuperAdminModule: React.FC = () => {
 
   // Super Admin API Key & Maintenance Engine States
   const [superAdminApiKey, setSuperAdminApiKey] = useState(() => {
-    return localStorage.getItem('jacs_superadmin_api_key') || 'clv_live_wrhnkUi6OMSHOVXlwt9Z1Obs7F3k9wu5A8E7qzt7XF7';
+    try {
+      if (typeof localStorage !== 'undefined') {
+        return localStorage.getItem('jacs_superadmin_api_key') || 'clv_live_wrhnkUi6OMSHOVXlwt9Z1Obs7F3k9wu5A8E7qzt7XF7';
+      }
+    } catch {}
+    return 'clv_live_wrhnkUi6OMSHOVXlwt9Z1Obs7F3k9wu5A8E7qzt7XF7';
   });
   const [showApiKey, setShowApiKey] = useState(false);
   const [syncLogs, setSyncLogs] = useState<string[]>([]);
@@ -542,9 +548,15 @@ export const SuperAdminModule: React.FC = () => {
 
   // Clover POS Live API Integration States
   const [cloverMerchantId, setCloverMerchantId] = useState<string>(() => cloverConfig?.merchantId || '');
-  const [cloverApiToken, setCloverApiToken] = useState<string>(
-    () => cloverConfig?.apiToken || localStorage.getItem('jacs_superadmin_api_key') || ''
-  );
+  const [cloverApiToken, setCloverApiToken] = useState<string>(() => {
+    if (cloverConfig?.apiToken) return cloverConfig.apiToken;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        return localStorage.getItem('jacs_superadmin_api_key') || '';
+      }
+    } catch {}
+    return '';
+  });
   const [cloverEnvironment, setCloverEnvironment] = useState<CloverEnvironment>(
     () => (cloverConfig?.environment === 'SANDBOX' ? 'SANDBOX' : 'PRODUCTION')
   );
@@ -765,6 +777,10 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   const handleSaveCloudConfig = (notify = true) => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Pengaturan konfigurasi Cloud/Env hanya diizinkan untuk otoritas OWNER.', 'error');
+      return dualBackendSync.getConfig();
+    }
     const existingCfg = dualBackendSync.getConfig();
     const newCfg = {
       supabaseUrl: cloudSupabaseUrl.trim() || (notify ? '' : (existingCfg.supabaseUrl || '').trim()),
@@ -796,6 +812,10 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   const handleTestAndSyncNow = async () => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Sinkronisasi & pengaturan Cloud hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     setIsCloudTestingAndSyncing(true);
     setLastCloudSyncResult(null);
     try {
@@ -887,6 +907,10 @@ export const SuperAdminModule: React.FC = () => {
   const [lastPullResult, setLastPullResult] = useState<CloudPullResult | null>(null);
 
   const handlePullCloudSync = async () => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Tarik snapshot Cloud hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     setIsPullingCloudSync(true);
     setLastPullResult(null);
     try {
@@ -987,6 +1011,10 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   const handleExportCloudCredentialsBackup = () => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Ekspor kredensial Cloud hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     if (!isCloudPinUnlocked) {
       setPendingCloudPinAction('EXPORT_CONFIG');
       setShowSopPinGateCard(true);
@@ -1003,6 +1031,10 @@ export const SuperAdminModule: React.FC = () => {
   const handleImportCloudCredentialsBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Impor kredensial Cloud hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     if (!file) return;
 
     const reader = new FileReader();
@@ -1094,6 +1126,10 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   const handleCopyActiveCloudCredentials = () => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Menyalin kredensial Cloud hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     if (!isCloudPinUnlocked) {
       setPendingCloudPinAction('COPY_CREDS');
       setShowSopPinGateCard(true);
@@ -1185,6 +1221,10 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   const handleCopyMagicAutoConnectLink = () => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Pembuatan Magic Link Cloud hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     if (!isCloudPinUnlocked) {
       setPendingCloudPinAction('COPY_MAGIC_LINK');
       setShowSopPinGateCard(true);
@@ -1200,6 +1240,10 @@ export const SuperAdminModule: React.FC = () => {
 
   const handleUnlockCloudPinSession = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Hanya otoritas OWNER yang dapat membuka kunci kredensial Cloud.', 'error');
+      return;
+    }
     if (!verifyOwnerCloudPinInput(cloudPinInput)) {
       setCloudPinError(
         'PIN Owner / SuperAdmin tidak valid! Gunakan PIN akun Owner/SuperAdmin atau PIN Master (default: 1234 / 123456).'
@@ -1263,6 +1307,10 @@ export const SuperAdminModule: React.FC = () => {
   // TOMBOL TEKNIS BACKUP DATA LOKAL (.JSON) & MIGRASI OFFLINE KE ONLINE CLOUD
   // =========================================================================
   const handleDownloadLocalDataBackupJson = () => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Backup & pemulihan data lokal hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     const dateStamp = new Date().toISOString().slice(0, 10);
     const exporterName = effectiveUser?.name || 'Super Admin';
     const localSnapshotPayload = {
@@ -1322,6 +1370,10 @@ export const SuperAdminModule: React.FC = () => {
   const handleRestoreLocalDataBackupJson = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Pemulihan data lokal hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     if (!file) return;
 
     const reader = new FileReader();
@@ -1393,6 +1445,10 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   const handleMigrateOfflineToOnlineCloud = async () => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Migrasi mode Cloud hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     setStorageOperationalMode('ONLINE_CLOUD');
     addSyncLog(
       '🚀 Memulai Migrasi Data Lokal ke Cloud (beralih ke Mode Online Cloud & mengirim snapshot ke Supabase/GAS)...'
@@ -1401,6 +1457,10 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   const handleSyncCloverLive = async () => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Konfigurasi Clover Sync hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     setIsSyncingClover(true);
     setCloverSyncResult(null);
     try {
@@ -1706,6 +1766,10 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   const handleConfirmSnapshotRestore = () => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Restore snapshot hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     if (!pendingSnapshot) return;
     const trimmedPin = restorePin.trim();
     if (
@@ -1833,6 +1897,10 @@ export const SuperAdminModule: React.FC = () => {
   const activeFamilyMeta = BUSINESS_MECHANISM_FAMILIES[activeDomainConfig.mechanismFamily];
 
   const handleSelectPrimaryBusinessModel = (modelId: BusinessModelId) => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Perubahan model bisnis entitas hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     const def = getBusinessModelDefinition(modelId);
     const nextDomainConfig = createBusinessDomainConfig(modelId, {
       isHybridMultiUnit: activeDomainConfig.isHybridMultiUnit,
@@ -1871,6 +1939,10 @@ export const SuperAdminModule: React.FC = () => {
     nextDomainConfig: BusinessDomainConfig,
     extraProfileUpdates?: Partial<BusinessEntityProfile>
   ) => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Perubahan konfigurasi domain entitas hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     const effectiveStations = Math.max(
       1,
       Math.min(
@@ -1973,22 +2045,28 @@ export const SuperAdminModule: React.FC = () => {
   const [isTestingGeminiKey, setIsTestingGeminiKey] = useState(false);
   const [geminiTestResult, setGeminiTestResult] = useState<AiConnectionTestResult | null>(null);
   const [geminiModelSelected, setGeminiModelSelected] = useState(() => {
-    return localStorage.getItem('jacs_gemini_model') || 'gemini-2.5-flash';
+    try {
+      if (typeof localStorage !== 'undefined') {
+        return localStorage.getItem('jacs_gemini_model') || 'gemini-2.5-flash';
+      }
+    } catch {}
+    return 'gemini-2.5-flash';
   });
   const [isAiRunningAudit, setIsAiRunningAudit] = useState(false);
   const [aiAuditReport, setAiAuditReport] = useState<string | null>(null);
   const [aiStockRestockCount, setAiStockRestockCount] = useState<number | null>(null);
 
   useEffect(() => {
-    if (document.activeElement?.id !== 'input-byok-gemini-api-key') {
+    if (typeof document === 'undefined' || document.activeElement?.id !== 'input-byok-gemini-api-key') {
       setApiKeysDraft({ ...apiKeysByProvider });
     }
   }, [apiKeysByProvider]);
 
   useEffect(() => {
     if (
-      document.activeElement?.id !== 'input-byok-gemini-api-key' &&
-      document.activeElement?.id !== 'select-byok-ai-provider'
+      typeof document === 'undefined' ||
+      (document.activeElement?.id !== 'input-byok-gemini-api-key' &&
+        document.activeElement?.id !== 'select-byok-ai-provider')
     ) {
       setAiProviderInput(customAiProvider || 'gemini');
     }
@@ -2210,6 +2288,11 @@ export const SuperAdminModule: React.FC = () => {
 
   const handleRestoreDatabase = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Restore database hanya diizinkan untuk otoritas OWNER.', 'error');
+      e.target.value = '';
+      return;
+    }
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (event) => {
@@ -2574,7 +2657,12 @@ export const SuperAdminModule: React.FC = () => {
   // Handle Security Gate Unlock
   const handleUnlockConsole = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const storedMaster = localStorage.getItem('jacs_super_admin_password');
+    let storedMaster: string | null = null;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        storedMaster = localStorage.getItem('jacs_super_admin_password');
+      }
+    } catch {}
     const isAuthorityHashMatch = await verifySuperAdminAuthorityCode(passwordInput);
     const isMasterMatch =
       isAuthorityHashMatch ||
@@ -2658,6 +2746,10 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   const handleAutoRepair = () => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Auto-repair & reset cache sistem hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     const res = clearAllCacheAndRepair();
     setRepairSummary(
       `Pembersihan & perbaikan selesai: ${res.message} (${products.length} produk SKU terverifikasi, ${terminals.length} terminal disinkronkan).`
@@ -2679,6 +2771,10 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   const handleConfirmResetDemo = () => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Reset data demo sistem hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     setIsResettingDemo(true);
     setTimeout(() => {
       const res = resetDemoSalesAndRestock();
@@ -2690,6 +2786,10 @@ export const SuperAdminModule: React.FC = () => {
 
   const handleCreateTerminal = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Penambahan terminal hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
     if (!newTermName.trim()) return showToast('Nama terminal wajib diisi!');
 
     let neonBorder = 'border-cyan-500';
@@ -2807,6 +2907,46 @@ export const SuperAdminModule: React.FC = () => {
     if (logFilter === 'ALL') return true;
     return (l.level || 'INFO') === logFilter;
   });
+
+  // ==========================================
+  // RENDER 0: GOVERNANCE AUTHORITY GUARD (OWNER ONLY)
+  // ==========================================
+  if (!canManageGovernance(activeAdminRbacRole)) {
+    return (
+      <div className="min-h-[70vh] flex items-center justify-center p-6">
+        <div
+          className={`max-w-lg w-full p-7 rounded-2xl border text-center space-y-4 shadow-xl ${
+            isLight ? 'bg-white border-rose-300 text-slate-900' : 'bg-[#161b22] border-rose-500/40 text-white'
+          }`}
+        >
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/15 border border-rose-500/35 text-rose-500 flex items-center justify-center">
+            <ShieldAlert className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-rose-500/15 text-rose-500 border border-rose-500/30">
+              <Lock className="w-3 h-3" />
+              <span>KHUSUS OTORITAS OWNER • PERAN AKTIF: {activeAdminRbacRole}</span>
+            </div>
+            <h2 className="text-base sm:text-lg font-bold text-rose-500">
+              Akses Ditolak — Konsol Tata Kelola & Konfigurasi Cloud
+            </h2>
+            <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+              Manajemen user/role, reset PIN supervisor, konfigurasi Cloud/Env, dan profil entitas hanya diizinkan untuk akun <strong className="text-amber-500">OWNER</strong>.
+            </p>
+          </div>
+          <div className="flex justify-center pt-1">
+            <button
+              type="button"
+              onClick={() => setActiveNav(RBAC_ROLE_META[activeAdminRbacRole].defaultModule as any)}
+              className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs cursor-pointer"
+            >
+              Kembali ke Modul Saya
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // ==========================================
   // RENDER 1: SECURITY GATE (LOCKED CONSOLE)
@@ -3103,6 +3243,10 @@ export const SuperAdminModule: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <form onSubmit={(e) => {
                 e.preventDefault();
+                if (!canManageGovernance(activeAdminRbacRole)) {
+                  showToast('Akses ditolak: Perubahan profil entitas hanya untuk otoritas OWNER.', 'error');
+                  return;
+                }
                 setIsSavingProfile(true);
                 const clean = (val?: string) => (!val || val.trim() === '') ? '-' : val.trim();
 
@@ -6096,8 +6240,12 @@ export const SuperAdminModule: React.FC = () => {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setCredentialAuthorityOverride('SUPERADMIN')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border cursor-pointer transition ${
+                    disabled={!canEditOwnerSecurityControls}
+                    onClick={() => {
+                      if (!canEditOwnerSecurityControls) return;
+                      setCredentialAuthorityOverride('SUPERADMIN');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed ${
                       activeCredentialAuthorityMode === 'SUPERADMIN'
                         ? isLight
                           ? 'bg-rose-600 text-white border-rose-600'
@@ -6111,8 +6259,12 @@ export const SuperAdminModule: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCredentialAuthorityOverride('EXECUTIVE_MANAGER')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border cursor-pointer transition ${
+                    disabled={!canEditOwnerSecurityControls}
+                    onClick={() => {
+                      if (!canEditOwnerSecurityControls) return;
+                      setCredentialAuthorityOverride('EXECUTIVE_MANAGER');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed ${
                       activeCredentialAuthorityMode === 'EXECUTIVE_MANAGER'
                         ? isLight
                           ? 'bg-amber-600 text-white border-amber-600'
@@ -6149,7 +6301,12 @@ export const SuperAdminModule: React.FC = () => {
                   </div>
                   <button
                     type="button"
+                    disabled={!canEditOwnerSecurityControls}
                     onClick={() => {
+                      if (!canEditOwnerSecurityControls) {
+                        showToast('Akses ditolak: Reset total PIN operasional hanya diizinkan untuk otoritas OWNER.', 'error');
+                        return;
+                      }
                       const targetDefaultPin = (standardResetPinInput || '1234').trim() || '1234';
                       resetAllUserPinsToDefault(targetDefaultPin);
                       recordAudit({
@@ -6333,7 +6490,12 @@ export const SuperAdminModule: React.FC = () => {
                           ) : (
                             <button
                               type="button"
+                              disabled={!canEditOwnerSecurityControls}
                               onClick={() => {
+                                if (!canEditOwnerSecurityControls) {
+                                  showToast('Akses ditolak: Manajemen PIN user hanya diizinkan untuk otoritas OWNER.', 'error');
+                                  return;
+                                }
                                 const pin = (userPinInputs[u.user_id] || '').trim();
                                 if (!pin) return showToast('Ketik PIN/Sandi baru terlebih dahulu!');
                                 updateUserPin(u.user_id, pin);
@@ -6900,7 +7062,11 @@ export const SuperAdminModule: React.FC = () => {
                 {/* Mode 1: Lokal Saja */}
                 <button
                   type="button"
-                  onClick={() => setStorageOperationalMode('LOCAL_ONLY')}
+                  disabled={!canManageGovernance(activeAdminRbacRole)}
+                  onClick={() => {
+                    if (!canManageGovernance(activeAdminRbacRole)) return;
+                    setStorageOperationalMode('LOCAL_ONLY');
+                  }}
                   className={`p-3.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-2 ${
                     storageOperationalMode === 'LOCAL_ONLY'
                       ? isLight
@@ -6932,7 +7098,11 @@ export const SuperAdminModule: React.FC = () => {
                 {/* Mode 2: Online Cloud (Supabase + GAS) */}
                 <button
                   type="button"
-                  onClick={() => setStorageOperationalMode('ONLINE_CLOUD')}
+                  disabled={!canManageGovernance(activeAdminRbacRole)}
+                  onClick={() => {
+                    if (!canManageGovernance(activeAdminRbacRole)) return;
+                    setStorageOperationalMode('ONLINE_CLOUD');
+                  }}
                   className={`p-3.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-2 ${
                     storageOperationalMode === 'ONLINE_CLOUD'
                       ? isLight
@@ -6964,7 +7134,11 @@ export const SuperAdminModule: React.FC = () => {
                 {/* Mode 3: Hybrid (Offline Buffer -> Migrasi ke Online) */}
                 <button
                   type="button"
-                  onClick={() => setStorageOperationalMode('HYBRID_MIGRATION')}
+                  disabled={!canManageGovernance(activeAdminRbacRole)}
+                  onClick={() => {
+                    if (!canManageGovernance(activeAdminRbacRole)) return;
+                    setStorageOperationalMode('HYBRID_MIGRATION');
+                  }}
                   className={`p-3.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-2 ${
                     storageOperationalMode === 'HYBRID_MIGRATION'
                       ? isLight
@@ -7010,7 +7184,11 @@ export const SuperAdminModule: React.FC = () => {
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setActiveBackendProvider('LOCAL')}
+                  disabled={!canManageGovernance(activeAdminRbacRole)}
+                  onClick={() => {
+                    if (!canManageGovernance(activeAdminRbacRole)) return;
+                    setActiveBackendProvider('LOCAL');
+                  }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition border ${
                     activeBackendProvider === 'LOCAL'
                       ? 'bg-slate-700 text-white border-slate-600 shadow'
@@ -7021,7 +7199,11 @@ export const SuperAdminModule: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveBackendProvider('SUPABASE')}
+                  disabled={!canManageGovernance(activeAdminRbacRole)}
+                  onClick={() => {
+                    if (!canManageGovernance(activeAdminRbacRole)) return;
+                    setActiveBackendProvider('SUPABASE');
+                  }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition border ${
                     activeBackendProvider === 'SUPABASE'
                       ? 'bg-emerald-600 text-white border-emerald-500 shadow'
@@ -7032,7 +7214,11 @@ export const SuperAdminModule: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveBackendProvider('GAS')}
+                  disabled={!canManageGovernance(activeAdminRbacRole)}
+                  onClick={() => {
+                    if (!canManageGovernance(activeAdminRbacRole)) return;
+                    setActiveBackendProvider('GAS');
+                  }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition border ${
                     activeBackendProvider === 'GAS'
                       ? 'bg-amber-600 text-white border-amber-500 shadow'
@@ -12233,8 +12419,12 @@ export const SuperAdminModule: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  disabled={!cleanClientConfirmChecked || cleanClientConfirmInput.trim().toUpperCase() !== 'BERSIHKAN DATA'}
+                  disabled={!canManageGovernance(activeAdminRbacRole) || !cleanClientConfirmChecked || cleanClientConfirmInput.trim().toUpperCase() !== 'BERSIHKAN DATA'}
                   onClick={() => {
+                    if (!canManageGovernance(activeAdminRbacRole)) {
+                      showToast('Akses ditolak: Pembersihan data klien hanya diizinkan untuk otoritas OWNER.', 'error');
+                      return;
+                    }
                     const res = initializeCleanClientData();
                     if (res.success) {
                       setCleanClientInitMessage(res.message);

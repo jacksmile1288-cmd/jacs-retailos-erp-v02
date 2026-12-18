@@ -18,6 +18,8 @@ export const OfficialPoPrintModal: React.FC<OfficialPoPrintModalProps> = ({
   isLight = false,
 }) => {
   const { businessProfile } = useApp();
+  if (!po) return null;
+
   const handlePrint = () => {
     window.print();
   };
@@ -111,7 +113,7 @@ export const OfficialPoPrintModal: React.FC<OfficialPoPrintModalProps> = ({
                   )}
                   <div>
                     <h1 className="text-lg font-black tracking-tight text-slate-900 uppercase">
-                      {businessProfile?.name || 'PT JacS RetailOS Indonesia Tbk'}
+                      {businessProfile?.name || 'PT Mitra Niaga Utama'}
                     </h1>
                     {hasValidProfileValue(businessProfile?.headerNote) && (
                       <p className="text-[11px] text-slate-600 font-medium">
@@ -174,7 +176,7 @@ export const OfficialPoPrintModal: React.FC<OfficialPoPrintModalProps> = ({
                 )}
                 {!supplier && (
                   <div className="text-[10px] text-slate-500 mt-1">
-                    Mitra Suplai Resmi Terdaftar di ERP JacS RetailOS.
+                    Mitra Suplai Resmi Terdaftar {businessProfile?.name || 'Entitas Aktif'}.
                   </div>
                 )}
               </div>
@@ -187,10 +189,10 @@ export const OfficialPoPrintModal: React.FC<OfficialPoPrintModalProps> = ({
                 </div>
                 <div>
                   <span className="font-bold text-slate-800">Tujuan Gudang:</span>{' '}
-                  <span className="text-slate-700">JacS Central Warehouse 01</span>
+                  <span className="text-slate-700">Gudang Utama {businessProfile?.name || 'PT Mitra Niaga Utama'}</span>
                 </div>
                 <div className="text-[10px] text-slate-500">
-                  Jl. Pergudangan Modern Industri Blok B-8, Bekasi, Jawa Barat
+                  {businessProfile?.address || 'Alamat Gudang Entitas Aktif'}
                 </div>
                 <div className="pt-1 border-t border-slate-200 mt-1">
                   <span className="font-bold text-slate-800">Termin Pembayaran:</span>{' '}
@@ -293,7 +295,7 @@ export const OfficialPoPrintModal: React.FC<OfficialPoPrintModalProps> = ({
                   <li>Surat Jalan (DO) vendor wajib mencantumkan nomor PO: <strong>{po.po_number}</strong>.</li>
                   <li>Barang wajib dalam kondisi baru, tersegel, dan lolos uji Quality Control gudang penerima.</li>
                   <li>Kuantitas yang diterima dan ditagihkan mengacu pada Berita Acara Goods Receipt (GR).</li>
-                  <li>Faktur Pajak & Invoice asli dikirimkan ke Departemen Finance JacS RetailOS.</li>
+                  <li>Faktur Pajak & Invoice asli dikirimkan ke Departemen Finance {businessProfile?.name || 'Entitas Aktif'}.</li>
                 </ol>
               </div>
 
@@ -332,7 +334,7 @@ export const OfficialPoPrintModal: React.FC<OfficialPoPrintModalProps> = ({
                 <div className="font-bold text-slate-900 underline">
                   {po.received_by || 'Staff Pengadaan & Logistik'}
                 </div>
-                <div className="text-slate-500">JacS Purchasing Dept.</div>
+                <div className="text-slate-500">Dept. Purchasing {businessProfile?.name || 'Entitas Aktif'}</div>
               </div>
 
               {/* Disetujui Oleh */}
@@ -361,7 +363,7 @@ export const OfficialPoPrintModal: React.FC<OfficialPoPrintModalProps> = ({
 
             {/* Footer Watermark */}
             <div className="text-center text-[9px] text-slate-400 mt-6 pt-2 border-t border-slate-100">
-              Dokumen ini diterbitkan secara otomatis dan sah melalui Sistem Terintegrasi JacS RetailOS ERP Suite • Dicetak pada: {new Date().toLocaleString('id-ID')}
+              Dokumen Purchase Order Resmi {businessProfile?.name || 'PT Mitra Niaga Utama'} • Dicetak pada: {new Date().toLocaleString('id-ID')}
             </div>
           </div>
         </div>

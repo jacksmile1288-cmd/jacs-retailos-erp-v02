@@ -16,7 +16,7 @@ export const QrisModal: React.FC<QrisModalProps> = ({
   onClose,
   totalAmount,
   onSuccess,
-  merchantName = 'JACS MART / TOKO MITRA',
+  merchantName = 'TOKO MITRA AKTIF',
   refId,
   isLight = false,
 }) => {
@@ -109,7 +109,7 @@ export const QrisModal: React.FC<QrisModalProps> = ({
         {/* QR Code Interaktif Ukuran Besar & Jelas */}
         <div className="bg-white p-4 rounded-2xl inline-block shadow-md mx-auto mb-3 border border-slate-200 relative">
           <img
-            src={`https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=00020101021226580014ID.LINKAJA.WWW0118936009110000000000520458125303360540${totalAmount}5802ID5911JACS_MART6007JAKARTA62070703A016304`}
+            src={`https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=00020101021226580014ID.LINKAJA.WWW0118936009110000000000520458125303360540${totalAmount}5802ID5911${encodeURIComponent((merchantName || 'TOKO_AKTIF').slice(0, 15))}6007JAKARTA62070703A016304`}
             alt="QR Code QRIS Dinamis"
             className="w-52 h-52 sm:w-56 sm:h-56 mx-auto object-contain"
           />

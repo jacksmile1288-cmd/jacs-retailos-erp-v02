@@ -213,7 +213,6 @@ export const ThermalReceiptPrintModal: React.FC<ThermalReceiptPrintModalProps> =
     saveThermalPrintSettings({ paperWidth: nextWidth });
     if (businessProfile) {
       updateBusinessProfile({
-        ...businessProfile,
         thermalPaperWidth: nextWidth,
       });
     }
@@ -225,7 +224,6 @@ export const ThermalReceiptPrintModal: React.FC<ThermalReceiptPrintModalProps> =
     saveThermalPrintSettings({ autoPrintAfterSale: nextVal });
     if (businessProfile) {
       updateBusinessProfile({
-        ...businessProfile,
         autoPrintReceiptAfterSale: nextVal,
       });
     }
@@ -285,7 +283,7 @@ export const ThermalReceiptPrintModal: React.FC<ThermalReceiptPrintModalProps> =
     businessProfile?.name ||
     businessProfile?.businessName ||
     businessProfile?.companyName ||
-    'JACS RETAIL STORE'
+    'TOKO MITRA AKTIF'
   ).trim();
   const storeAddress = hasValidProfileValue(businessProfile?.address)
     ? String(businessProfile?.address).trim()
@@ -427,7 +425,7 @@ export const ThermalReceiptPrintModal: React.FC<ThermalReceiptPrintModalProps> =
     }
     lines.push(dashedLine);
     lines.push(centerTextLine(customFooterNote, charCols));
-    lines.push(centerTextLine('Powered by JacS RetailOS ERP', charCols));
+    lines.push(centerTextLine(`Terima kasih - ${storeName}`, charCols));
     return lines.join('\n');
   };
 
@@ -638,7 +636,7 @@ export const ThermalReceiptPrintModal: React.FC<ThermalReceiptPrintModalProps> =
           className="text-black pt-1 tracking-tight"
           style={{ fontSize: paperWidth === '58mm' ? '8px' : '9px' }}
         >
-          Powered by JacS RetailOS ERP
+          {storeName}
         </div>
       </div>
     </div>

@@ -409,7 +409,7 @@ export const DIVISION_SOP_RECORDS: DivisionSopRecord[] = [
       ],
     },
     complianceKpis: [
-      'Identitas pengembang tunggal Jacs Enterprise dan profil toko (INDONESIA MIDI) tampil konsisten pada seluruh struk & dokumen.',
+      'Identitas entitas toko aktif (nama toko, alamat, NPWP, dan rekening resmi) tampil konsisten pada seluruh struk & dokumen.',
       'Panel kredensial Dual-Backend Cloud selalu dalam status terkunci saat tidak digunakan.',
       '100% rilis pembaruan ke GitHub & Vercel lulus tsc --noEmit, berstatus Built, dan diuji di perangkat terpisah.',
       'Audit margin, omzet, dan Z-Report harian ditinjau konsisten setiap hari.',
@@ -432,7 +432,7 @@ export const DIVISION_SOP_RECORDS: DivisionSopRecord[] = [
       'jacksmile1288-cmd/jacs-retailos-erp-v02',
       'Vercel',
       'Built',
-      'Jacs Enterprise',
+      'Profil Toko',
     ],
   },
 ];
@@ -492,7 +492,7 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
   const storeName = (
     businessProfile?.name ||
     businessProfile?.businessName ||
-    'INDONESIA MIDI'
+    'PT Mitra Niaga Utama'
   ).trim();
 
   const filteredDivisions = useMemo(() => {
@@ -554,7 +554,7 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
       '*BATAS AKSES RBAC & KEAMANAN:*',
       div.rbacGuardrail,
       '================================',
-      '_SOP Resmi JacS RetailOS ERP • Pengembang Tunggal: Jacs Enterprise_',
+      `_SOP Resmi Operasional • ${storeName}_`,
     ];
     return lines.join('\n');
   };
@@ -565,8 +565,7 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
     }
     const header = [
       `*BUKU SAKU SOP STANDAR PEKERJAAN PER DIVISI (${filteredDivisions.length} DIVISI)*`,
-      `*${storeName.toUpperCase()}* • JacS RetailOS ERP Enterprise`,
-      'Pengembang Tunggal: Jacs Enterprise',
+      `*${storeName.toUpperCase()}* • Dokumen Standar Operasional Resmi`,
       '================================',
       '',
     ].join('\n');
@@ -705,7 +704,7 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
             </button>
           </div>
           <div className="px-2 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-            {isEn ? 'Jacs Enterprise · Exc Manager & Staff Compliance' : 'Jacs Enterprise · Exc Manager & Kepatuhan Staf'}
+            {isEn ? `${storeName} · Exc Manager & Staff Compliance` : `${storeName} · Exc Manager & Kepatuhan Staf`}
           </div>
         </div>
       )}
@@ -717,7 +716,7 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
           {/* Print Document Header (visible on print) */}
           <div className="hidden print:block border-b border-slate-300 pb-3 mb-4">
             <div className="text-xs text-slate-500">
-              {storeName} · JacS RetailOS ERP Enterprise · Pengembang: Jacs Enterprise
+              {storeName} · Dokumen Standar Operasional Resmi
             </div>
             <h1 className="text-lg font-bold text-slate-900 mt-0.5">
               SOP Standar Pekerjaan &amp; Cara Kerja per Divisi
@@ -739,9 +738,9 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
             <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
               <div className="space-y-1.5 min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span>Jacs Enterprise</span>
-                  <span aria-hidden="true">·</span>
                   <span>{storeName}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>SOP Operasional</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono tabular-nums">
                     {isEn ? '6 Operational Divisions' : '6 Divisi Operasional'}
@@ -989,7 +988,7 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
                           <span aria-hidden="true">·</span>
                           <span className="font-mono">RBAC: {div.rbacRole}</span>
                           <span aria-hidden="true">·</span>
-                          <span>Jacs Enterprise</span>
+                          <span>{storeName}</span>
                         </div>
                         <h3 className="text-base font-bold flex items-center gap-2 text-slate-900 dark:text-white">
                           <DivIcon className="w-4.5 h-4.5 text-cyan-500 shrink-0" />
@@ -1201,7 +1200,7 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
                         <p className="text-xs leading-relaxed">{div.rbacGuardrail}</p>
                         <div className="pt-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                           <KeyRound className="w-3 h-3 shrink-0" />
-                          <span>Standar Resmi · Jacs Enterprise</span>
+                          <span>Standar Resmi · {storeName}</span>
                         </div>
                       </div>
                     </div>

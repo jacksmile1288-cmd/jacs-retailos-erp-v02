@@ -40,7 +40,7 @@ import { PublicGateway } from './components/auth/PublicGateway';
 import { MasterDataModule } from './components/master/MasterDataModule';
 import SuperAdminModule from './components/admin/SuperAdminModule';
 import POSModule from './components/pos/PosModule';
-import { PureDistributionModule, PureDistributionTab } from './components/distribution/PureDistributionModule';
+import { PureDistributionModule } from './components/distribution/PureDistributionModule';
 import { ReceiptModal } from './components/pos/ReceiptModal';
 import { ModuleErrorBoundary } from './components/common/ModuleErrorBoundary';
 import { SupervisorPinModal } from './components/common/SupervisorPinModal';
@@ -56,6 +56,9 @@ import {
 import {
   ACCESS_DENIED_HEADLINE,
   TEAM_CHAT_ACCESS_DENIED_HEADLINE,
+  B2B_DIVISIONS_META,
+  B2B_DIVISION_UPDATED_EVENT,
+  B2bDivisionId,
   RBAC_POLICY_UPDATED_EVENT,
   RBAC_ROLE_LIST,
   RBAC_ROLE_META,
@@ -63,14 +66,24 @@ import {
   SupervisorApprovalResult,
   buildSupervisorAuditMessage,
   canAccessInternalTeamChat,
+  canAccessModule,
   canAccessPrivateChatDivision,
+  canManageGovernance,
+  canSwitchB2bDivisions,
   canUseExecutiveAi,
+  canUseRoleSwitcher,
   createRoleProfileUser,
   getAllowedModulesForRbacRole,
+  getB2bDivisionMeta,
   getDivisionKeyFromThreadId,
+  isManagerAuthority,
+  isOwnerReadOnlyOperational,
+  loadSavedB2bDivision,
   requiresRoleEscalationPin,
+  resolveB2bDivisionForUser,
   resolveRbacRole,
   saveActiveRoleOverride,
+  saveB2bDivision,
 } from './utils/rbacPermissions';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -125,21 +138,7 @@ const HYBRID_MANAGEMENT_PILLARS: Array<{
   { id: 'team-chat', label: 'Chat Tim', labelEn: 'Team Chat', shortLabel: 'Chat Tim', shortLabelEn: 'Team Chat', icon: MessageSquare },
 ];
 
-const PURE_B2B_DIVISIONS: Array<{
-  id: string;
-  label: string;
-  tabKey: PureDistributionTab;
-  tabs: PureDistributionTab[];
-  icon: React.ComponentType<{ className?: string }>;
-  isLocked?: boolean;
-}> = [
-  { id: 'executive', label: 'Executive & Command Center', tabKey: 'command', tabs: ['command'], icon: Briefcase },
-  { id: 'purchasing', label: 'Purchasing & Pricing', tabKey: 'promo', tabs: ['promo'], icon: ShoppingBag },
-  { id: 'sales_b2b', label: 'Sales B2B', tabKey: 'sales_order', tabs: ['sales_order', 'outlets'], icon: Users },
-  { id: 'pos', label: 'Point of Sale (POS)', tabKey: 'command', tabs: [], icon: Store, isLocked: true },
-  { id: 'warehouse_fleet', label: 'Warehouse & Fleet', tabKey: 'warehouse_fleet', tabs: ['warehouse_fleet'], icon: Truck },
-  { id: 'finance_gl', label: 'Finance & GL', tabKey: 'billing', tabs: ['billing', 'finance_gl'], icon: CreditCard },
-];
+
 
 const ToastOverlay: React.FC = () => {
   const { toastMessage, toastType, clearToast } = useApp();
@@ -220,15 +219,7 @@ const MainLayout: React.FC = () => {
 
   const [moduleResetCounter, setModuleResetCounter] = useState(0);
   const [posEntrySignal, setPosEntrySignal] = useState(0);
-  const [activeB2bTab, setActiveB2bTab] = useState<PureDistributionTab>(() => {
-    try {
-      const saved = sessionStorage.getItem('jacs_b2b_initial_tab') || localStorage.getItem('jacs_b2b_initial_tab');
-      if (saved && ['command', 'outlets', 'promo', 'sales_order', 'warehouse_fleet', 'billing', 'finance_gl'].includes(saved)) {
-        return saved as PureDistributionTab;
-      }
-    } catch {}
-    return 'command';
-  });
+
   const [selectedBusinessUnit, setSelectedBusinessUnit] = useState<string>(() => {
     try {
       return (
@@ -239,6 +230,9 @@ const MainLayout: React.FC = () => {
     } catch {
       return '';
     }
+  });
+  const [activeB2bDivisionId, setActiveB2bDivisionId] = useState<B2bDivisionId>(() => {
+    return loadSavedB2bDivision() || 'sales_crm';
   });
   const [isWorkspaceMenuOpen, setIsWorkspaceMenuOpen] = useState(false);
   const [isCashierStatusMenuOpen, setIsCashierStatusMenuOpen] = useState(false);
@@ -281,22 +275,31 @@ const MainLayout: React.FC = () => {
         );
       } catch {}
     };
+    const syncDivision = () => {
+      const saved = loadSavedB2bDivision();
+      if (saved) setActiveB2bDivisionId(saved);
+    };
     window.addEventListener('jacs_business_unit_changed', syncUnit);
+    window.addEventListener(B2B_DIVISION_UPDATED_EVENT, syncDivision);
     window.addEventListener('storage', syncUnit);
     return () => {
       window.removeEventListener('jacs_business_unit_changed', syncUnit);
+      window.removeEventListener(B2B_DIVISION_UPDATED_EVENT, syncDivision);
       window.removeEventListener('storage', syncUnit);
     };
   }, []);
 
   useEffect(() => {
-    if (activeNav === 'pure_distribution') {
-      try {
-        const saved = sessionStorage.getItem('jacs_b2b_initial_tab') || localStorage.getItem('jacs_b2b_initial_tab');
-        if (saved && ['command', 'outlets', 'promo', 'sales_order', 'warehouse_fleet', 'billing', 'finance_gl'].includes(saved)) {
-          setActiveB2bTab(saved as PureDistributionTab);
-        }
-      } catch {}
+    try {
+      const unit =
+        sessionStorage.getItem('jacs_selected_business_unit') ||
+        localStorage.getItem('jacs_selected_business_unit') ||
+        '';
+      setSelectedBusinessUnit(unit);
+    } catch {}
+    if (currentUser) {
+      const resolvedDiv = loadSavedB2bDivision() || resolveB2bDivisionForUser(currentUser);
+      setActiveB2bDivisionId(resolvedDiv);
     }
   }, [activeNav, currentUser]);
 
@@ -430,42 +433,59 @@ const MainLayout: React.FC = () => {
   }
 
   const activeRoleMeta = RBAC_ROLE_META[activeRbacRole];
-  const isSuperAdminSession = activeRbacRole === 'OWNER';
+  const isOwnerGovernanceSession = canManageGovernance(activeRbacRole);
+  const isManagerSession = isManagerAuthority(activeRbacRole);
+  const isOwnerReadOnly = isOwnerReadOnlyOperational(activeRbacRole);
+  const canSwitchDivisions = canSwitchB2bDivisions(activeRbacRole);
 
   const defaultAllowedModule: ActiveNavModule =
     (activeRoleMeta.defaultModule as ActiveNavModule) || allowedModules[0] || 'pos';
   const requestedModule: ActiveNavModule =
     activeNav === 'home' ? defaultAllowedModule : activeNav;
   const currentModule: ActiveNavModule = requestedModule;
-  const isAuthorized = allowedModules.includes(currentModule);
-  const isLight = theme === 'light';
-  // Navigasi multi-modul tampil sesuai hak akses peran (OWNER, MANAGER, WAREHOUSE). CASHIER hanya 1 modul (POS).
-  const isHybridWorkspaceSwitcherVisible = allowedModules.length > 1;
-  // Fitur Tanya AI & AI Executive Advisor HANYA aktif untuk OWNER dan MANAGER
-  const isAiFeatureAuthorized = canUseExecutiveAi(activeRbacRole);
   const isPureB2bMode =
     currentModule === 'pure_distribution' ||
     selectedBusinessUnit.toLowerCase() === 'pure_distribution' ||
-    String(currentUser?.division || '').toUpperCase() === 'PURE_DISTRIBUTION';
+    String(currentUser?.division || '').toUpperCase() === 'PURE_DISTRIBUTION' ||
+    String(currentUser?.division || '').toUpperCase().startsWith('B2B_') ||
+    Boolean(currentUser?.b2bDivision);
+  const isAuthorized =
+    allowedModules.includes(currentModule) || (isPureB2bMode && currentModule === 'pure_distribution');
+  const isLight = theme === 'light';
+  // Bar navigasi lintas-divisi HANYA tampil untuk MANAGER pada mode Pure B2B
+  const isHybridWorkspaceSwitcherVisible = isPureB2bMode
+    ? canSwitchDivisions
+    : allowedModules.length > 1;
+  // Fitur Tanya AI & AI Executive Advisor HANYA aktif untuk OWNER dan MANAGER
+  const isAiFeatureAuthorized = canUseExecutiveAi(activeRbacRole);
   const activePillarMeta = HYBRID_MANAGEMENT_PILLARS.find((p) => p.id === currentModule);
-  const activeB2bDivision =
-    PURE_B2B_DIVISIONS.find((d) => !d.isLocked && d.tabs.includes(activeB2bTab)) || PURE_B2B_DIVISIONS[0];
+  const effectiveB2bDivisionId: B2bDivisionId = isOwnerReadOnly
+    ? 'finance_gl'
+    : canSwitchDivisions
+    ? activeB2bDivisionId
+    : resolveB2bDivisionForUser(currentUser, activeRbacRole);
+  const activeB2bDivision = getB2bDivisionMeta(effectiveB2bDivisionId);
 
-  const handleSelectB2bDivision = (div: (typeof PURE_B2B_DIVISIONS)[number]) => {
-    if (div.isLocked) {
-      showToast('Point of Sale (POS) terkunci pada mode Pure B2B Distribution (enablePOS: false).', 'warning');
+  const handleSelectB2bDivision = (divId: B2bDivisionId) => {
+    if (!canSwitchDivisions) {
+      showToast('Perpindahan antar divisi hanya tersedia untuk otoritas MANAGER.', 'warning');
       return;
     }
-    setActiveB2bTab(div.tabKey);
+    setActiveB2bDivisionId(divId);
+    saveB2bDivision(divId);
     try {
-      sessionStorage.setItem('jacs_b2b_initial_tab', div.tabKey);
-      localStorage.setItem('jacs_b2b_initial_tab', div.tabKey);
+      sessionStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+      localStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
     } catch {}
+    setIsCashierWorkspaceActive(false);
     if (currentModule !== 'pure_distribution') {
       setActiveNav('pure_distribution');
     }
     setIsWorkspaceMenuOpen(false);
+    showToast(`Berpindah ke Divisi ${getB2bDivisionMeta(divId).label} (Pure B2B Distribution).`, 'info');
   };
+
+
 
   const executeRoleSwitch = (
     targetRole: RbacRole,
@@ -530,6 +550,22 @@ const MainLayout: React.FC = () => {
       return;
     }
 
+    if (targetMod === 'admin' && !canManageGovernance(activeRbacRole)) {
+      showToast(
+        'Akses ditolak: Konsol Tata Kelola & Konfigurasi Cloud hanya untuk otoritas OWNER.',
+        'error'
+      );
+      return;
+    }
+
+    if (targetMod !== 'home' && !canAccessModule(activeRbacRole, targetMod)) {
+      showToast(
+        `Akses ditolak: Peran ${activeRbacRole} tidak memiliki izin membuka modul ${String(targetMod).toUpperCase()}.`,
+        'warning'
+      );
+      return;
+    }
+
     if (targetMod === 'pos') {
       if (isPureB2bMode) {
         showToast('POS Hard-Locked (enablePOS: false): Modul Kasir POS dinonaktifkan pada Pure B2B Distribution.', 'warning');
@@ -557,6 +593,24 @@ const MainLayout: React.FC = () => {
       setMgmtPinError(null);
       setShowMgmtPin(false);
       setPendingAuthTarget({ moduleId: targetMod, label: targetLabel });
+      return;
+    }
+
+    if (targetMod === 'pure_distribution') {
+      setIsCashierWorkspaceActive(false);
+      setActiveNav('pure_distribution');
+      return;
+    }
+
+    if (isPureB2bMode && targetMod !== 'admin' && targetMod !== 'team-chat') {
+      const b2bFallbackMap: Partial<Record<ActiveNavModule, B2bDivisionId>> = {
+        executive: 'sales_crm',
+        purchasing: 'procurement_ap',
+        warehouse: 'warehouse_logistics',
+        finance: 'finance_gl',
+      };
+      const matchedDiv = b2bFallbackMap[targetMod] || 'sales_crm';
+      handleSelectB2bDivision(matchedDiv);
       return;
     }
 
@@ -613,62 +667,64 @@ const MainLayout: React.FC = () => {
             : 'bg-slate-950/95 border-slate-800/90 text-slate-100'
         }`}
       >
-        {/* ZONA KIRI: Identitas (Logo + Nama Toko + Sub-label Jacs Enterprise) */}
+        {/* ZONA KIRI: Identitas Entitas / Perusahaan Aktif */}
         {(() => {
           const isEn = language === 'en';
           const rawStoreName = String(
-            businessProfile?.name || businessProfile?.businessName || 'Jacs Enterprise'
+            businessProfile?.name || businessProfile?.businessName || 'PT Mitra Niaga Utama'
           ).trim();
           const storeName =
             !rawStoreName ||
             /grosir\s*&\s*distributor\s*demo/i.test(rawStoreName) ||
-            /^jacs\s+.*\s+demo$/i.test(rawStoreName)
-              ? 'Jacs Enterprise'
+            /^jacs\s+.*\s+demo$/i.test(rawStoreName) ||
+            /^jacs\s+enterprise$/i.test(rawStoreName) ||
+            /indonesia\s+midi/i.test(rawStoreName)
+              ? 'PT Mitra Niaga Utama'
               : rawStoreName;
-          const stationNumber = activeDeviceStationCode.replace(/^POS-/i, '').padStart(2, '0');
+          const stationNumber = String(activeDeviceStationCode || 'POS-01').replace(/^POS-/i, '').padStart(2, '0');
           const subIdentityLabel =
             isPureB2bMode
-              ? 'Pure B2B Distribution · Jacs Enterprise'
-              : isSuperAdminSession
-              ? 'Jacs Enterprise'
+              ? isOwnerReadOnly
+                ? 'Pure B2B • Audit Read-Only (OWNER)'
+                : 'Pure B2B Distribution'
+              : isOwnerGovernanceSession
+              ? 'Owner • Tata Kelola & Audit Read-Only'
+              : isManagerSession
+              ? 'Manager Operasional'
               : currentModule === 'pos'
-              ? `${isEn ? 'Cashier' : 'Kasir'} ${stationNumber} · Jacs Enterprise`
-              : `${(isEn ? activePillarMeta?.shortLabelEn : activePillarMeta?.shortLabel) || currentUser.division || 'ERP'} · Jacs Enterprise`;
+              ? `${isEn ? 'Cashier' : 'Kasir'} ${stationNumber}`
+              : `${(isEn ? activePillarMeta?.shortLabelEn : activePillarMeta?.shortLabel) || currentUser.division || 'Operasional'}`;
+          const logoStr = typeof businessProfile?.logoUrl === 'string' ? businessProfile.logoUrl : '';
+          const customLogo =
+            logoStr && !logoStr.includes('logo-jacs-enterprise') ? logoStr : '';
 
           return (
             <div
               id="navbar-brand-identity"
-              className="flex items-center gap-2.5 min-w-0 flex-1 max-w-[165px] sm:max-w-[205px] lg:max-w-[235px] xl:max-w-[265px]"
+              className="flex items-center gap-2.5 min-w-0 flex-1 max-w-[205px] sm:max-w-[255px] lg:max-w-[285px] xl:max-w-[315px]"
               title={`${storeName} — ${subIdentityLabel}${currentUser?.name ? ` (${currentUser.name})` : ''}`}
             >
               <div
                 className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center overflow-hidden shrink-0 border ${
                   isLight
-                    ? 'bg-slate-50 border-slate-200/90'
-                    : 'bg-slate-900 border-cyan-500/35 shadow-sm shadow-cyan-500/10'
+                    ? 'bg-slate-900 text-white border-slate-300'
+                    : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35 shadow-sm shadow-cyan-500/10'
                 }`}
               >
-                <img
-                  src={businessProfile?.logoUrl || '/logo-jacs-enterprise.png'}
-                  alt={`${storeName} Logo`}
-                  className="w-full h-full object-contain p-0.5"
-                  onError={(e) => {
-                    const img = e.currentTarget;
-                    if (!img.dataset.fallbackApplied && !img.src.endsWith('/logo-jacs-enterprise.png')) {
-                      img.dataset.fallbackApplied = 'true';
-                      img.src = '/logo-jacs-enterprise.png';
-                      return;
-                    }
-                    img.style.display = 'none';
-                    const parent = img.parentElement;
-                    if (parent && !parent.querySelector('.fallback-text')) {
-                      const span = document.createElement('span');
-                      span.className = 'font-bold text-xs text-cyan-600 dark:text-cyan-400 fallback-text';
-                      span.innerText = 'JE';
-                      parent.appendChild(span);
-                    }
-                  }}
-                />
+                {customLogo ? (
+                  <img
+                    src={customLogo}
+                    alt={`${storeName} Logo`}
+                    className="w-full h-full object-contain p-0.5"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                  />
+                ) : (
+                  <span className="font-bold text-xs uppercase tracking-tight">
+                    {storeName.slice(0, 2)}
+                  </span>
+                )}
               </div>
 
               <div className="min-w-0 flex flex-col justify-center leading-tight">
@@ -699,6 +755,29 @@ const MainLayout: React.FC = () => {
                 <span className="hidden sm:inline">Pure B2B Distribution</span>
                 <Lock className="w-3 h-3 shrink-0 opacity-80" />
               </div>
+              {isOwnerGovernanceSession && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleWorkspaceSwitch(currentModule === 'admin' ? 'pure_distribution' : 'admin')
+                  }
+                  className={`h-[34px] px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                    currentModule === 'admin'
+                      ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-700 dark:text-amber-300'
+                  }`}
+                  title={
+                    currentModule === 'admin'
+                      ? 'Buka Laporan Keuangan & Audit GL (Read-Only OWNER)'
+                      : 'Buka Konsol SuperAdmin / Tata Kelola (Khusus OWNER)'
+                  }
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">
+                    {currentModule === 'admin' ? 'Audit Keuangan (Read-Only)' : 'Konsol SuperAdmin'}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleSafeLogout}
@@ -715,8 +794,8 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          {/* 1. Dropdown Ringkas Status Kasir (1/2 Online) — Executive & SuperAdmin (Disembunyikan saat Pure B2B POS Hard-Lock) */}
-          {(currentModule === 'executive' || isSuperAdminSession) && !isPureB2bMode && (
+          {/* 1. Dropdown Ringkas Status Kasir (1/2 Online) — Executive & Owner (Disembunyikan saat Pure B2B POS Hard-Lock) */}
+          {(currentModule === 'executive' || isOwnerGovernanceSession || isManagerSession) && !isPureB2bMode && (
             <div className="relative shrink-0" ref={cashierStatusMenuRef}>
               <button
                 type="button"
@@ -885,7 +964,7 @@ const MainLayout: React.FC = () => {
                   }}
                   title={
                     isPureB2bMode
-                      ? `${activeB2bDivision.label} — Klik untuk pindah Divisi Pure B2B`
+                      ? `Divisi: ${activeB2bDivision.label} — Klik untuk pindah antar 5 Divisi Operasional Pure B2B`
                       : currentModule === 'admin'
                       ? language === 'en'
                         ? 'SuperAdmin — Click to switch module'
@@ -898,28 +977,25 @@ const MainLayout: React.FC = () => {
                       ? 'Module Navigation by Access Role'
                       : 'Navigasi Modul Sesuai Hak Akses'
                   }
-                  aria-label={language === 'en' ? 'Module Navigation' : 'Navigasi Modul'}
-                  className={`h-[28px] px-2 sm:px-2.5 md:px-3 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                  aria-label={isPureB2bMode ? `Divisi aktif: ${activeB2bDivision.label}` : language === 'en' ? 'Module Navigation' : 'Navigasi Modul'}
+                  className={`h-[28px] px-2.5 sm:px-3 rounded-full text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
                     currentModule !== 'pos' || isPureB2bMode
-                      ? 'bg-amber-500 text-slate-950 shadow-sm'
+                      ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm'
                       : isLight
                       ? 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
                   }`}
                 >
                   {isPureB2bMode ? (
-                    (() => {
-                      const ActiveB2bIcon = activeB2bDivision.icon;
-                      return <ActiveB2bIcon className="w-3.5 h-3.5 shrink-0" />;
-                    })()
+                    <Truck className="w-3.5 h-3.5 shrink-0" />
                   ) : currentModule !== 'pos' && currentModule !== 'admin' ? (
                     <Layers className="w-3.5 h-3.5 shrink-0" />
                   ) : (
                     <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  <span className="hidden md:inline">
+                  <span className={isPureB2bMode ? 'inline max-w-[205px] truncate' : 'hidden md:inline'}>
                     {isPureB2bMode
-                      ? activeB2bDivision.label
+                      ? `Divisi: ${activeB2bDivision.label}`
                       : currentModule === 'admin'
                       ? 'SuperAdmin'
                       : activePillarMeta && currentModule !== 'pos'
@@ -941,7 +1017,7 @@ const MainLayout: React.FC = () => {
 
                 {isWorkspaceMenuOpen && (
                   <div
-                    className={`absolute right-0 mt-2.5 w-72 max-w-[90vw] rounded-xl border shadow-2xl p-1.5 z-50 space-y-1 ${
+                    className={`absolute right-0 mt-2.5 w-80 max-w-[92vw] rounded-xl border shadow-2xl p-1.5 z-50 space-y-1 ${
                       isLight
                         ? 'bg-white border-slate-200 text-slate-900'
                         : 'bg-slate-900 border-slate-700 text-slate-100'
@@ -950,13 +1026,13 @@ const MainLayout: React.FC = () => {
                     <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 text-[10px] font-mono uppercase tracking-wider text-amber-700 dark:text-amber-500 flex items-center justify-between">
                       <span>
                         {isPureB2bMode
-                          ? '6 Divisi Operasional • PURE B2B'
+                          ? '5 Divisi Operasional B2B (MANAGER)'
                           : `${language === 'en' ? 'Active Modules' : 'Modul Aktif'} • ${activeRbacRole}`}
                       </span>
                       <span
                         className={
                           isLight
-                            ? 'bg-transparent border-0 text-[9px] font-bold text-slate-900'
+                            ? 'bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded text-[9px] font-bold text-amber-900'
                             : 'px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[9px] font-bold'
                         }
                       >
@@ -964,34 +1040,44 @@ const MainLayout: React.FC = () => {
                       </span>
                     </div>
                     {isPureB2bMode ? (
-                      PURE_B2B_DIVISIONS.map((div) => {
-                        const DIcon = div.icon;
-                        const isActiveDiv = !div.isLocked && activeB2bDivision.id === div.id;
+                      B2B_DIVISIONS_META.map((div, idx) => {
+                        const isActiveDiv = activeB2bDivision.id === div.id;
                         return (
                           <button
                             key={div.id}
                             type="button"
-                            disabled={div.isLocked}
-                            onClick={() => handleSelectB2bDivision(div)}
+                            onClick={() => handleSelectB2bDivision(div.id)}
                             className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-2 transition ${
-                              div.isLocked
-                                ? 'opacity-55 cursor-not-allowed text-slate-400 dark:text-slate-500 bg-slate-100/60 dark:bg-slate-950/40'
-                                : isActiveDiv
-                                ? 'bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 border border-cyan-500/40 font-semibold cursor-pointer'
+                              isActiveDiv
+                                ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/40 font-semibold cursor-pointer'
                                 : isLight
-                                ? 'hover:bg-slate-100 text-slate-800 cursor-pointer'
-                                : 'hover:bg-slate-800 text-slate-200 cursor-pointer'
+                                ? 'hover:bg-slate-100 text-slate-800 cursor-pointer border border-transparent'
+                                : 'hover:bg-slate-800 text-slate-200 cursor-pointer border border-transparent'
                             }`}
                           >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <DIcon className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{div.label}</span>
-                            </span>
-                            {div.isLocked && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-500 text-[9px] font-mono font-bold shrink-0">
-                                <Lock className="w-2.5 h-2.5" />
-                                Terkunci
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-mono font-bold shrink-0 ${
+                                  isActiveDiv
+                                    ? 'bg-cyan-500 text-slate-950'
+                                    : isLight
+                                    ? 'bg-slate-200/80 text-slate-600'
+                                    : 'bg-slate-800 text-slate-400'
+                                }`}
+                              >
+                                {idx + 1}
                               </span>
+                              <div className="min-w-0">
+                                <div className="truncate font-semibold leading-tight">
+                                  {div.label}
+                                </div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                  {div.subtitle}
+                                </div>
+                              </div>
+                            </div>
+                            {isActiveDiv && (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
                             )}
                           </button>
                         );
@@ -1051,8 +1137,8 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          {/* 3. Lencana Peran Aktif & Quick Role Switcher (OWNER / MANAGER / WAREHOUSE / CASHIER) */}
-          {activeRbacRole === 'OWNER' ? (
+          {/* 3. Lencana Peran Aktif & Quick Role Switcher (OWNER / MANAGER) */}
+          {canUseRoleSwitcher(activeRbacRole) ? (
             <div className="relative shrink-0" ref={roleSwitcherMenuRef}>
               <button
                 type="button"
@@ -1460,7 +1546,7 @@ const MainLayout: React.FC = () => {
             <Suspense
               fallback={
                 <div className="flex items-center justify-center h-64 text-xs font-mono text-cyan-400">
-                  Memuat modul JacS Enterprise...
+                  Memuat modul operasional...
                 </div>
               }
             >
@@ -1472,11 +1558,11 @@ const MainLayout: React.FC = () => {
               {currentModule === 'finance' && !isPureB2bMode && <FinanceModule />}
               {currentModule === 'hr' && !isPureB2bMode && <HRModule />}
               {currentModule === 'team-chat' && <InternalTeamChatModule />}
-              {currentModule === 'admin' && <SuperAdminModule />}
+              {currentModule === 'admin' && canManageGovernance(activeRbacRole) && <SuperAdminModule />}
               {(currentModule === 'pure_distribution' || (isPureB2bMode && currentModule !== 'admin' && currentModule !== 'team-chat')) && (
                 <PureDistributionModule
-                  activeTabOverride={activeB2bTab}
-                  onTabChange={setActiveB2bTab}
+                  activeDivisionOverride={effectiveB2bDivisionId}
+                  onDivisionChange={(div) => setActiveB2bDivisionId(div)}
                 />
               )}
             </Suspense>
@@ -1642,7 +1728,7 @@ const MainLayout: React.FC = () => {
                   Layar Terminal Kasir POS Terkunci Otomatis
                 </h3>
                 <p className="text-[11px] text-gray-400">
-                  {businessProfile?.name || 'JacS RetailOS'} • Modul KASIR POS
+                  {String(businessProfile?.name || 'PT Mitra Niaga Utama').replace(/INDONESIA\s+MIDI/gi, 'PT Mitra Niaga Utama')} • Modul KASIR POS
                 </p>
               </div>
             </div>
@@ -1960,6 +2046,35 @@ const MainLayout: React.FC = () => {
           </div>
         );
       })()}
+
+      {/* Developer / System Credit Footer (Geser kiri dengan ruang kanan untuk widget Team Chat) */}
+      <footer
+        className={`shrink-0 px-4 py-1.5 border-t text-[10px] font-mono flex items-center justify-start gap-3 flex-wrap print:hidden ${
+          canAccessInternalTeamChat(activeRbacRole) ? 'pr-44 sm:pr-56' : ''
+        } ${
+          isLight
+            ? 'bg-white/85 border-slate-200/80 text-slate-500'
+            : 'bg-slate-950/90 border-slate-800/80 text-slate-500'
+        }`}
+      >
+        <div className="flex items-center gap-2 shrink-0">
+          <img
+            src="/logo-jacs-enterprise.png"
+            alt="Jacs Enterprise"
+            className="w-4 h-4 object-contain rounded-sm shrink-0"
+          />
+          <span>
+            Powered by <strong className={isLight ? 'text-slate-700' : 'text-slate-200'}>Jacs Enterprise</strong>
+          </span>
+        </div>
+        <span className="opacity-40 hidden sm:inline">•</span>
+        <span className="truncate">
+          Entitas Aktif:{' '}
+          <strong className={isLight ? 'text-slate-700' : 'text-slate-300'}>
+            {String(businessProfile?.name || 'PT Mitra Niaga Utama').replace(/INDONESIA\s+MIDI/gi, 'PT Mitra Niaga Utama')}
+          </strong>
+        </span>
+      </footer>
     </div>
   );
 };
