@@ -21,11 +21,16 @@ import { getEffectiveBusinessDomainConfig } from '../utils/businessDomainConfig'
 import {
   B2bGlQueueItem,
   B2bGlQueueJournalDraft,
+  LEDGER_SERVICE_SEAL,
+  assertLedgerPeriodUnlocked,
   clearB2bGlQueue,
+  createBalancedReversalEntries,
+  generateTraceId,
   loadB2bGlQueue,
   saveB2bGlQueue,
   validateB2bEpodToInvoiceGl,
 } from '../utils/glValidator';
+import { enqueueDeadLetterEvent } from '../utils/eventDlq';
 
 // ============================================================================
 // SHARED DOMAIN TYPES — SINGLE SOURCE OF TRUTH FOR PURE B2B DISTRIBUTION
@@ -286,6 +291,7 @@ export interface B2bArInvoiceRecord {
   totalAmount: number;
   paidAmount: number;
   creditNoteApplied?: number;
+  traceId?: string;
   status: InvoiceStatus;
 }
 
@@ -447,6 +453,8 @@ export interface B2bJournalEntry {
   affectsLiveBalance?: boolean;
   reversedByJournalNo?: string;
   reversalOfJournalNo?: string;
+  traceId?: string;
+  idempotencyKey?: string;
 }
 
 export interface PureB2bStoreState {
@@ -3466,6 +3474,13 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const invoiceNo = `INV-B2B-2026-${nextInvSeq}`;
       const baseJrnSeq = 1207 + state.journals.length;
 
+      const traceId = generateTraceId('E2E-B2B');
+      const idempotencyKey = `B2B_EPOD_${targetDo.doNumber}_${invoiceNo}`;
+      const existingKeys = state.journals
+        .map((j) => j.idempotencyKey || '')
+        .filter(Boolean);
+      const periodLock = assertLedgerPeriodUnlocked('DES_2026', state.closedPeriods);
+
       const candidateJournals: B2bJournalEntry[] = [];
       const jrnRevenue: B2bJournalEntry = {
         id: `jrn-rev-${Date.now()}`,
@@ -3476,14 +3491,16 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
         sourceType: 'INV',
         description:
           billedTaxAmount > 0
-            ? `Pengakuan Piutang & Pendapatan B2B DPP (Net PPN) e-POD ${targetDo.doNumber} (${targetDo.outletName})`
-            : `Pengakuan Piutang & Pendapatan B2B e-POD ${targetDo.doNumber} (${targetDo.outletName})`,
+            ? `Pengakuan Piutang & Pendapatan B2B DPP (Net PPN) e-POD ${targetDo.doNumber} (${targetDo.outletName}) [trace:${traceId}]`
+            : `Pengakuan Piutang & Pendapatan B2B e-POD ${targetDo.doNumber} (${targetDo.outletName}) [trace:${traceId}]`,
         debitAccountCode: '1201',
         creditAccountCode: '4101',
         amount: billedTaxAmount > 0 ? billedNetRevenue : billedAmount,
         status: 'POSTED',
         createdBy: 'Auto-GL e-POD Engine',
         affectsLiveBalance: true,
+        traceId,
+        idempotencyKey,
       };
       candidateJournals.push(jrnRevenue);
 
@@ -3495,13 +3512,15 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
           period: 'DES_2026',
           referenceNo: invoiceNo,
           sourceType: 'INV',
-          description: `Pemisahan PPN Keluaran 11% (Akun 2102) Faktur ${invoiceNo} / ${targetDo.doNumber} (${targetDo.outletName})`,
+          description: `Pemisahan PPN Keluaran 11% (Akun 2102) Faktur ${invoiceNo} / ${targetDo.doNumber} (${targetDo.outletName}) [trace:${traceId}]`,
           debitAccountCode: '1201',
           creditAccountCode: '2102',
           amount: billedTaxAmount,
           status: 'POSTED',
           createdBy: 'Auto-GL Tax Engine (PPN 11%)',
           affectsLiveBalance: true,
+          traceId,
+          idempotencyKey,
         });
       }
 
@@ -3512,22 +3531,21 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
         period: 'DES_2026',
         referenceNo: targetDo.doNumber,
         sourceType: 'DO',
-        description: `Pengakuan HPP (COGS) & pemotongan stok FEFO ${targetDo.batchPicked} (${targetDo.outletName})`,
+        description: `Pengakuan HPP (COGS) & pemotongan stok FEFO ${targetDo.batchPicked} (${targetDo.outletName}) [trace:${traceId}]`,
         debitAccountCode: '5101',
         creditAccountCode: '1301',
         amount: cogsAmount,
         status: 'POSTED',
         createdBy: 'Auto-GL Warehouse FEFO',
         affectsLiveBalance: true,
+        traceId,
+        idempotencyKey,
       });
 
       const accountDirectory: Record<string, { isHeader?: boolean; isLeaf?: boolean; isActive?: boolean; accountType?: string }> = {};
       BASE_COA_DEFINITIONS.forEach((acc) => {
         accountDirectory[acc.code] = { isHeader: false, isLeaf: true, isActive: true, accountType: acc.category };
       });
-
-      const idempotencyKey = `B2B_EPOD_${targetDo.doNumber}_${invoiceNo}`;
-      const existingKeys = state.journals.map((j) => `B2B_EPOD_${j.referenceNo}_${invoiceNo}`);
 
       const validationJournals: JournalEntry[] = candidateJournals.map((j) => ({
         id: j.id,
@@ -3543,8 +3561,11 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const glValidation = validateB2bEpodToInvoiceGl({
         doNumber: targetDo.doNumber,
         invoiceNo,
+        traceId,
         isDummySeed: false,
-        periodStatus: state.closedPeriods.includes('DES_2026') ? 'CLOSED' : 'OPEN',
+        periodStatus: periodLock.unlocked ? 'OPEN' : 'CLOSED',
+        period: 'DES_2026',
+        closedPeriods: state.closedPeriods,
         journals: validationJournals,
         accountDirectory,
         idempotencyKey,
@@ -3602,6 +3623,7 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
           outletPhone: outlet?.phone || '0812-0000-0000',
           totalAmount: billedAmount,
           paidAmount: 0,
+          traceId,
           status: 'BELUM_LUNAS',
         };
 
@@ -3642,13 +3664,20 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }));
         const queueEntry: B2bGlQueueItem = {
           id: `glq-${Date.now()}`,
+          traceId,
           doNumber: targetDo.doNumber,
           invoiceNo,
           outletName: targetDo.outletName,
           amount: billedAmount,
-          status: glValidation.status === 'PENDING_GL_REVIEW' ? 'PENDING_GL_REVIEW' : 'BLOCKED_COA_MAPPING',
+          status:
+            glValidation.status === 'SKIPPED_DUPLICATE'
+              ? 'SKIPPED_DUPLICATE'
+              : glValidation.status === 'PENDING_GL_REVIEW'
+              ? 'PENDING_GL_REVIEW'
+              : 'BLOCKED_COA_MAPPING',
           issues: glValidation.issues,
           idempotencyKey,
+          attempts: 1,
           updatedAt: new Date().toISOString(),
           draftJournals,
         };
@@ -3657,11 +3686,11 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setGlQueueItems(nextQueue);
         addAuditLog(
           'B2B_EPOD_GL_BLOCKED',
-          `e-POD ${targetDo.doNumber} -> Posting GL ditahan (${queueEntry.status}): ${glValidation.issues.map((i) => i.code).join(', ')}`,
+          `[${traceId}] e-POD ${targetDo.doNumber} -> Posting GL ditahan (${queueEntry.status}): ${glValidation.issues.map((i) => i.code).join(', ')}`,
           'WARNING'
         );
         showToast(
-          `e-POD & Faktur AR ${invoiceNo} tercatat, namun posting GL masuk antrean ${queueEntry.status} untuk Re-Run GL.`,
+          `e-POD & Faktur AR ${invoiceNo} tercatat, namun posting GL masuk antrean ${queueEntry.status} (${traceId}).`,
           'warning'
         );
         return;
@@ -3670,14 +3699,14 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       addAuditLog(
         'B2B_EPOD_TO_INVOICE_GL',
         billedTaxAmount > 0
-          ? `e-POD ${targetDo.doNumber} selesai -> Stok FEFO dipotong, Faktur AR terbit (${formatIDR(billedAmount)}), Auto-Jurnal DPP Pendapatan 4101 (${formatIDR(billedNetRevenue)}), PPN Keluaran 2102 (${formatIDR(billedTaxAmount)}), & HPP terposting di Finance GL.`
-          : `e-POD ${targetDo.doNumber} selesai -> Stok FEFO dipotong, Faktur AR terbit (${formatIDR(billedAmount)}), Auto-Jurnal AR & HPP terposting di Finance GL.`,
+          ? `[${traceId}] e-POD ${targetDo.doNumber} selesai -> Stok FEFO dipotong, Faktur AR terbit (${formatIDR(billedAmount)}), Auto-Jurnal DPP Pendapatan 4101 (${formatIDR(billedNetRevenue)}), PPN Keluaran 2102 (${formatIDR(billedTaxAmount)}), & HPP terposting di Finance GL.`
+          : `[${traceId}] e-POD ${targetDo.doNumber} selesai -> Stok FEFO dipotong, Faktur AR terbit (${formatIDR(billedAmount)}), Auto-Jurnal AR & HPP terposting di Finance GL.`,
         'INFO'
       );
       showToast(
         billedTaxAmount > 0
-          ? `e-POD Selesai! Faktur AR (${formatIDR(billedAmount)}) terbit & Jurnal Pendapatan (4101) + PPN Keluaran 11% (2102) otomatis terpisah di Finance GL.`
-          : `e-POD Selesai! Stok FEFO dipotong, Faktur AR (${formatIDR(billedAmount)}) terbit di Tagihan, & Jurnal HPP/Pendapatan otomatis masuk Finance GL.`,
+          ? `e-POD Selesai! Faktur AR (${formatIDR(billedAmount)}) terbit & Jurnal Pendapatan (4101) + PPN Keluaran 11% (2102) terposting [${traceId}].`
+          : `e-POD Selesai! Stok FEFO dipotong, Faktur AR (${formatIDR(billedAmount)}) terbit di Tagihan, & Jurnal HPP/Pendapatan otomatis masuk Finance GL [${traceId}].`,
         'success'
       );
     },
@@ -4088,6 +4117,31 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return;
       }
 
+      const reversalTraceId = target.traceId || generateTraceId('REV-B2B');
+      const reversalCheck = createBalancedReversalEntries({
+        originalJournals: [
+          {
+            id: target.id,
+            date: target.date,
+            reference: target.journalNo,
+            description: target.description,
+            lines: [
+              { accountCode: target.debitAccountCode, accountName: target.debitAccountCode, debit: target.amount, credit: 0 },
+              { accountCode: target.creditAccountCode, accountName: target.creditAccountCode, debit: 0, credit: target.amount },
+            ],
+          },
+        ],
+        period: target.period,
+        closedPeriods: state.closedPeriods,
+        reason: reason?.trim() || target.description,
+        traceId: reversalTraceId,
+        seal: LEDGER_SERVICE_SEAL,
+      });
+      if (!reversalCheck.ok) {
+        showToast(reversalCheck.error || 'Reversal gagal validasi keseimbangan/periode.', 'error');
+        return;
+      }
+
       const reversalNo = `REV-B2B-2026-${1207 + state.journals.length}`;
       setState((prev) => {
         const revEntry: B2bJournalEntry = {
@@ -4097,7 +4151,7 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
           period: target.period,
           referenceNo: target.journalNo,
           sourceType: 'MANUAL',
-          description: `JURNAL PEMBALIK (${target.journalNo}): ${reason?.trim() || target.description}`,
+          description: `JURNAL PEMBALIK (${target.journalNo}) [trace:${reversalTraceId}]: ${reason?.trim() || target.description}`,
           debitAccountCode: target.creditAccountCode,
           creditAccountCode: target.debitAccountCode,
           amount: target.amount,
@@ -4105,6 +4159,7 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
           createdBy: `MANAGER (${currentUser?.name || 'Otoritas Tertinggi'})`,
           affectsLiveBalance: true,
           reversalOfJournalNo: target.journalNo,
+          traceId: reversalTraceId,
         };
         return {
           ...prev,
@@ -4118,11 +4173,11 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       addAuditLog(
         'B2B_GL_REVERSAL_ENTRY',
-        `Jurnal Pembalik ${reversalNo} disetujui MANAGER untuk membalik ${target.journalNo} (${formatIDR(target.amount)}).`,
+        `[${reversalTraceId}] Jurnal Pembalik ${reversalNo} disetujui MANAGER untuk membalik ${target.journalNo} (Debit === Kredit: ${formatIDR(reversalCheck.totalDebit)}).`,
         'WARNING'
       );
       showToast(
-        `Jurnal Pembalik ${reversalNo} berhasil diposting oleh MANAGER! Saldo COA, P&L & Neraca otomatis terkoreksi.`,
+        `Jurnal Pembalik ${reversalNo} berhasil diposting (Debit === Kredit) [${reversalTraceId}]!`,
         'success'
       );
     },
@@ -5057,6 +5112,7 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const target = currentQueue.find((q) => q.id === itemId);
       if (!target) return false;
 
+      const traceId = target.traceId || generateTraceId('GL-RERUN');
       const drafts = Array.isArray(target.draftJournals) ? target.draftJournals : [];
       const resolvedJournals: B2bJournalEntry[] = drafts.map((d, idx) => {
         const override = accountOverrides?.[d.id];
@@ -5067,13 +5123,15 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
           period: (d.period as B2bAccountingPeriod) || 'DES_2026',
           referenceNo: d.referenceNo,
           sourceType: (d.sourceType as JournalSourceType) || 'INV',
-          description: d.description,
+          description: d.description.includes('[trace:') ? d.description : `${d.description} [trace:${traceId}]`,
           debitAccountCode: (override?.debitAccountCode ?? d.debitAccountCode).trim(),
           creditAccountCode: (override?.creditAccountCode ?? d.creditAccountCode).trim(),
           amount: d.amount,
           status: 'POSTED',
           createdBy: `Re-Run GL (${currentUser?.name || activeRbacRole})`,
           affectsLiveBalance: true,
+          traceId,
+          idempotencyKey: target.idempotencyKey,
         };
       });
 
@@ -5094,22 +5152,82 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }));
 
       const targetPeriod = (drafts[0]?.period as B2bAccountingPeriod) || 'DES_2026';
+      const periodLock = assertLedgerPeriodUnlocked(targetPeriod, state.closedPeriods);
+      const existingIdempotencyKeys = state.journals
+        .map((j) => j.idempotencyKey || '')
+        .filter(Boolean);
+
       const validation = validateB2bEpodToInvoiceGl({
         doNumber: target.doNumber,
         invoiceNo: target.invoiceNo,
+        traceId,
         isDummySeed: false,
-        periodStatus: state.closedPeriods.includes(targetPeriod) ? 'CLOSED' : 'OPEN',
+        periodStatus: periodLock.unlocked ? 'OPEN' : 'CLOSED',
+        period: targetPeriod,
+        closedPeriods: state.closedPeriods,
         journals: validationJournals,
         accountDirectory,
         idempotencyKey: target.idempotencyKey,
-        existingIdempotencyKeys: [],
+        existingIdempotencyKeys,
       });
 
-      if (!validation.valid) {
+      if (validation.status === 'SKIPPED_DUPLICATE') {
         const updatedQueue = currentQueue.map((q) =>
           q.id === itemId
             ? {
                 ...q,
+                traceId,
+                status: 'SKIPPED_DUPLICATE' as const,
+                issues: validation.issues,
+                updatedAt: new Date().toISOString(),
+                reRunHistory: [
+                  {
+                    id: `rr-${Date.now()}`,
+                    traceId,
+                    actor: currentUser?.name || activeRbacRole,
+                    timestamp: new Date().toISOString(),
+                    beforeMapping: Object.fromEntries(drafts.map((d) => [d.id, `${d.debitAccountCode}/${d.creditAccountCode}`])),
+                    afterMapping: {},
+                    status: 'SKIPPED_DUPLICATE' as const,
+                  },
+                  ...(q.reRunHistory || []),
+                ],
+              }
+            : q
+        );
+        saveB2bGlQueue(updatedQueue);
+        setGlQueueItems(updatedQueue);
+        addAuditLog(
+          'B2B_GL_RERUN_DUPLICATE_SKIP',
+          `[${traceId}] Re-Run GL dilewati (idempotency duplicate) untuk ${target.doNumber} / ${target.invoiceNo}.`,
+          'INFO'
+        );
+        showToast(`Duplikat idempotency terdeteksi — ${target.invoiceNo} tidak diposting ganda [${traceId}].`, 'info');
+        return true;
+      }
+
+      if (!validation.valid) {
+        const nextAttempts = (target.attempts || 0) + 1;
+        if (nextAttempts >= 3) {
+          enqueueDeadLetterEvent({
+            source: 'B2B_GL_POSTING',
+            eventType: 'B2B_GL_RERUN',
+            traceId,
+            idempotencyKey: target.idempotencyKey,
+            attempts: nextAttempts,
+            errorCode: validation.issues.some((i) => i.code === 'PERIOD_CLOSED_OR_INVALID')
+              ? 'PERIOD_LOCKED'
+              : 'COA_VALIDATION_BLOCKED',
+            lastError: validation.issues.map((i) => i.code).join(', '),
+            payload: { itemId, doNumber: target.doNumber, invoiceNo: target.invoiceNo, amount: target.amount },
+          });
+        }
+        const updatedQueue = currentQueue.map((q) =>
+          q.id === itemId
+            ? {
+                ...q,
+                traceId,
+                attempts: nextAttempts,
                 status: 'BLOCKED_COA_MAPPING' as const,
                 issues: validation.issues,
                 updatedAt: new Date().toISOString(),
@@ -5122,8 +5240,13 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
         saveB2bGlQueue(updatedQueue);
         setGlQueueItems(updatedQueue);
+        addAuditLog(
+          'B2B_GL_RERUN_FAILED',
+          `[${traceId}] Re-Run GL gagal (percobaan ${nextAttempts}) untuk ${target.doNumber} / ${target.invoiceNo}: ${validation.issues.map((i) => i.code).join(', ')}`,
+          'WARNING'
+        );
         showToast(
-          `Re-Run GL gagal: ${validation.issues.map((i) => i.message).join(' | ')}`,
+          `Re-Run GL gagal${nextAttempts >= 3 ? ' (dieskalasi ke DLQ)' : ''}: ${validation.issues.map((i) => i.message).join(' | ')}`,
           'error'
         );
         return false;
@@ -5140,12 +5263,14 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
         q.id === itemId
           ? {
               ...q,
+              traceId,
               status: 'POSTED' as const,
               issues: [],
               updatedAt: new Date().toISOString(),
               reRunHistory: [
                 {
                   id: `rr-${Date.now()}`,
+                  traceId,
                   actor: currentUser?.name || activeRbacRole,
                   timestamp: new Date().toISOString(),
                   beforeMapping: Object.fromEntries(drafts.map((d) => [d.id, `${d.debitAccountCode}/${d.creditAccountCode}`])),
@@ -5164,13 +5289,13 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setGlQueueItems(updatedQueue);
       addAuditLog(
         'B2B_GL_RERUN_POSTED',
-        `Re-Run GL berhasil untuk ${target.doNumber} / ${target.invoiceNo} oleh ${currentUser?.name || activeRbacRole}.`,
+        `[${traceId}] Re-Run GL berhasil untuk ${target.doNumber} / ${target.invoiceNo} oleh ${currentUser?.name || activeRbacRole}.`,
         'INFO'
       );
-      showToast(`Re-Run GL berhasil! ${resolvedJournals.length} jurnal ${target.invoiceNo} diposting ke Buku Besar.`, 'success');
+      showToast(`Re-Run GL berhasil! ${resolvedJournals.length} jurnal ${target.invoiceNo} diposting ke Buku Besar [${traceId}].`, 'success');
       return true;
     },
-    [state.closedPeriods, currentUser?.name, activeRbacRole, assertOperationalWriteAllowed, addAuditLog, showToast]
+    [state.closedPeriods, state.journals, currentUser?.name, activeRbacRole, assertOperationalWriteAllowed, addAuditLog, showToast]
   );
 
   const value: PureB2bContextValue = {

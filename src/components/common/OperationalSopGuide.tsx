@@ -335,7 +335,7 @@ export const OPERATIONAL_SOP_ENTRIES: OperationalSopEntry[] = [
       'Sistem menerapkan perlindungan di layer logika bisnis (service-layer) melalui fungsi assertTerminalServicePermission(), bukan sekadar menyembunyikan tombol UI.',
       'Terminal berprofil DO_DISPATCH (POS-02) secara permanen diblokir dari menerbitkan faktur kredit komersial, mengedit tier harga, atau memberikan diskon manual di kasir.',
       'Terminal berprofil B2B_CASH (POS-03) hanya diizinkan transaksi kas/tunai langsung dan diblokir dari penerbitan invoice dengan syarat tempo/kredit.',
-      'Akses ke konsol SuperAdmin diproteksi oleh modal gerbang PIN SUPERADMIN ("Admin123" via env/hash aman) dengan timeout sesi dan batas cooldown percobaan salah.',
+      'Akses ke konsol SuperAdmin diproteksi oleh modal gerbang PIN SUPERADMIN (diverifikasi server-side melalui env SUPERADMIN_PIN / scrypt hash) dengan timeout sesi dan batas cooldown percobaan salah.',
       'Audit log mencatat setiap penolakan izin terminal (TERMINAL_SERVICE_BLOCKED) dengan konteks lengkap: kode terminal, lane profile, device ID, dan peran pengguna.',
     ],
     checkpoints: [
@@ -347,7 +347,7 @@ export const OPERATIONAL_SOP_ENTRIES: OperationalSopEntry[] = [
       'Service-Layer Guard',
       'assertTerminalServicePermission',
       'SUPERADMIN_PIN',
-      'Admin123',
+      'Server Hash',
       'DO_DISPATCH Block',
       'B2B_CASH Block',
       'Audit Trail',

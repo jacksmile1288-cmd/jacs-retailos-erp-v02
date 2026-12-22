@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { AuditTrailTab } from './AuditTrailTab';
+import { verifySuperAdminPinWithServer } from '../../utils/envConfig';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -306,10 +307,16 @@ export const SecurityModule: React.FC = () => {
     setPinError(null);
   };
 
-  // Verify Extreme Action Passcode
-  const handleConfirmExtremeAction = () => {
-    const validPins = ['Admin123', 'admin123', '9999', '1234', activeUser?.pin || 'Admin123'];
-    if (!validPins.includes(enteredPin.trim())) {
+  // Verify Extreme Action Passcode via active user PIN or server-side SUPERADMIN_PIN endpoint
+  const handleConfirmExtremeAction = async () => {
+    const trimmed = enteredPin.trim();
+    const matchesActivePin = Boolean(activeUser?.pin && trimmed === activeUser.pin);
+    let authorized = matchesActivePin;
+    if (!authorized && trimmed) {
+      const serverCheck = await verifySuperAdminPinWithServer(trimmed);
+      authorized = serverCheck.ok;
+    }
+    if (!authorized) {
       setPinError('PIN Otorisasi Keamanan Salah! Akses Ditolak.');
 
       const failLog: SecurityAuditEvent = {
@@ -319,7 +326,7 @@ export const SecurityModule: React.FC = () => {
         source: 'Security Guard Modal',
         operator: operatorName,
         severity: 'CRITICAL',
-        details: `Gagal verifikasi PIN untuk tindakan ekstrem [${passcodeModal.actionTitle}]. PIN dimasukkan: ${enteredPin || 'Kosong'}.`,
+        details: `Gagal verifikasi PIN untuk tindakan ekstrem [${passcodeModal.actionTitle}]. PIN: [REDACTED].`,
       };
       setAuditLogs((prev) => [failLog, ...prev]);
       return;
@@ -1054,7 +1061,7 @@ export const SecurityModule: React.FC = () => {
                   </button>
                 </div>
                 <span className="text-[10px] text-slate-400 block text-center mt-1.5 font-medium">
-                  (Master PIN Security: Admin123 atau PIN Akun Aktif)
+                  (Gunakan otorisasi SUPERADMIN_PIN server atau PIN Akun Aktif)
                 </span>
               </div>
 

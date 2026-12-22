@@ -4,6 +4,7 @@ import { createSignedBackupEnvelope, sanitizeTextValue } from '../utils/security
 import { getTranslatedText } from '../utils/translations';
 import { saveThermalPrintSettings } from '../utils/printSettingsUtils';
 import { saveWhatsAppSettings } from '../utils/whatsappFormatter';
+import { redactSensitiveLogText, verifySuperAdminPinWithServer } from '../utils/envConfig';
 import {
   DEFAULT_CASH_SHORTAGE_TOLERANCE_LIMIT,
   enqueueLivePayrollAdjustment,
@@ -1423,7 +1424,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     Boolean(currentUser?.role === 'Super Admin')
   );
   const [superAdminTab, setSuperAdminTab] = useState<string>('overview');
-  const [developerPassword, setDeveloperPassword] = useState<string>('admin123');
+  const [developerPassword, setDeveloperPassword] = useState<string>('');
   const [managementAuthPin, setManagementAuthPin] = useState<string>(() => {
     try {
       const saved = localStorage.getItem(MANAGEMENT_AUTH_PIN_KEY);
@@ -1483,20 +1484,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           try {
             localStorage.setItem(DIVISION_PIN_HASHES_KEY, JSON.stringify(currentMap));
           } catch {}
-        }
-
-        if (!superAdminCodeHash) {
-          const defaultAdminHash = await hashSha256('Admin123');
-          if (mounted) {
-            setSuperAdminCodeHash(defaultAdminHash);
-            setSuperAdminCodeUpdatedAt(nowIso);
-            try {
-              localStorage.setItem(
-                SUPERADMIN_CODE_HASH_KEY,
-                JSON.stringify({ hash: defaultAdminHash, updatedAt: nowIso })
-              );
-            } catch {}
-          }
         }
       } catch {}
     };
@@ -5553,13 +5540,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         division: divisionName,
         amount: isObj && typeof actionOrLog?.amount === 'number' ? actionOrLog.amount : undefined,
         category: isObj ? actionOrLog?.category : undefined,
-        action: isObj ? (actionOrLog?.action || 'ACTION') : String(actionOrLog || 'ACTION'),
+        action: redactSensitiveLogText(isObj ? (actionOrLog?.action || 'ACTION') : String(actionOrLog || 'ACTION')),
         module: moduleName,
-        details: isObj
-          ? (actionOrLog?.details || actionOrLog?.action || '')
-          : severity
-          ? `[${severity}] ${String(actionOrLog || '')}`
-          : String(actionOrLog || ''),
+        details: redactSensitiveLogText(
+          isObj
+            ? (actionOrLog?.details || actionOrLog?.action || '')
+            : severity
+            ? `[${severity}] ${String(actionOrLog || '')}`
+            : String(actionOrLog || '')
+        ),
         level: normalizedLevel,
       };
       setAuditLogs((prev) => [entry, ...prev].slice(0, 500));
@@ -11711,7 +11700,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (targetOrPwd: string, pwdArg?: string): { success: boolean; user?: User; error?: string } => {
       const password = pwdArg !== undefined ? pwdArg : targetOrPwd;
       const matchedUser = users.find((u) => u.pin === password);
-      if (password === '1234' || password === 'admin123' || password === developerPassword || matchedUser) {
+      if ((developerPassword && password === developerPassword) || matchedUser) {
         return { success: true, user: matchedUser || currentUser || users[0] };
       }
       return { success: false, error: 'Sandi atau PIN modul tidak cocok!' };
@@ -12056,6 +12045,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (code: string): Promise<boolean> => {
       const cleaned = code.trim();
       if (!cleaned) return false;
+      // 1. Primary verification via server-side SUPERADMIN_PIN (scrypt/timingSafeEqual)
+      const serverCheck = await verifySuperAdminPinWithServer(cleaned);
+      if (serverCheck.ok) {
+        return true;
+      }
+      // 2. Fallback strictly to user-saved hash only (no hardcoded plaintext default)
       const candidateHash = await hashSha256(cleaned);
       let storedHash = superAdminCodeHash;
       if (!storedHash) {
@@ -12067,10 +12062,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         } catch {}
       }
-      if (!storedHash) {
-        storedHash = await hashSha256('Admin123');
-      }
-      const match = candidateHash === storedHash;
+      const match = Boolean(storedHash && candidateHash === storedHash);
       if (!match) {
         recordSecurityShieldEvent({
           type: 'FAILED_PIN',
@@ -12955,8 +12947,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         // 2. Penggabungan Transaksi Penjualan Kasir (POS)
+        const isNotDummyRecord = (rec: any) =>
+          Boolean(rec && typeof rec === 'object' && !rec.isDummySeed && !rec.is_dummy_seed);
         const pulledTransactions = Array.isArray(pulled.transactions)
-          ? pulled.transactions.filter((s) => Boolean(s && typeof s === 'object'))
+          ? pulled.transactions.filter(isNotDummyRecord)
           : [];
         if (pulledTransactions.length > 0) {
           const currentSales = Array.isArray(salesRef.current) ? salesRef.current : [];
@@ -12993,7 +12987,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         // 3. Penggabungan Entri Arus Keuangan
         const pulledFinance = Array.isArray(pulled.financeEntries)
-          ? pulled.financeEntries.filter((f) => Boolean(f && typeof f === 'object'))
+          ? pulled.financeEntries.filter(isNotDummyRecord)
           : [];
         if (pulledFinance.length > 0) {
           const currentFinance = Array.isArray(financeEntriesRef.current)
@@ -13017,7 +13011,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         // 4. Penggabungan Jurnal Buku Besar
         const pulledJournals = Array.isArray(pulled.journalEntries)
-          ? pulled.journalEntries.filter((j) => Boolean(j && typeof j === 'object'))
+          ? pulled.journalEntries.filter(isNotDummyRecord)
           : [];
         if (pulledJournals.length > 0) {
           const currentJournals = Array.isArray(journalEntriesRef.current)

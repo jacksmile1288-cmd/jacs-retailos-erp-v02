@@ -1,5 +1,7 @@
 export type StorageOperationalMode = 'LOCAL_ONLY' | 'ONLINE_CLOUD' | 'HYBRID_MIGRATION';
 import { isDemoSandboxMode } from '../utils/demoSandbox';
+import { getValidatedEnvConfig, redactSensitiveData } from '../utils/envConfig';
+import { enqueueDeadLetterEvent } from '../utils/eventDlq';
 
 export const STORAGE_MODE_KEY = 'jacs_storage_mode';
 
@@ -216,19 +218,11 @@ class DualBackendSyncEngine {
     supabaseAnonKey: string;
     gasWebhookUrl: string;
   } {
-    const env = (import.meta as any)?.env || {};
-    const rawSbUrl = typeof env.VITE_SUPABASE_URL === 'string' ? env.VITE_SUPABASE_URL.trim() : '';
-    const rawSbKey =
-      typeof env.VITE_SUPABASE_ANON_KEY === 'string' ? env.VITE_SUPABASE_ANON_KEY.trim() : '';
-    const rawGasUrl =
-      typeof env.VITE_GAS_WEBHOOK_URL === 'string' ? env.VITE_GAS_WEBHOOK_URL.trim() : '';
-
-    const safeSbUrl = /^https?:\/\//i.test(rawSbUrl) ? rawSbUrl : '';
-    const safeGasUrl = /^https?:\/\//i.test(rawGasUrl) ? rawGasUrl : '';
+    const validated = getValidatedEnvConfig();
     return {
-      supabaseUrl: safeSbUrl,
-      supabaseAnonKey: rawSbKey,
-      gasWebhookUrl: safeGasUrl,
+      supabaseUrl: validated.supabaseUrl,
+      supabaseAnonKey: validated.supabaseAnonKey,
+      gasWebhookUrl: validated.gasWebhookUrl,
     };
   }
 
@@ -338,11 +332,27 @@ class DualBackendSyncEngine {
       const existing: FailedDualSyncQueueItem[] = raw ? JSON.parse(raw) : [];
       const entry: FailedDualSyncQueueItem = {
         ...item,
+        payload: redactSensitiveData(item.payload),
         failedAt: new Date().toISOString(),
         reason,
       };
       const next = [entry, ...(Array.isArray(existing) ? existing : [])].slice(0, 50);
       localStorage.setItem(DUAL_FAILED_QUEUE_KEY, JSON.stringify(next));
+      enqueueDeadLetterEvent({
+        traceId: String(item.payload?.trace_id || item.payload?.traceId || item.id),
+        idempotencyKey: item.payload?.idempotency_key || item.payload?.tx_uuid || item.id,
+        source: 'DUAL_BACKEND_SYNC',
+        eventType: `${item.type}:${item.action}`,
+        attempts: item.retryCount ?? MAX_QUEUE_RETRIES,
+        maxAttempts: MAX_QUEUE_RETRIES,
+        lastError: reason,
+        errorCode: /409|conflict|duplicate/i.test(reason)
+          ? 'CONFLICT_409'
+          : (item.retryCount ?? 0) >= MAX_QUEUE_RETRIES
+          ? 'MAX_RETRIES_EXCEEDED'
+          : 'NON_RETRIABLE_HTTP',
+        payload: typeof item.payload === 'object' && item.payload !== null ? item.payload : { value: item.payload },
+      });
     } catch {}
   }
 

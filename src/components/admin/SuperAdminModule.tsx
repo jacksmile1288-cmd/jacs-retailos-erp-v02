@@ -65,6 +65,7 @@ import {
   saveSupervisorPolicy,
 } from '../../utils/rbacPermissions';
 import { runHardeningUnitTests } from '../../utils/hardeningVerification';
+import { GoLiveSmokeChecklistPanel } from './GoLiveSmokeChecklistPanel';
 import {
   ShieldAlert,
   Lock,
@@ -10010,6 +10011,7 @@ export const SuperAdminModule: React.FC = () => {
             </div>
           </div>
 
+          <GoLiveSmokeChecklistPanel isLight={isLight} onNotify={showToast} />
           <FieldChaosTestRunnerPanel
             isLight={isLight}
             domainPresentation={domainPresentation}

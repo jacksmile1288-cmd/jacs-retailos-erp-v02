@@ -37,9 +37,8 @@ export const TerminalUnlockModal: React.FC<TerminalUnlockModalProps> = ({
     // 1. Cek Sandi Master Super Admin (dinamis dari state / localStorage)
     const storedMaster = localStorage.getItem('jacs_super_admin_password');
     const isMasterMatch =
-      trimmed === developerPassword ||
-      (Boolean(storedMaster) && trimmed === storedMaster) ||
-      trimmed === 'Admin123';
+      (Boolean(developerPassword) && trimmed === developerPassword) ||
+      (Boolean(storedMaster) && trimmed === storedMaster);
 
     // 2. Tentukan Kasir Berdasarkan Terminal & PIN Kasir
     const termName = (terminal.name || '').toUpperCase();

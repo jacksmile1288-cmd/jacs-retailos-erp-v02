@@ -1,5 +1,10 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { dualBackendSync } from '../services/dualBackendSync';
+import {
+  getValidatedEnvConfig,
+  normalizeSupabasePublicKey,
+  validatePublicHttpUrl,
+} from '../utils/envConfig';
 
 export const DEFAULT_FALLBACK_SUPABASE_URL = 'https://cdjjidkzesscwlibhbng.supabase.co';
 
@@ -8,57 +13,22 @@ export interface RuntimeSupabaseCredentials {
   supabaseAnonKey?: string;
 }
 
-const stripInvisibleAndQuotes = (raw?: unknown): string =>
-  typeof raw === 'string'
-    ? raw
-        .replace(/[\u200B-\u200D\uFEFF\u0000-\u001F\u007F]/g, '')
-        .trim()
-        .replace(/^['"]+|['"]+$/g, '')
-        .trim()
-    : '';
-
 export const sanitizeAndValidateSupabaseUrl = (raw?: unknown): string => {
-  const cleaned = stripInvisibleAndQuotes(raw)
-    .replace(/\s+/g, '')
-    .replace(/\/+$/, '');
-  if (!cleaned) return '';
-
-  let candidate = cleaned;
-  if (/^https?:\/\//i.test(candidate)) {
-    candidate = candidate.replace(/^https?:\/\//i, (m) => m.toLowerCase());
-  } else if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(\/.*)?$/i.test(candidate)) {
-    candidate = `https://${candidate}`;
-  } else {
-    return '';
-  }
-
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return '';
-    }
-    if (!parsed.hostname || (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost')) {
-      return '';
-    }
-    return `${parsed.protocol}//${parsed.host}`;
-  } catch {
-    return '';
-  }
+  const res = validatePublicHttpUrl(raw, { stripPathToOrigin: true });
+  return res.valid ? res.url : '';
 };
 
-const normalizeSupabaseKey = (raw?: unknown): string =>
-  stripInvisibleAndQuotes(raw).replace(/\s+/g, '');
+const normalizeSupabaseKey = (raw?: unknown): string => normalizeSupabasePublicKey(raw);
 
-const envSupabaseUrl = sanitizeAndValidateSupabaseUrl(import.meta.env.VITE_SUPABASE_URL || '');
-const envSupabaseAnonKey = normalizeSupabaseKey(import.meta.env.VITE_SUPABASE_ANON_KEY || '');
+const validatedEnv = getValidatedEnvConfig();
+const envSupabaseUrl = validatedEnv.supabaseUrl;
+const envSupabaseAnonKey = validatedEnv.supabaseAnonKey;
 
 const isValidSupabaseUrl = (url: string): boolean => Boolean(sanitizeAndValidateSupabaseUrl(url));
 
 const isValidSupabaseKey = (key: string): boolean => Boolean(key && key.length > 0);
 
-export const isSupabaseConfigured = Boolean(
-  isValidSupabaseUrl(envSupabaseUrl) && isValidSupabaseKey(envSupabaseAnonKey)
-);
+export const isSupabaseConfigured = validatedEnv.isSupabaseEnvConfigured;
 
 const readStoredDualBackendSupabase = (): RuntimeSupabaseCredentials => {
   try {

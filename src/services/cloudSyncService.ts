@@ -12,6 +12,7 @@ import {
 } from '../lib/supabaseClient';
 import { pullLatestSnapshotFromSupabase } from './supabaseSyncService';
 import { isDemoSandboxMode } from '../utils/demoSandbox';
+import { getValidatedEnvConfig, validatePublicHttpUrl } from '../utils/envConfig';
 
 /**
  * Complete Plug-and-Play Google Apps Script (Code.gs) Bridge for JacS RetailOS ERP.
@@ -634,27 +635,14 @@ function writeJurnalAkuntansiSheet_(ss, journalEntries) {
 `;
 
 export function isValidGasWebhookUrl(url?: string | null): boolean {
-  const trimmed = String(url || '').trim();
-  if (!trimmed) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
+  return validatePublicHttpUrl(url).valid;
 }
 
 /**
  * Deployment-level default GAS Webhook URL from environment (`VITE_GAS_WEBHOOK_URL`).
  */
 export function getDefaultEnvGasWebhookUrl(): string {
-  try {
-    const raw = (import.meta as any)?.env?.VITE_GAS_WEBHOOK_URL;
-    if (typeof raw === 'string' && isValidGasWebhookUrl(raw.trim())) {
-      return raw.trim();
-    }
-  } catch {}
-  return '';
+  return getValidatedEnvConfig().gasWebhookUrl;
 }
 
 export const MAGIC_AUTOCONNECT_QUERY_PARAM = 'jacs_autoconnect';

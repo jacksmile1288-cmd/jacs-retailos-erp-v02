@@ -27,6 +27,7 @@ import {
   GlValidationResult,
 } from '../../utils/glValidator';
 import { DomainPresentationInfo } from '../../utils/businessDomainConfig';
+import { loadDeadLetterQueue } from '../../utils/eventDlq';
 import { useApp } from '../../context/AppContext';
 
 interface B2bGlPrePostingValidatorPanelProps {
@@ -52,6 +53,9 @@ export const B2bGlPrePostingValidatorPanel: React.FC<B2bGlPrePostingValidatorPan
 }) => {
   const { currentUser, activeUser, isSuperAdminAuthenticated, addAuditLog, showToast } = useApp();
   const [queueItems, setQueueItems] = useState<B2bGlQueueItem[]>(() => loadB2bGlQueue());
+  const [dlqCount, setDlqCount] = useState<number>(() =>
+    loadDeadLetterQueue().filter((d) => d.status === 'DLQ').length
+  );
   const [coaOverridesByDraft, setCoaOverridesByDraft] = useState<
     Record<string, { debitAccountCode: string; creditAccountCode: string }>
   >({});
@@ -65,14 +69,17 @@ export const B2bGlPrePostingValidatorPanel: React.FC<B2bGlPrePostingValidatorPan
 
   const refreshQueue = useCallback(() => {
     setQueueItems(loadB2bGlQueue());
+    setDlqCount(loadDeadLetterQueue().filter((d) => d.status === 'DLQ').length);
   }, []);
 
   useEffect(() => {
     const handleUpdated = () => refreshQueue();
     window.addEventListener('jacs_b2b_gl_queue_updated', handleUpdated);
+    window.addEventListener('jacs_integration_dlq_updated', handleUpdated);
     window.addEventListener('storage', handleUpdated);
     return () => {
       window.removeEventListener('jacs_b2b_gl_queue_updated', handleUpdated);
+      window.removeEventListener('jacs_integration_dlq_updated', handleUpdated);
       window.removeEventListener('storage', handleUpdated);
     };
   }, [refreshQueue]);
@@ -105,10 +112,18 @@ export const B2bGlPrePostingValidatorPanel: React.FC<B2bGlPrePostingValidatorPan
 
       refreshQueue();
 
-      if (result.success) {
+      if (result.skippedDuplicate) {
+        addAuditLog?.(
+          'B2B_GL_RERUN_DUPLICATE_SKIP',
+          `[${result.traceId || item.traceId || '-'}] Re-Run GL dilewati (duplikat idempotency) untuk ${item.doNumber} / ${item.invoiceNo}.`,
+          'INFO'
+        );
+        showToast?.(result.message, 'info');
+        onNotify?.(result.message, 'info');
+      } else if (result.success) {
         addAuditLog?.(
           'B2B_GL_RERUN_SUCCESS',
-          `Re-Run GL berhasil diposting untuk ${item.doNumber} / ${item.invoiceNo} oleh ${actorName}.`,
+          `[${result.traceId || item.traceId || '-'}] Re-Run GL berhasil diposting untuk ${item.doNumber} / ${item.invoiceNo} oleh ${actorName}.`,
           'INFO'
         );
         const msg = result.message || `Re-Run GL berhasil diposting ke Buku Besar.`;
@@ -117,7 +132,7 @@ export const B2bGlPrePostingValidatorPanel: React.FC<B2bGlPrePostingValidatorPan
       } else {
         addAuditLog?.(
           'B2B_GL_RERUN_FAILED',
-          `Re-Run GL ditolak untuk ${item.doNumber} / ${item.invoiceNo}: ${result.message}`,
+          `[${result.traceId || item.traceId || '-'}] Re-Run GL ditolak untuk ${item.doNumber} / ${item.invoiceNo}: ${result.message}`,
           'WARNING'
         );
         const msg = result.message || `Re-Run GL gagal divalidasi.`;
@@ -480,12 +495,23 @@ export const B2bGlPrePostingValidatorPanel: React.FC<B2bGlPrePostingValidatorPan
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-gray-400 mt-0.5">
-                      Nilai Faktur:{' '}
-                      <strong className="text-emerald-400 font-mono">
-                        Rp {Math.round(item.amount || 0).toLocaleString('id-ID')}
-                      </strong>{' '}
-                      | Idempotency: <code className="font-mono text-[10px]">{item.idempotencyKey || '-'}</code>
+                    <div className="text-[11px] text-gray-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span>
+                        Nilai Faktur:{' '}
+                        <strong className="text-emerald-400 font-mono">
+                          Rp {Math.round(item.amount || 0).toLocaleString('id-ID')}
+                        </strong>
+                      </span>
+                      <span>| Idempotency: <code className="font-mono text-[10px]">{item.idempotencyKey || '-'}</code></span>
+                      {item.traceId && (
+                        <span>| Trace: <code className="font-mono text-[10px] text-cyan-400">{item.traceId}</code></span>
+                      )}
+                      {typeof item.attempts === 'number' && item.attempts > 0 && (
+                        <span>| Retry: <code className="font-mono text-[10px]">{item.attempts}/3</code></span>
+                      )}
+                      {dlqCount > 0 && (
+                        <span className="font-mono text-[10px] text-rose-400">| DLQ Aktif: {dlqCount}</span>
+                      )}
                     </div>
                   </div>
                   <span
