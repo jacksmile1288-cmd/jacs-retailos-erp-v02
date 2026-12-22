@@ -49,6 +49,7 @@ import {
   SupervisorApprovalResult,
   buildSupervisorAuditMessage,
   canViewCostAndMargin,
+  evaluateTerminalActionPermission,
   isSupervisorOrOwner,
   resolveRbacRole,
   shouldRequireSupervisorPinForAction,
@@ -75,6 +76,11 @@ import {
   commitStationReceiptNumber,
   PosStationDescriptor,
   resolveSynchronizedTerminalDisplayName,
+  resolveActiveTerminalProfile,
+  peekScopedDocNumber,
+  commitScopedDocNumber,
+  getOrCreateDeviceId,
+  generateIdempotencyKey,
 } from '../../utils/terminalConfigUtils';
 import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
 import {
@@ -432,6 +438,7 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
     const iconByPosType: Record<string, React.ComponentType<{ className?: string }>> = {
       POS_RETAIL: ShoppingCart,
       POS_GROSIR_DISTRIBUSI: Store,
+      POS_DISTRIBUTOR_B2B: Truck,
       POS_FNB: UtensilsCrossed,
       POS_BANGUNAN: HardHat,
       POS_JASA_LAYANAN: Scissors,
@@ -465,6 +472,26 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
   const activeStationShift = useMemo(
     () => getOpenShiftForStation(activeStationCode) || null,
     [getOpenShiftForStation, activeStationCode]
+  );
+  const activeBranchId = useMemo(
+    () => (businessProfile?.branchCode || 'HQ').toString().trim().toUpperCase() || 'HQ',
+    [businessProfile?.branchCode]
+  );
+  const activeTerminalProfile = useMemo(
+    () =>
+      resolveActiveTerminalProfile(
+        activeStationCode,
+        businessProfile?.terminalProfiles || businessDomainConfig?.terminalProfiles,
+        businessDomainConfig?.primaryBusinessModel,
+        businessDomainConfig?.activePosTypes
+      ),
+    [
+      activeStationCode,
+      businessProfile?.terminalProfiles,
+      businessDomainConfig?.terminalProfiles,
+      businessDomainConfig?.primaryBusinessModel,
+      businessDomainConfig?.activePosTypes,
+    ]
   );
 
   useEffect(() => {
@@ -1083,7 +1110,14 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
     setIsContractorMode(false);
     setCustomerSearchQuery('');
     setIsCustomerDropdownOpen(false);
-    setReceiptNumber(peekStationReceiptNumber(activeStationCode));
+    setReceiptNumber(
+      peekScopedDocNumber({
+        branchId: activeBranchId,
+        terminalCode: activeStationCode,
+        docType: 'invoice',
+        prefix: activeTerminalProfile.doc_prefix.invoice,
+      })
+    );
     setDeliveryFleetActive(false);
     setDeliveryPolicy('LOCO');
     setDeliveryMethod('DIRECT');
@@ -1221,6 +1255,15 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
   };
 
   const handleSelectPriceTier = (newTier: PriceTier) => {
+    const laneEval = evaluateTerminalActionPermission(
+      activeRbacRole,
+      activeTerminalProfile,
+      'EDIT_PRICE_TIER'
+    );
+    if (!laneEval.allowed) {
+      showToast(laneEval.reason || 'Akses ubah tier harga diblokir oleh profil loket.', 'warning');
+      return;
+    }
     setSelectedPriceTier(newTier);
     const activeCampaigns = loadPromoCampaignsForDomain(businessDomainConfig, activeTerminal?.modelType);
     setCart((prevCart) => {
@@ -1342,15 +1385,27 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
 
   const [editingItemIndex, setEditingItemIndex] = useState<number | null>(null);
 
-  const [receiptNumber, setReceiptNumber] = useState<string>(
-    () => peekStationReceiptNumber(activeStationCode)
+  const [receiptNumber, setReceiptNumber] = useState<string>(() =>
+    peekScopedDocNumber({
+      branchId: activeBranchId,
+      terminalCode: activeStationCode,
+      docType: 'invoice',
+      prefix: activeTerminalProfile.doc_prefix.invoice,
+    })
   );
 
   useEffect(() => {
     if (sales.length === 0) {
-      setReceiptNumber(peekStationReceiptNumber(activeStationCode));
+      setReceiptNumber(
+        peekScopedDocNumber({
+          branchId: activeBranchId,
+          terminalCode: activeStationCode,
+          docType: 'invoice',
+          prefix: activeTerminalProfile.doc_prefix.invoice,
+        })
+      );
     }
-  }, [sales.length, activeStationCode]);
+  }, [sales.length, activeStationCode, activeBranchId, activeTerminalProfile.doc_prefix.invoice]);
 
   const [selectedFnbProduct, setSelectedFnbProduct] = useState<Product | null>(null);
   const [isFnbModalOpen, setIsFnbModalOpen] = useState(false);
@@ -1635,6 +1690,7 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
         pmUpper === 'GROSIR_BESAR' ||
         pmUpper === 'GROSIR_KECIL' ||
         pmUpper === 'DEPO_DISTRIBUTOR' ||
+        pmUpper === 'DISTRIBUTOR_B2B' ||
         btLower.includes('grosir') ||
         btLower.includes('distributor') ||
         btLower.includes('b2b') ||
@@ -1897,10 +1953,17 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
         setIsFnbPhotoMenuMode(true);
       }
       if (activeTerminal) {
-        setReceiptNumber(peekStationReceiptNumber(activeStationCode));
+        setReceiptNumber(
+          peekScopedDocNumber({
+            branchId: activeBranchId,
+            terminalCode: activeStationCode,
+            docType: 'invoice',
+            prefix: activeTerminalProfile.doc_prefix.invoice,
+          })
+        );
       }
     }
-  }, [isFnbMode, activeTerminal, activeStationCode, isRegisterOpen, isFnbTerminal, businessDomainConfig?.primaryBusinessModel, businessDomainConfig?.mechanismFamily, businessProfile?.businessType, isFnb]);
+  }, [isFnbMode, activeTerminal, activeStationCode, activeBranchId, activeTerminalProfile.doc_prefix.invoice, isRegisterOpen, isFnbTerminal, businessDomainConfig?.primaryBusinessModel, businessDomainConfig?.mechanismFamily, businessProfile?.businessType, isFnb]);
 
   const applyBuildingTierPricingToCart = (
     items: CartItem[],
@@ -3864,6 +3927,15 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
   }, [selectedFashionAdvisor, grandTotal]);
 
   const handleApplyQuickFashionNoteDiscount = () => {
+    const discEval = evaluateTerminalActionPermission(
+      activeRbacRole,
+      activeTerminalProfile,
+      'EDIT_DISCOUNT'
+    );
+    if (!discEval.allowed) {
+      showToast(discEval.reason || 'Loket ini tidak mengizinkan perubahan diskon.', 'warning');
+      return;
+    }
     const rawVal = Math.max(0, Number(quickDiscVal) || 0);
     if (rawVal <= 0) {
       setDiscountType('PERCENT');
@@ -3964,7 +4036,20 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
       isLocked: false,
     };
 
-    setReceiptNumber(peekStationReceiptNumber(targetStationCode));
+    const targetProfile = resolveActiveTerminalProfile(
+      targetStationCode,
+      businessProfile?.terminalProfiles || businessDomainConfig?.terminalProfiles,
+      businessDomainConfig?.primaryBusinessModel,
+      businessDomainConfig?.activePosTypes
+    );
+    setReceiptNumber(
+      peekScopedDocNumber({
+        branchId: activeBranchId,
+        terminalCode: targetStationCode,
+        docType: 'invoice',
+        prefix: targetProfile.doc_prefix.invoice,
+      })
+    );
     setActiveTerminal(unlockedTerm);
     setHasExplicitLobbyReturn(false);
 
@@ -4012,7 +4097,20 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
       terminalType: targetCard.isHybrid ? 'BACK_END' : 'FRONT_END',
     };
 
-    setReceiptNumber(peekStationReceiptNumber(targetCode));
+    const switchedProfile = resolveActiveTerminalProfile(
+      targetCode,
+      businessProfile?.terminalProfiles || businessDomainConfig?.terminalProfiles,
+      businessDomainConfig?.primaryBusinessModel,
+      businessDomainConfig?.activePosTypes
+    );
+    setReceiptNumber(
+      peekScopedDocNumber({
+        branchId: activeBranchId,
+        terminalCode: targetCode,
+        docType: 'invoice',
+        prefix: switchedProfile.doc_prefix.invoice,
+      })
+    );
     setActiveTerminal(switchedTerm);
     setHasExplicitLobbyReturn(true);
     setIsRegisterOpen(false);
@@ -4128,7 +4226,15 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
     }
     setIsQrisModalOpen(false);
     const isFleetOrder = deliveryFleetActive || deliveryMethod === 'FLEET_DELIVERY' || deliveryPolicy === 'FRANGKO';
-    const committedReceiptNumber = commitStationReceiptNumber(activeStationCode);
+    const committedReceiptNumber = commitScopedDocNumber({
+      branchId: activeBranchId,
+      terminalCode: activeStationCode,
+      docType: 'invoice',
+      prefix: activeTerminalProfile.doc_prefix.invoice,
+    });
+    const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const deviceIdNow = getOrCreateDeviceId();
+    const idempotencyKeyNow = generateIdempotencyKey(activeStationCode, 'invoice', committedReceiptNumber);
     const isLaundryDeferred = isLaundryTerminal && laundryPaymentStatus !== 'LUNAS_AWAL';
     const resolvedPaidQris = isLaundryTerminal
       ? laundryPaymentStatus === 'BAYAR_AMBIL'
@@ -4160,6 +4266,10 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
       timestamp: new Date().toISOString(),
       terminalId: activeStationCode,
       stationCode: activeStationCode,
+      terminal_code: activeStationCode,
+      device_id: deviceIdNow,
+      idempotency_key: idempotencyKeyNow,
+      syncStatus: isOfflineNow ? 'PENDING_SYNC' : undefined,
       businessType: activeTerminal.businessType || activeTerminal.businessModel || activeTerminal.modelType,
       receiptNumber: committedReceiptNumber,
       cashierName: activeUser?.name || 'Kasir',
@@ -4245,6 +4355,51 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
         effectiveMethod === 'KREDIT' ||
         effectiveMethod === 'KASBON' ||
         effectiveMethod === 'AR_CREDIT');
+    const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+    let pendingCreditCheckFlag = false;
+    if (isCreditAr) {
+      const creditTermEval = evaluateTerminalActionPermission(
+        activeRbacRole,
+        activeTerminalProfile,
+        'ISSUE_CREDIT_TERMS',
+        { isOffline: isOfflineNow }
+      );
+      if (!creditTermEval.allowed) {
+        showToast(
+          creditTermEval.reason || `Loket ${activeStationCode} (${activeTerminalProfile.lane_profile}) tidak mengizinkan transaksi tempo/kredit.`,
+          'warning'
+        );
+        return;
+      }
+      if (isOfflineNow) {
+        pendingCreditCheckFlag = true;
+      }
+      const custLimit = Number(selectedCustomer?.credit_limit || 0);
+      const nextRemainingCheck =
+        creditMeta?.remainingBalance ?? Math.max(0, totalTagihan - (Number(creditMeta?.dpAmount ?? effectiveKasbonDp) || 0));
+      if (
+        activeTerminalProfile.lane_profile === 'B2B_INVOICE' &&
+        custLimit > 0 &&
+        nextRemainingCheck > custLimit
+      ) {
+        const overrideEval = evaluateTerminalActionPermission(
+          activeRbacRole,
+          activeTerminalProfile,
+          'APPROVE_CREDIT_OVERRIDE',
+          { isOffline: isOfflineNow, hasSupervisorPinApproval: false }
+        );
+        if (!overrideEval.allowed) {
+          showToast(
+            overrideEval.reason || 'Override limit kredit pada loket B2B_INVOICE wajib approval/PIN Manager.',
+            'warning'
+          );
+          return;
+        }
+        if (overrideEval.pendingStatus === 'PENDING_CREDIT_CHECK') {
+          pendingCreditCheckFlag = true;
+        }
+      }
+    }
     const isLaundryDeferred =
       !isSplitMode && isLaundryTerminal && (laundryPaymentStatus !== 'LUNAS_AWAL' || isCreditAr);
 
@@ -4343,7 +4498,20 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
         ? Math.max(0, cashTendered - totalTagihan)
         : 0;
     const isFleetOrder = deliveryFleetActive || deliveryMethod === 'FLEET_DELIVERY' || deliveryPolicy === 'FRANGKO';
-    const committedReceiptNumber = commitStationReceiptNumber(activeStationCode);
+    const committedReceiptNumber = commitScopedDocNumber({
+      branchId: activeBranchId,
+      terminalCode: activeStationCode,
+      docType: 'invoice',
+      prefix: activeTerminalProfile.doc_prefix.invoice,
+    });
+    const deviceIdNow = getOrCreateDeviceId();
+    const idempotencyKeyNow = generateIdempotencyKey(activeStationCode, 'invoice', committedReceiptNumber);
+    const resolvedSyncStatus: 'PENDING_SYNC' | 'PENDING_CREDIT_CHECK' | undefined =
+      pendingCreditCheckFlag
+        ? 'PENDING_CREDIT_CHECK'
+        : isOfflineNow
+        ? 'PENDING_SYNC'
+        : undefined;
     const laundryTagCode = `TAG-${String(committedReceiptNumber).replace(/[^A-Z0-9]/gi, '').slice(-4)}`;
     const resolvedCustName =
       (isFnbModeActive && fnbCustomerName.trim() ? fnbCustomerName.trim() : '') ||
@@ -4377,6 +4545,10 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
       timestamp: new Date().toISOString(),
       terminalId: activeStationCode,
       stationCode: activeStationCode,
+      terminal_code: activeStationCode,
+      device_id: deviceIdNow,
+      idempotency_key: idempotencyKeyNow,
+      syncStatus: resolvedSyncStatus,
       businessType: activeTerminal.businessType || activeTerminal.businessModel || activeTerminal.modelType,
       receiptNumber: committedReceiptNumber,
       cashierName: activeUser?.name || 'Kasir',

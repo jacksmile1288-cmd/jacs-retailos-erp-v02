@@ -1,6 +1,18 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { BusinessBranch } from '../../types';
+import { BusinessBranch, BusinessModelId } from '../../types';
+import {
+  getEffectiveBusinessDomainConfig,
+  resolveDomainPresentation,
+} from '../../utils/businessDomainConfig';
+import {
+  TERMINAL_LANE_PROFILE_META,
+  getBoundPosStation,
+  getOrCreateDeviceId,
+  loadTerminalProfilesFromStorage,
+  summarizeTerminalLanes,
+  syncTerminalProfiles,
+} from '../../utils/terminalConfigUtils';
 import { 
   Building2, 
   Plus, 
@@ -15,8 +27,26 @@ import {
   X,
   Check,
   Lock,
-  Unlock
+  Unlock,
+  Monitor,
+  Cpu,
+  Shield
 } from 'lucide-react';
+
+function resolveBranchModelHint(
+  industryCategory: string | undefined,
+  fallbackPrimaryModel: BusinessModelId
+): BusinessModelId {
+  const upper = String(industryCategory || '').toUpperCase();
+  if (upper === 'DISTRIBUTOR_B2B') return 'DISTRIBUTOR_B2B';
+  if (upper === 'WHOLESALE' || upper === 'GROSIR') return 'GROSIR_BESAR';
+  if (upper === 'FNB') return 'RESTO_CAFE';
+  if (upper === 'BUILDING_MATERIALS' || upper === 'BUILDING') return 'BAHAN_BANGUNAN_MATERIAL';
+  if (upper === 'PHARMACY') return 'TOKO_OBAT_KESEHATAN';
+  if (upper === 'WORKSHOP') return 'BENGKEL_OTOMOTIF';
+  if (upper === 'RETAIL') return fallbackPrimaryModel === 'DISTRIBUTOR_B2B' ? 'MINIMARKET' : fallbackPrimaryModel;
+  return fallbackPrimaryModel;
+}
 
 export const JacsBranchManagementTab: React.FC = () => {
   const { 
@@ -25,8 +55,62 @@ export const JacsBranchManagementTab: React.FC = () => {
     updateBranch, 
     deleteBranch, 
     showToast,
+    businessProfile,
+    activeCashierQuota,
+    language,
     theme 
   } = useApp();
+
+  const activeEntityName = (() => {
+    const raw = (businessProfile?.name || businessProfile?.businessName || '').trim();
+    if (!raw || raw === '-') return 'Unit Usaha RetailOS';
+    return raw;
+  })();
+
+  const effectiveDomainConfig = useMemo(
+    () => getEffectiveBusinessDomainConfig(businessProfile),
+    [businessProfile]
+  );
+
+  const domainPresentation = resolveDomainPresentation(
+    effectiveDomainConfig,
+    language
+  );
+
+  const deviceId = useMemo(() => getOrCreateDeviceId(), []);
+  const boundStation = useMemo(() => getBoundPosStation(), []);
+  const globalQuota = Math.max(
+    1,
+    Math.min(
+      10,
+      Number(activeCashierQuota ?? effectiveDomainConfig.activeStationCount ?? businessProfile?.posUnitCount ?? 2) || 2
+    )
+  );
+
+  const synchronizedTerminalProfiles = useMemo(() => {
+    const seedPool =
+      Array.isArray(businessProfile?.terminalProfiles) && businessProfile.terminalProfiles.length > 0
+        ? businessProfile.terminalProfiles
+        : loadTerminalProfilesFromStorage();
+    return syncTerminalProfiles(
+      globalQuota,
+      seedPool,
+      effectiveDomainConfig.primaryBusinessModel,
+      effectiveDomainConfig.activePosTypes,
+      { isHybridMultiUnit: effectiveDomainConfig.isHybridMultiUnit }
+    );
+  }, [
+    businessProfile?.terminalProfiles,
+    effectiveDomainConfig.activePosTypes,
+    effectiveDomainConfig.isHybridMultiUnit,
+    effectiveDomainConfig.primaryBusinessModel,
+    globalQuota,
+  ]);
+
+  const globalLaneSummary = useMemo(
+    () => summarizeTerminalLanes(synchronizedTerminalProfiles),
+    [synchronizedTerminalProfiles]
+  );
 
   const isLight = theme === 'light';
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -66,6 +150,16 @@ export const JacsBranchManagementTab: React.FC = () => {
       slogan: 'Servis Kendaraan Terpercaya & Suku Cadang Asli',
       footerNote: 'Garansi servis berlaku 7 hari. Simpan struk ini sebagai bukti resmi.',
       activeCashierCount: 1
+    },
+    'BUILDING_MATERIALS': {
+      slogan: 'Depo Material & Proyek Konstruksi',
+      footerNote: 'Periksa kesesuaian muatan, dimensi & surat jalan (DO) sebelum bongkar.',
+      activeCashierCount: 2
+    },
+    'DISTRIBUTOR_B2B': {
+      slogan: 'Faktur B2B, Pengiriman DO & Layanan Mitra Usaha',
+      footerNote: 'Harap periksa kesesuaian faktur, segel & surat jalan (DO) saat serah terima armada.',
+      activeCashierCount: 2
     }
   };
 
@@ -80,11 +174,13 @@ export const JacsBranchManagementTab: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const clampedCount = Math.max(1, Math.min(10, Number(form.activeCashierCount) || 1));
+    const payload = { ...form, activeCashierCount: clampedCount };
     if (editingBranch) {
-      updateBranch(editingBranch.id, form);
+      updateBranch(editingBranch.id, payload);
       showToast('Cabang berhasil diperbarui');
     } else {
-      addBranch(form);
+      addBranch(payload);
       showToast('Cabang baru berhasil didaftarkan');
     }
     closeModal();
@@ -99,12 +195,12 @@ export const JacsBranchManagementTab: React.FC = () => {
       setForm({
         branchCode: `BR-${String(branches.length + 1).padStart(3, '0')}`,
         name: '',
-        industryCategory: 'RETAIL',
+        industryCategory: effectiveDomainConfig.primaryBusinessModel === 'DISTRIBUTOR_B2B' ? 'DISTRIBUTOR_B2B' : 'RETAIL',
         isHeadquarters: branches.length === 0,
         address: '',
         phone: '',
         whatsapp: '',
-        activeCashierCount: 1,
+        activeCashierCount: globalQuota,
         slogan: 'Best Price & Quality Retail',
         footerNote: 'Terima kasih atas kunjungan Anda!',
         status: 'ACTIVE'
@@ -136,14 +232,22 @@ export const JacsBranchManagementTab: React.FC = () => {
                 <h2 className="font-medium text-lg tracking-wide">
                   Manajemen Jaringan Cabang &amp; Outlet
                 </h2>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-medium uppercase tracking-widest border ${
+                <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-medium uppercase tracking-widest border ${
                   isLight ? 'bg-cyan-50 text-cyan-700 border-cyan-400/70' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                 }`}>
-                  MULTI-LOCATION ENGINE
+                  {activeEntityName}
+                </span>
+                <span
+                  title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                    isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                  }`}
+                >
+                  <span>{domainPresentation.badgeLabel}</span>
                 </span>
               </div>
               <p className={`text-xs font-normal tracking-wide mt-0.5 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
-                Daftarkan dan kelola seluruh lokasi fisik bisnis Anda. Setiap cabang dapat memiliki profil industri dan kapasitas kasir yang berbeda.
+                Daftarkan dan kelola seluruh lokasi fisik untuk <strong className={isLight ? 'text-slate-800' : 'text-slate-200'}>{activeEntityName}</strong> beserta sinkronisasi <span className="font-mono">lane_profile</span> loket dan identitas perangkat (<span className="font-mono">device_id</span>).
               </p>
             </div>
           </div>
@@ -160,6 +264,85 @@ export const JacsBranchManagementTab: React.FC = () => {
             <span>Tambah Cabang Baru</span>
           </button>
         </div>
+
+        {/* Synchronized Lane & Device ID Summary Strip */}
+        <div className={`grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 pt-4 border-t ${
+          isLight ? 'border-slate-200/80' : 'border-gray-800'
+        }`}>
+          <div className={`p-3 rounded-xl border ${
+            isLight ? 'bg-slate-50/80 border-slate-200' : 'bg-[#0d1117] border-gray-800'
+          }`}>
+            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">
+              <Cpu className="w-3.5 h-3.5 text-cyan-500" />
+              <span>Device ID Perangkat Aktif</span>
+            </div>
+            <div className={`mt-1 font-mono text-xs font-semibold tabular-nums truncate ${
+              isLight ? 'text-slate-900' : 'text-cyan-300'
+            }`}>
+              {deviceId}
+            </div>
+            <div className={`mt-0.5 text-[10px] font-mono ${isLight ? 'text-slate-500' : 'text-gray-400'}`}>
+              Loket Terikat: {boundStation?.stationCode || 'Belum Terikat'}
+            </div>
+          </div>
+
+          <div className={`p-3 rounded-xl border ${
+            isLight ? 'bg-slate-50/80 border-slate-200' : 'bg-[#0d1117] border-gray-800'
+          }`}>
+            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">
+              <Monitor className="w-3.5 h-3.5 text-emerald-500" />
+              <span>Kuota Loket Tersinkron</span>
+            </div>
+            <div className={`mt-1 font-mono text-xs font-semibold tabular-nums ${
+              isLight ? 'text-slate-900' : 'text-white'
+            }`}>
+              {globalQuota} Loket (POS-01..POS-{String(globalQuota).padStart(2, '0')})
+            </div>
+            <div className={`mt-0.5 text-[10px] font-mono ${isLight ? 'text-slate-500' : 'text-gray-400'}`}>
+              Scope PIN: TERMINAL_SESSION
+            </div>
+          </div>
+
+          <div className={`p-3 rounded-xl border ${
+            isLight ? 'bg-slate-50/80 border-slate-200' : 'bg-[#0d1117] border-gray-800'
+          }`}>
+            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">
+              <Network className="w-3.5 h-3.5 text-sky-500" />
+              <span>Distribusi Lane Aktif</span>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {globalLaneSummary.map((item) => (
+                <span
+                  key={item.lane}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border tabular-nums ${
+                    isLight
+                      ? 'bg-white border-slate-300 text-slate-800'
+                      : 'bg-[#161b22] border-gray-700 text-cyan-200'
+                  }`}
+                >
+                  {item.lane}×{item.count}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div className={`p-3 rounded-xl border ${
+            isLight ? 'bg-slate-50/80 border-slate-200' : 'bg-[#0d1117] border-gray-800'
+          }`}>
+            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">
+              <Shield className="w-3.5 h-3.5 text-amber-500" />
+              <span>Kunci Domain &amp; POS</span>
+            </div>
+            <div className={`mt-1 text-xs font-semibold truncate ${
+              isLight ? 'text-slate-900' : 'text-white'
+            }`}>
+              {domainPresentation.displayLabel}
+            </div>
+            <div className={`mt-0.5 text-[10px] font-mono ${isLight ? 'text-slate-500' : 'text-gray-400'}`}>
+              {effectiveDomainConfig.isHybridMultiUnit ? 'Hybrid Multi-Unit Aktif' : 'Terkunci Jenis Usaha'}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Branches Grid */}
@@ -173,111 +356,187 @@ export const JacsBranchManagementTab: React.FC = () => {
             <p className="text-gray-500 text-xs font-normal mt-1">Gunakan tombol di atas untuk mendaftarkan lokasi pertama Anda.</p>
           </div>
         ) : (
-          branches.map((branch) => (
-            <div 
-              key={branch.id}
-              className={`group relative p-5 rounded-2xl border transition-all duration-200 ${
-                isLight 
-                  ? 'bg-white border-cyan-500/65 shadow-[0_0_14px_rgba(6,182,212,0.14)] hover:border-cyan-500 hover:shadow-[0_0_20px_rgba(6,182,212,0.28)]' 
-                  : 'bg-[#161b22] border-cyan-500/30 shadow-[0_0_14px_rgba(6,182,212,0.06)] hover:border-cyan-400/60 hover:shadow-[0_0_18px_rgba(6,182,212,0.16)]'
-              }`}
-            >
-              {branch.isHeadquarters && (
-                <div className="absolute -top-3 left-4 px-2 py-0.5 rounded bg-rose-600 text-[10px] font-mono font-medium uppercase tracking-widest text-white shadow-lg flex items-center gap-1">
-                  <BadgeCheck className="w-3 h-3" />
-                  KANTOR PUSAT
-                </div>
-              )}
+          branches.map((branch, idx) => {
+            const isPrimaryNode = Boolean(branch.isHeadquarters) || branch.id === 'BR-001' || idx === 0;
+            const branchStationCount = Math.max(
+              1,
+              Math.min(10, Number(isPrimaryNode ? globalQuota : branch.activeCashierCount || globalQuota) || 1)
+            );
+            const branchModelHint = resolveBranchModelHint(
+              branch.industryCategory,
+              effectiveDomainConfig.primaryBusinessModel
+            );
+            const branchProfiles = isPrimaryNode
+              ? synchronizedTerminalProfiles.slice(0, branchStationCount)
+              : syncTerminalProfiles(
+                  branchStationCount,
+                  undefined,
+                  branchModelHint,
+                  effectiveDomainConfig.activePosTypes,
+                  { isHybridMultiUnit: effectiveDomainConfig.isHybridMultiUnit }
+                );
+            const branchDeviceLabel = isPrimaryNode
+              ? deviceId
+              : `${deviceId.slice(0, 10)}-${branch.branchCode || `BR${idx + 1}`}`;
 
-              <div className="flex items-start justify-between mb-4">
-                <div className="flex items-center gap-3">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${
-                    isLight ? 'bg-cyan-50/70 border-cyan-500/30 text-cyan-600' : 'bg-[#0d1117] border-cyan-500/25 text-emerald-400'
-                  }`}>
-                    <Building2 className="w-5 h-5" />
+            return (
+              <div 
+                key={branch.id}
+                className={`group relative p-5 rounded-2xl border transition-all duration-200 ${
+                  isLight 
+                    ? 'bg-white border-cyan-500/65 shadow-[0_0_14px_rgba(6,182,212,0.14)] hover:border-cyan-500 hover:shadow-[0_0_20px_rgba(6,182,212,0.28)]' 
+                    : 'bg-[#161b22] border-cyan-500/30 shadow-[0_0_14px_rgba(6,182,212,0.06)] hover:border-cyan-400/60 hover:shadow-[0_0_18px_rgba(6,182,212,0.16)]'
+                }`}
+              >
+                {branch.isHeadquarters && (
+                  <div className="absolute -top-3 left-4 px-2 py-0.5 rounded bg-rose-600 text-[10px] font-mono font-medium uppercase tracking-widest text-white shadow-lg flex items-center gap-1">
+                    <BadgeCheck className="w-3 h-3" />
+                    KANTOR PUSAT
                   </div>
-                  <div>
-                    <h3 className="font-medium text-sm tracking-wide">{branch.name}</h3>
-                    <p className="text-[10px] font-mono font-normal text-gray-500">{branch.branchCode} • {branch.industryCategory}</p>
+                )}
+
+                <div className="flex items-start justify-between mb-4">
+                  <div className="flex items-center gap-3">
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${
+                      isLight ? 'bg-cyan-50/70 border-cyan-500/30 text-cyan-600' : 'bg-[#0d1117] border-cyan-500/25 text-emerald-400'
+                    }`}>
+                      <Building2 className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-medium text-sm tracking-wide">{branch.name}</h3>
+                      <p className="text-[10px] font-mono font-normal text-gray-500">{branch.branchCode} • {branch.industryCategory}</p>
+                    </div>
+                  </div>
+                  
+                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <button 
+                      onClick={() => updateBranch(branch.id, { status: branch.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' })}
+                      className={`p-1.5 rounded-lg transition cursor-pointer ${
+                        branch.status === 'ACTIVE' 
+                          ? 'bg-amber-500/10 text-amber-500 hover:text-amber-400' 
+                          : 'bg-emerald-500/10 text-emerald-500 hover:text-emerald-400'
+                      }`}
+                      title={branch.status === 'ACTIVE' ? 'Nonaktifkan Cabang' : 'Aktifkan Cabang'}
+                    >
+                      {branch.status === 'ACTIVE' ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+                    </button>
+                    <button 
+                      onClick={() => openModal(branch)}
+                      className="p-1.5 rounded-lg hover:bg-emerald-500/10 text-gray-400 hover:text-emerald-400 transition cursor-pointer"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    <button 
+                      onClick={() => {
+                        if (confirm(`Hapus cabang ${branch.name}?`)) {
+                          deleteBranch(branch.id);
+                          showToast('Cabang berhasil dihapus');
+                        }
+                      }}
+                      className="p-1.5 rounded-lg hover:bg-rose-500/10 text-gray-400 hover:text-rose-400 transition cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
-                
-                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button 
-                    onClick={() => updateBranch(branch.id, { status: branch.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' })}
-                    className={`p-1.5 rounded-lg transition cursor-pointer ${
+
+                <div className="space-y-2 mb-3">
+                  <div className="flex items-start gap-2 text-xs font-normal">
+                    <MapPin className="w-3.5 h-3.5 text-gray-500 shrink-0 mt-0.5" />
+                    <span className="text-gray-400 line-clamp-2">{branch.address || '-'}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs font-normal">
+                    <Phone className="w-3.5 h-3.5 text-gray-500" />
+                    <span className="text-gray-400 font-mono">{branch.phone || '-'}</span>
+                  </div>
+                </div>
+
+                {/* Synchronized Terminal Lane & Device Scope per Branch */}
+                <div className={`mb-3.5 p-3 rounded-xl border space-y-2 ${
+                  isLight ? 'bg-slate-50/90 border-slate-200' : 'bg-[#0d1117] border-gray-800'
+                }`}>
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                    <span className={isLight ? 'text-slate-500' : 'text-gray-400'}>
+                      Device Scope: <strong className={isLight ? 'text-slate-800' : 'text-cyan-300'}>{branchDeviceLabel}</strong>
+                    </span>
+                    {isPrimaryNode && boundStation && (
+                      <span className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold ${
+                        isLight
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                          : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                      }`}>
+                        Terikat: {boundStation.stationCode}
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    {branchProfiles.slice(0, 4).map((tp) => {
+                      const laneMeta = TERMINAL_LANE_PROFILE_META[tp.lane_profile];
+                      return (
+                        <div
+                          key={`${branch.id}-${tp.terminal_code}`}
+                          className={`flex items-center justify-between gap-2 px-2 py-1 rounded-lg border text-[10px] font-mono tabular-nums ${
+                            isLight
+                              ? 'bg-white border-slate-200 text-slate-700'
+                              : 'bg-[#161b22] border-gray-800 text-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className={`font-bold ${isLight ? 'text-slate-900' : 'text-cyan-300'}`}>
+                              {tp.terminal_code}
+                            </span>
+                            <span className="truncate opacity-80">{laneMeta?.shortLabel || tp.lane_profile}</span>
+                          </div>
+                          <span className="text-[9px] opacity-75 shrink-0">
+                            {tp.lane_profile === 'DO_DISPATCH'
+                              ? tp.doc_prefix.do
+                              : tp.doc_prefix.invoice}
+                          </span>
+                        </div>
+                      );
+                    })}
+                    {branchProfiles.length > 4 && (
+                      <div className="text-[10px] font-mono text-gray-500 px-1">
+                        +{branchProfiles.length - 4} loket lainnya (POS-05..POS-{String(branchProfiles.length).padStart(2, '0')})
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className={`pt-3 border-t flex items-center justify-between ${
+                  isLight ? 'border-slate-100' : 'border-gray-800/50'
+                }`}>
+                  <div className="flex items-center gap-2">
+                    <div className={`px-2 py-0.5 rounded text-[10px] font-mono font-medium uppercase tracking-widest border ${
                       branch.status === 'ACTIVE' 
-                        ? 'bg-amber-500/10 text-amber-500 hover:text-amber-400' 
-                        : 'bg-emerald-500/10 text-emerald-500 hover:text-emerald-400'
-                    }`}
-                    title={branch.status === 'ACTIVE' ? 'Nonaktifkan Cabang' : 'Aktifkan Cabang'}
-                  >
-                    {branch.status === 'ACTIVE' ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
-                  </button>
-                  <button 
+                        ? isLight
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-400/70'
+                          : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                        : isLight
+                        ? 'bg-rose-50 text-rose-700 border-rose-400/70'
+                        : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                    }`}>
+                      {branch.status}
+                    </div>
+                    <div className="text-[10px] font-mono font-normal text-gray-500 tabular-nums">
+                      {branchStationCount} Loket Aktif
+                    </div>
+                  </div>
+                  
+                  <button
+                    type="button"
                     onClick={() => openModal(branch)}
-                    className="p-1.5 rounded-lg hover:bg-emerald-500/10 text-gray-400 hover:text-emerald-400 transition cursor-pointer"
+                    className={`text-[11px] font-medium flex items-center gap-1 transition cursor-pointer ${
+                      isLight ? 'text-emerald-600 hover:text-emerald-700' : 'text-emerald-400 hover:text-emerald-300'
+                    }`}
                   >
-                    <Edit3 className="w-4 h-4" />
-                  </button>
-                  <button 
-                    onClick={() => {
-                      if (confirm(`Hapus cabang ${branch.name}?`)) {
-                        deleteBranch(branch.id);
-                        showToast('Cabang berhasil dihapus');
-                      }
-                    }}
-                    className="p-1.5 rounded-lg hover:bg-rose-500/10 text-gray-400 hover:text-rose-400 transition cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
+                    Kelola Detail
+                    <ArrowRight className="w-3 h-3" />
                   </button>
                 </div>
               </div>
-
-              <div className="space-y-2.5 mb-4">
-                <div className="flex items-start gap-2 text-xs font-normal">
-                  <MapPin className="w-3.5 h-3.5 text-gray-500 shrink-0 mt-0.5" />
-                  <span className="text-gray-400 line-clamp-2">{branch.address}</span>
-                </div>
-                <div className="flex items-center gap-2 text-xs font-normal">
-                  <Phone className="w-3.5 h-3.5 text-gray-500" />
-                  <span className="text-gray-400 font-mono">{branch.phone}</span>
-                </div>
-              </div>
-
-              <div className={`pt-4 border-t flex items-center justify-between ${
-                isLight ? 'border-slate-100' : 'border-gray-800/50'
-              }`}>
-                <div className="flex items-center gap-2">
-                  <div className={`px-2 py-0.5 rounded text-[10px] font-mono font-medium uppercase tracking-widest border ${
-                    branch.status === 'ACTIVE' 
-                      ? isLight
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-400/70'
-                        : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                      : isLight
-                      ? 'bg-rose-50 text-rose-700 border-rose-400/70'
-                      : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                  }`}>
-                    {branch.status}
-                  </div>
-                  <div className="text-[10px] font-mono font-normal text-gray-500">
-                    {branch.activeCashierCount} Kasir Aktif
-                  </div>
-                </div>
-                
-                <button
-                  type="button"
-                  onClick={() => openModal(branch)}
-                  className={`text-[11px] font-medium flex items-center gap-1 transition cursor-pointer ${
-                    isLight ? 'text-emerald-600 hover:text-emerald-700' : 'text-emerald-400 hover:text-emerald-300'
-                  }`}
-                >
-                  Kelola Detail
-                  <ArrowRight className="w-3 h-3" />
-                </button>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -337,7 +596,7 @@ export const JacsBranchManagementTab: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Industri & Headquarter */}
+                {/* Industri & Kuota Loket */}
                 <div>
                   <label className="block text-[10px] font-mono font-medium text-gray-500 mb-1.5 uppercase tracking-widest">Kategori Industri</label>
                   <select 
@@ -352,22 +611,38 @@ export const JacsBranchManagementTab: React.FC = () => {
                     <option value="PHARMACY">Apotek / Farmasi</option>
                     <option value="WORKSHOP">Bengkel / Servis</option>
                     <option value="BUILDING_MATERIALS">Bahan Bangunan</option>
+                    <option value="DISTRIBUTOR_B2B">Distributor B2B</option>
                   </select>
                 </div>
 
-                <div className="flex items-center gap-3 pt-6">
-                  <button
-                    type="button"
-                    onClick={() => setForm({...form, isHeadquarters: !form.isHeadquarters})}
-                    className={`w-10 h-5 rounded-full relative transition cursor-pointer ${
-                      form.isHeadquarters ? 'bg-emerald-500' : 'bg-gray-700'
-                    }`}
-                  >
-                    <div className={`absolute top-1 w-3 h-3 rounded-full bg-white transition-all ${
-                      form.isHeadquarters ? 'left-6' : 'left-1'
-                    }`} />
-                  </button>
-                  <span className="text-xs font-medium">Kantor Pusat (HQ)</span>
+                <div className="grid grid-cols-2 gap-3 items-end">
+                  <div>
+                    <label className="block text-[10px] font-mono font-medium text-gray-500 mb-1.5 uppercase tracking-widest">Kuota Loket (1–10)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={form.activeCashierCount}
+                      onChange={e => setForm({...form, activeCashierCount: Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 1))})}
+                      className={`w-full p-2.5 rounded-xl border text-sm font-mono focus:outline-none transition ${
+                        isLight ? 'bg-slate-50 border-slate-200 focus:border-emerald-500' : 'bg-[#0d1117] border-gray-800 focus:border-emerald-500'
+                      }`}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2.5 pb-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setForm({...form, isHeadquarters: !form.isHeadquarters})}
+                      className={`w-10 h-5 rounded-full relative transition cursor-pointer shrink-0 ${
+                        form.isHeadquarters ? 'bg-emerald-500' : 'bg-gray-700'
+                      }`}
+                    >
+                      <div className={`absolute top-1 w-3 h-3 rounded-full bg-white transition-all ${
+                        form.isHeadquarters ? 'left-6' : 'left-1'
+                      }`} />
+                    </button>
+                    <span className="text-xs font-medium">Kantor Pusat</span>
+                  </div>
                 </div>
 
                 {/* Kontak */}

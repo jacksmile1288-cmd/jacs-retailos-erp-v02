@@ -8,7 +8,24 @@ import {
   canManageClosingPeriod,
   canOverrideB2bCreditLimit,
   isOwnerReadOnlyOperational,
+  assertTerminalServicePermission,
+  TerminalActionId,
 } from '../utils/rbacPermissions';
+import { JournalEntry } from '../types';
+import {
+  getBoundPosStation,
+  getOrCreateDeviceId,
+  resolveActiveTerminalProfile,
+} from '../utils/terminalConfigUtils';
+import { getEffectiveBusinessDomainConfig } from '../utils/businessDomainConfig';
+import {
+  B2bGlQueueItem,
+  B2bGlQueueJournalDraft,
+  clearB2bGlQueue,
+  loadB2bGlQueue,
+  saveB2bGlQueue,
+  validateB2bEpodToInvoiceGl,
+} from '../utils/glValidator';
 
 // ============================================================================
 // SHARED DOMAIN TYPES — SINGLE SOURCE OF TRUTH FOR PURE B2B DISTRIBUTION
@@ -702,7 +719,7 @@ const INITIAL_STORE_STATE: PureB2bStoreState = {
     {
       id: 'b2b-out-02',
       code: 'OUT-B2B-002',
-      name: 'CV Sumber Rejeki Abadi',
+      name: 'CV Karya Rejeki Abadi',
       ownerName: 'Budi Santoso',
       phone: '0811-4420-3319',
       address: 'Jl. Perintis Kemerdekaan KM 12, Tamalanrea, Makassar',
@@ -717,7 +734,7 @@ const INITIAL_STORE_STATE: PureB2bStoreState = {
       manualCreditLock: false,
       bankName: 'Bank BCA',
       bankAccountNumber: '789-021-4482',
-      bankAccountHolder: 'CV Sumber Rejeki Abadi',
+      bankAccountHolder: 'CV Karya Rejeki Abadi',
       visits: [
         {
           visitId: 'VST-9020',
@@ -1088,7 +1105,7 @@ const INITIAL_STORE_STATE: PureB2bStoreState = {
       date: '17 Des 2026',
       outletId: 'b2b-out-02',
       outletCode: 'OUT-B2B-002',
-      outletName: 'CV Sumber Rejeki Abadi',
+      outletName: 'CV Karya Rejeki Abadi',
       priceTier: 'Grosir Besar',
       salesmanName: 'Dedi Setiawan',
       routeName: 'Makassar Timur (Senin & Rabu)',
@@ -1464,7 +1481,7 @@ const INITIAL_STORE_STATE: PureB2bStoreState = {
       coaCode: '1102',
       bankName: 'Bank BCA',
       accountNumber: '128-045-9910',
-      accountHolder: 'PT Mitra Niaga Utama',
+      accountHolder: 'Entitas Bisnis Aktif',
       branchOrPurpose: 'Rekening Utama Transfer B2B & Kliring Giro',
       isActive: true,
       supportsQris: false,
@@ -1474,7 +1491,7 @@ const INITIAL_STORE_STATE: PureB2bStoreState = {
       coaCode: '1103',
       bankName: 'Bank Mandiri',
       accountNumber: '152-00-1884210-9',
-      accountHolder: 'PT Mitra Niaga Utama',
+      accountHolder: 'Entitas Bisnis Aktif',
       branchOrPurpose: 'Settlement QRIS Dinamis & Transfer Kolektor',
       isActive: true,
       supportsQris: true,
@@ -1484,7 +1501,7 @@ const INITIAL_STORE_STATE: PureB2bStoreState = {
       coaCode: '1104',
       bankName: 'Bank BNI',
       accountNumber: '0884-2190-55',
-      accountHolder: 'PT Mitra Niaga Utama',
+      accountHolder: 'Entitas Bisnis Aktif',
       branchOrPurpose: 'Penampungan Kliring Bilyet Giro Regional',
       isActive: true,
       supportsQris: false,
@@ -1533,7 +1550,7 @@ const INITIAL_STORE_STATE: PureB2bStoreState = {
       doNumber: 'DO-B2B-2026-0781',
       outletId: 'b2b-out-02',
       outletCode: 'OUT-B2B-002',
-      outletName: 'CV Sumber Rejeki Abadi',
+      outletName: 'CV Karya Rejeki Abadi',
       outletPhone: '0811-4420-3319',
       totalAmount: 21500000,
       paidAmount: 0,
@@ -1603,7 +1620,7 @@ const INITIAL_STORE_STATE: PureB2bStoreState = {
       distributorAccountId: 'dist-bank-bni',
       destBankName: 'Bank BNI',
       destAccountNumber: '0884-2190-55',
-      destAccountHolder: 'PT Mitra Niaga Utama',
+      destAccountHolder: 'Entitas Bisnis Aktif',
       transactionDate: '01 Des 2026',
       maturityDate: '14 Des 2026',
       amount: 28100000,
@@ -1618,14 +1635,14 @@ const INITIAL_STORE_STATE: PureB2bStoreState = {
       invoiceNo: 'INV-B2B-2026-1055',
       outletId: 'b2b-out-02',
       outletCode: 'OUT-B2B-002',
-      outletName: 'CV Sumber Rejeki Abadi',
+      outletName: 'CV Karya Rejeki Abadi',
       sourceBankName: 'Bank BCA',
       sourceAccountNumber: '789-021-4482',
-      sourceAccountHolder: 'CV Sumber Rejeki Abadi',
+      sourceAccountHolder: 'CV Karya Rejeki Abadi',
       distributorAccountId: 'dist-bank-bca',
       destBankName: 'Bank BCA',
       destAccountNumber: '128-045-9910',
-      destAccountHolder: 'PT Mitra Niaga Utama',
+      destAccountHolder: 'Entitas Bisnis Aktif',
       transactionDate: '12 Des 2026',
       maturityDate: '20 Des 2026',
       amount: 21500000,
@@ -1647,7 +1664,7 @@ const INITIAL_STORE_STATE: PureB2bStoreState = {
       distributorAccountId: 'dist-bank-mandiri',
       destBankName: 'Bank Mandiri',
       destAccountNumber: '152-00-1884210-9',
-      destAccountHolder: 'PT Mitra Niaga Utama',
+      destAccountHolder: 'Entitas Bisnis Aktif',
       transactionDate: '17 Des 2026',
       maturityDate: '17 Des 2026',
       amount: 9650000,
@@ -1669,7 +1686,7 @@ const INITIAL_STORE_STATE: PureB2bStoreState = {
       distributorAccountId: 'dist-bank-bca',
       destBankName: 'Bank BCA',
       destAccountNumber: '128-045-9910',
-      destAccountHolder: 'PT Mitra Niaga Utama',
+      destAccountHolder: 'Entitas Bisnis Aktif',
       transactionDate: '17 Des 2026',
       maturityDate: '17 Des 2026',
       amount: 8500000,
@@ -1728,7 +1745,7 @@ const INITIAL_STORE_STATE: PureB2bStoreState = {
       period: 'DES_2026',
       referenceNo: 'BG-BCA-990412',
       sourceType: 'GIRO',
-      description: 'Penerimaan Bilyet Giro Mundur (PDC) CV Sumber Rejeki Abadi jatuh tempo 20 Des 2026',
+      description: 'Penerimaan Bilyet Giro Mundur (PDC) CV Karya Rejeki Abadi jatuh tempo 20 Des 2026',
       debitAccountCode: '1202',
       creditAccountCode: '1201',
       amount: 21500000,
@@ -2086,6 +2103,13 @@ export interface PureB2bContextValue {
       notes?: string;
     }
   ) => void;
+
+  // B2B GL Validation Queue & Re-Run GL
+  glQueueItems: B2bGlQueueItem[];
+  reRunBlockedGlItem: (
+    itemId: string,
+    accountOverrides?: Record<string, { debitAccountCode: string; creditAccountCode: string }>
+  ) => boolean;
 }
 
 const PureB2bContext = createContext<PureB2bContextValue | null>(null);
@@ -2116,10 +2140,16 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       businessProfile?.bankAccountHolder ||
         businessProfile?.name ||
         businessProfile?.businessName ||
-        'PT Mitra Niaga Utama'
+        ''
     ).trim();
-    if (!raw || /jacs\s+enterprise/i.test(raw) || /entitas\s+distributor/i.test(raw) || /indonesia\s+midi/i.test(raw)) {
-      return 'PT Mitra Niaga Utama';
+    if (
+      !raw ||
+      /jacs\s+enterprise/i.test(raw) ||
+      /entitas\s+distributor/i.test(raw) ||
+      /indonesia\s+midi/i.test(raw) ||
+      /mitra\s+niaga\s+utama/i.test(raw)
+    ) {
+      return 'Entitas Bisnis Aktif';
     }
     return raw;
   }, [businessProfile]);
@@ -2185,6 +2215,25 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       INITIAL_STORE_STATE.payments,
       activeHolderName
     );
+    let isCleanSlateActive = false;
+    try {
+      isCleanSlateActive = localStorage.getItem('jacs_ledger_reset_active_entity_v1') === 'true';
+    } catch {}
+    if (isCleanSlateActive) {
+      return {
+        ...INITIAL_STORE_STATE,
+        salesOrders: [],
+        manifests: [],
+        deliveryOrders: [],
+        invoices: [],
+        payments: [],
+        principalPos: [],
+        supplierPayables: [],
+        creditNotes: [],
+        journals: [],
+        distributorBanks: cleanedInit.banks,
+      };
+    }
     return {
       ...INITIAL_STORE_STATE,
       distributorBanks: cleanedInit.banks,
@@ -2235,6 +2284,37 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {}
   }, [state]);
+
+  const [glQueueItems, setGlQueueItems] = useState<B2bGlQueueItem[]>(() => loadB2bGlQueue());
+
+  useEffect(() => {
+    const syncQueue = () => setGlQueueItems(loadB2bGlQueue());
+    const handleCleanSlateReset = () => {
+      setState((prev) => ({
+        ...prev,
+        salesOrders: [],
+        manifests: [],
+        deliveryOrders: [],
+        invoices: [],
+        payments: [],
+        principalPos: [],
+        supplierPayables: [],
+        creditNotes: [],
+        journals: [],
+      }));
+      clearB2bGlQueue();
+      setGlQueueItems([]);
+    };
+
+    window.addEventListener('jacs_b2b_gl_queue_updated', syncQueue);
+    window.addEventListener('jacs_clean_slate_executed', handleCleanSlateReset);
+    window.addEventListener('storage', syncQueue);
+    return () => {
+      window.removeEventListener('jacs_b2b_gl_queue_updated', syncQueue);
+      window.removeEventListener('jacs_clean_slate_executed', handleCleanSlateReset);
+      window.removeEventListener('storage', syncQueue);
+    };
+  }, []);
 
   // Helper: Live Credit Metrics computed 100% from real transactions in store
   const getOutletCreditMetrics = useCallback(
@@ -2784,6 +2864,32 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       mode: 'DRAFT' | 'SUBMIT';
     }): B2bSalesOrderRecord | null => {
       if (!assertOperationalWriteAllowed('Pembuatan Sales Order B2B')) return null;
+      const isCreditSo = payload.top !== 'Tunai' && payload.top !== 'COD';
+      const boundStationNow = getBoundPosStation();
+      if (isCreditSo && (boundStationNow || ['FINANCE', 'PURCHASING', 'HR', 'WAREHOUSE'].includes(activeRbacRole))) {
+        const domainCfg = getEffectiveBusinessDomainConfig(businessProfile);
+        const termProf = resolveActiveTerminalProfile(
+          boundStationNow?.stationCode || 'POS-01',
+          businessProfile?.terminalProfiles,
+          domainCfg.primaryBusinessModel,
+          domainCfg.activePosTypes
+        );
+        const guard = assertTerminalServicePermission({
+          role: activeRbacRole,
+          terminal: termProf,
+          action: 'ISSUE_CREDIT_TERMS',
+          deviceId: getOrCreateDeviceId(),
+        });
+        if (!guard.allowed && (boundStationNow || guard.code === 'ROLE_DENIED')) {
+          addAuditLog(
+            'TERMINAL_SERVICE_GUARD_BLOCKED',
+            `[SERVICE GUARD: ${guard.code}] Role=${guard.role} | Terminal=${guard.terminalCode} (${guard.laneProfile}) | Device=${guard.deviceId} | Action=ISSUE_CREDIT_TERMS | ${guard.reason || ''}`,
+            'SECURITY'
+          );
+          showToast(guard.reason || 'Penerbitan termin tempo diblokir oleh guard Role × TerminalProfile.', 'error');
+          return null;
+        }
+      }
       const outlet = state.outlets.find((o) => o.id === payload.outletId);
       if (!outlet || payload.rows.length === 0) return null;
 
@@ -3040,6 +3146,31 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       options?: { manifestNo?: string; warehouseSource?: WarehouseCode }
     ): DeliveryOrderRecord | null => {
       if (!assertOperationalWriteAllowed('Dispatch SO ke Gudang (Surat Jalan DO)')) return null;
+      const boundStationNow = getBoundPosStation();
+      if (boundStationNow || ['FINANCE', 'PURCHASING', 'HR'].includes(activeRbacRole)) {
+        const domainCfg = getEffectiveBusinessDomainConfig(businessProfile);
+        const termProf = resolveActiveTerminalProfile(
+          boundStationNow?.stationCode || 'POS-02',
+          businessProfile?.terminalProfiles,
+          domainCfg.primaryBusinessModel,
+          domainCfg.activePosTypes
+        );
+        const guard = assertTerminalServicePermission({
+          role: activeRbacRole,
+          terminal: termProf,
+          action: 'DISPATCH_DO',
+          deviceId: getOrCreateDeviceId(),
+        });
+        if (!guard.allowed && (activeRbacRole === 'CASHIER' || guard.code === 'ROLE_DENIED')) {
+          addAuditLog(
+            'TERMINAL_SERVICE_GUARD_BLOCKED',
+            `[SERVICE GUARD: ${guard.code}] Role=${guard.role} | Terminal=${guard.terminalCode} (${guard.laneProfile}) | Device=${guard.deviceId} | Action=DISPATCH_DO | ${guard.reason || ''}`,
+            'SECURITY'
+          );
+          showToast(guard.reason || 'Dispatch DO diblokir oleh guard Role × TerminalProfile.', 'error');
+          return null;
+        }
+      }
       const so = state.salesOrders.find((s) => s.id === soId);
       if (!so) return null;
 
@@ -3159,6 +3290,31 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       qty: number;
     }) => {
       if (!assertOperationalWriteAllowed('Pembuatan Surat Jalan DO manual')) return;
+      const boundStationNow = getBoundPosStation();
+      if (boundStationNow || ['FINANCE', 'PURCHASING', 'HR'].includes(activeRbacRole)) {
+        const domainCfg = getEffectiveBusinessDomainConfig(businessProfile);
+        const termProf = resolveActiveTerminalProfile(
+          boundStationNow?.stationCode || 'POS-02',
+          businessProfile?.terminalProfiles,
+          domainCfg.primaryBusinessModel,
+          domainCfg.activePosTypes
+        );
+        const guard = assertTerminalServicePermission({
+          role: activeRbacRole,
+          terminal: termProf,
+          action: 'DISPATCH_DO',
+          deviceId: getOrCreateDeviceId(),
+        });
+        if (!guard.allowed && (activeRbacRole === 'CASHIER' || guard.code === 'ROLE_DENIED')) {
+          addAuditLog(
+            'TERMINAL_SERVICE_GUARD_BLOCKED',
+            `[SERVICE GUARD: ${guard.code}] Role=${guard.role} | Terminal=${guard.terminalCode} (${guard.laneProfile}) | Device=${guard.deviceId} | Action=DISPATCH_DO | ${guard.reason || ''}`,
+            'SECURITY'
+          );
+          showToast(guard.reason || 'Pembuatan DO diblokir oleh guard Role × TerminalProfile.', 'error');
+          return;
+        }
+      }
       const outlet = state.outlets.find((o) => o.id === payload.outletId) || state.outlets[0];
       const skuObj = state.priceMatrix.find((p) => p.sku === payload.sku) || state.priceMatrix[0];
       const manifestObj =
@@ -3306,10 +3462,96 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const shortCreditNoteVal = Math.max(0, targetDo.totalOrderValue - billedAmount);
       const cogsAmount = Math.round(targetDo.totalCogsValue * deliveredRatio);
 
-      setState((prev) => {
-        const nextInvSeq = 1072 + prev.invoices.length;
-        const invoiceNo = `INV-B2B-2026-${nextInvSeq}`;
+      const nextInvSeq = 1072 + state.invoices.length;
+      const invoiceNo = `INV-B2B-2026-${nextInvSeq}`;
+      const baseJrnSeq = 1207 + state.journals.length;
 
+      const candidateJournals: B2bJournalEntry[] = [];
+      const jrnRevenue: B2bJournalEntry = {
+        id: `jrn-rev-${Date.now()}`,
+        journalNo: `JRN-B2B-2026-${baseJrnSeq}`,
+        date: getTodayLabel(),
+        period: 'DES_2026',
+        referenceNo: invoiceNo,
+        sourceType: 'INV',
+        description:
+          billedTaxAmount > 0
+            ? `Pengakuan Piutang & Pendapatan B2B DPP (Net PPN) e-POD ${targetDo.doNumber} (${targetDo.outletName})`
+            : `Pengakuan Piutang & Pendapatan B2B e-POD ${targetDo.doNumber} (${targetDo.outletName})`,
+        debitAccountCode: '1201',
+        creditAccountCode: '4101',
+        amount: billedTaxAmount > 0 ? billedNetRevenue : billedAmount,
+        status: 'POSTED',
+        createdBy: 'Auto-GL e-POD Engine',
+        affectsLiveBalance: true,
+      };
+      candidateJournals.push(jrnRevenue);
+
+      if (billedTaxAmount > 0) {
+        candidateJournals.unshift({
+          id: `jrn-ppn-${Date.now() + 1}`,
+          journalNo: `JRN-B2B-2026-${baseJrnSeq + 1}`,
+          date: getTodayLabel(),
+          period: 'DES_2026',
+          referenceNo: invoiceNo,
+          sourceType: 'INV',
+          description: `Pemisahan PPN Keluaran 11% (Akun 2102) Faktur ${invoiceNo} / ${targetDo.doNumber} (${targetDo.outletName})`,
+          debitAccountCode: '1201',
+          creditAccountCode: '2102',
+          amount: billedTaxAmount,
+          status: 'POSTED',
+          createdBy: 'Auto-GL Tax Engine (PPN 11%)',
+          affectsLiveBalance: true,
+        });
+      }
+
+      candidateJournals.unshift({
+        id: `jrn-cogs-${Date.now() + 2}`,
+        journalNo: `JRN-B2B-2026-${baseJrnSeq + (billedTaxAmount > 0 ? 2 : 1)}`,
+        date: getTodayLabel(),
+        period: 'DES_2026',
+        referenceNo: targetDo.doNumber,
+        sourceType: 'DO',
+        description: `Pengakuan HPP (COGS) & pemotongan stok FEFO ${targetDo.batchPicked} (${targetDo.outletName})`,
+        debitAccountCode: '5101',
+        creditAccountCode: '1301',
+        amount: cogsAmount,
+        status: 'POSTED',
+        createdBy: 'Auto-GL Warehouse FEFO',
+        affectsLiveBalance: true,
+      });
+
+      const accountDirectory: Record<string, { isHeader?: boolean; isLeaf?: boolean; isActive?: boolean; accountType?: string }> = {};
+      BASE_COA_DEFINITIONS.forEach((acc) => {
+        accountDirectory[acc.code] = { isHeader: false, isLeaf: true, isActive: true, accountType: acc.category };
+      });
+
+      const idempotencyKey = `B2B_EPOD_${targetDo.doNumber}_${invoiceNo}`;
+      const existingKeys = state.journals.map((j) => `B2B_EPOD_${j.referenceNo}_${invoiceNo}`);
+
+      const validationJournals: JournalEntry[] = candidateJournals.map((j) => ({
+        id: j.id,
+        date: j.date,
+        reference: j.referenceNo,
+        description: j.description,
+        lines: [
+          { accountCode: j.debitAccountCode, accountName: j.debitAccountCode, debit: j.amount, credit: 0 },
+          { accountCode: j.creditAccountCode, accountName: j.creditAccountCode, debit: 0, credit: j.amount },
+        ],
+      }));
+
+      const glValidation = validateB2bEpodToInvoiceGl({
+        doNumber: targetDo.doNumber,
+        invoiceNo,
+        isDummySeed: false,
+        periodStatus: state.closedPeriods.includes('DES_2026') ? 'CLOSED' : 'OPEN',
+        journals: validationJournals,
+        accountDirectory,
+        idempotencyKey,
+        existingIdempotencyKeys: existingKeys,
+      });
+
+      setState((prev) => {
         // 1. Deduct physical stock & reserved qty on FEFO batches
         const nextBatches = prev.batches.map((b) => {
           const matchedLine = targetDo.items.find((i) => i.batchId === b.id || i.batchNo === b.batchNo);
@@ -3363,66 +3605,6 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
           status: 'BELUM_LUNAS',
         };
 
-        // 5. Auto-Post Double-Entry Journals (Revenue/AR + PPN Keluaran 2102 if active + HPP/Inventory)
-        const baseJrnSeq = 1207 + prev.journals.length;
-        const postedJournals: B2bJournalEntry[] = [];
-
-        const jrnRevenue: B2bJournalEntry = {
-          id: `jrn-rev-${Date.now()}`,
-          journalNo: `JRN-B2B-2026-${baseJrnSeq}`,
-          date: getTodayLabel(),
-          period: 'DES_2026',
-          referenceNo: invoiceNo,
-          sourceType: 'INV',
-          description:
-            billedTaxAmount > 0
-              ? `Pengakuan Piutang & Pendapatan B2B DPP (Net PPN) e-POD ${targetDo.doNumber} (${targetDo.outletName})`
-              : `Pengakuan Piutang & Pendapatan B2B e-POD ${targetDo.doNumber} (${targetDo.outletName})`,
-          debitAccountCode: '1201',
-          creditAccountCode: '4101',
-          amount: billedTaxAmount > 0 ? billedNetRevenue : billedAmount,
-          status: 'POSTED',
-          createdBy: 'Auto-GL e-POD Engine',
-          affectsLiveBalance: true,
-        };
-        postedJournals.push(jrnRevenue);
-
-        if (billedTaxAmount > 0) {
-          const jrnTax: B2bJournalEntry = {
-            id: `jrn-ppn-${Date.now() + 1}`,
-            journalNo: `JRN-B2B-2026-${baseJrnSeq + 1}`,
-            date: getTodayLabel(),
-            period: 'DES_2026',
-            referenceNo: invoiceNo,
-            sourceType: 'INV',
-            description: `Pemisahan PPN Keluaran 11% (Akun 2102) Faktur ${invoiceNo} / ${targetDo.doNumber} (${targetDo.outletName})`,
-            debitAccountCode: '1201',
-            creditAccountCode: '2102',
-            amount: billedTaxAmount,
-            status: 'POSTED',
-            createdBy: 'Auto-GL Tax Engine (PPN 11%)',
-            affectsLiveBalance: true,
-          };
-          postedJournals.unshift(jrnTax);
-        }
-
-        const jrnCogs: B2bJournalEntry = {
-          id: `jrn-cogs-${Date.now() + 2}`,
-          journalNo: `JRN-B2B-2026-${baseJrnSeq + (billedTaxAmount > 0 ? 2 : 1)}`,
-          date: getTodayLabel(),
-          period: 'DES_2026',
-          referenceNo: targetDo.doNumber,
-          sourceType: 'DO',
-          description: `Pengakuan HPP (COGS) & pemotongan stok FEFO ${targetDo.batchPicked} (${targetDo.outletName})`,
-          debitAccountCode: '5101',
-          creditAccountCode: '1301',
-          amount: cogsAmount,
-          status: 'POSTED',
-          createdBy: 'Auto-GL Warehouse FEFO',
-          affectsLiveBalance: true,
-        };
-        postedJournals.unshift(jrnCogs);
-
         // Update outlet Credit Note if short-shipped
         const nextOutlets =
           shortCreditNoteVal > 0
@@ -3440,9 +3622,50 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
           salesOrders: nextSos,
           invoices: [newInvoice, ...prev.invoices],
           outlets: nextOutlets,
-          journals: [...postedJournals, ...prev.journals],
+          journals: glValidation.valid ? [...candidateJournals, ...prev.journals] : prev.journals,
         };
       });
+
+      if (!glValidation.valid) {
+        const draftJournals: B2bGlQueueJournalDraft[] = candidateJournals.map((j) => ({
+          id: j.id,
+          journalNo: j.journalNo,
+          date: j.date,
+          period: j.period,
+          referenceNo: j.referenceNo,
+          sourceType: j.sourceType,
+          description: j.description,
+          debitAccountCode: j.debitAccountCode,
+          creditAccountCode: j.creditAccountCode,
+          amount: j.amount,
+          createdBy: j.createdBy,
+        }));
+        const queueEntry: B2bGlQueueItem = {
+          id: `glq-${Date.now()}`,
+          doNumber: targetDo.doNumber,
+          invoiceNo,
+          outletName: targetDo.outletName,
+          amount: billedAmount,
+          status: glValidation.status === 'PENDING_GL_REVIEW' ? 'PENDING_GL_REVIEW' : 'BLOCKED_COA_MAPPING',
+          issues: glValidation.issues,
+          idempotencyKey,
+          updatedAt: new Date().toISOString(),
+          draftJournals,
+        };
+        const nextQueue = [queueEntry, ...loadB2bGlQueue().filter((q) => q.idempotencyKey !== idempotencyKey)];
+        saveB2bGlQueue(nextQueue);
+        setGlQueueItems(nextQueue);
+        addAuditLog(
+          'B2B_EPOD_GL_BLOCKED',
+          `e-POD ${targetDo.doNumber} -> Posting GL ditahan (${queueEntry.status}): ${glValidation.issues.map((i) => i.code).join(', ')}`,
+          'WARNING'
+        );
+        showToast(
+          `e-POD & Faktur AR ${invoiceNo} tercatat, namun posting GL masuk antrean ${queueEntry.status} untuk Re-Run GL.`,
+          'warning'
+        );
+        return;
+      }
 
       addAuditLog(
         'B2B_EPOD_TO_INVOICE_GL',
@@ -3458,7 +3681,17 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
         'success'
       );
     },
-    [state.deliveryOrders, state.outlets, assertOperationalWriteAllowed, addAuditLog, showToast]
+    [
+      state.deliveryOrders,
+      state.outlets,
+      state.salesOrders,
+      state.invoices.length,
+      state.journals,
+      state.closedPeriods,
+      assertOperationalWriteAllowed,
+      addAuditLog,
+      showToast,
+    ]
   );
 
   const transferBatchStock = useCallback(
@@ -4814,6 +5047,132 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [state.supplierPayables, currentUser?.name, assertOperationalWriteAllowed, addAuditLog, showToast]
   );
 
+  const reRunBlockedGlItem = useCallback(
+    (
+      itemId: string,
+      accountOverrides?: Record<string, { debitAccountCode: string; creditAccountCode: string }>
+    ): boolean => {
+      if (!assertOperationalWriteAllowed('Eksekusi Re-Run GL B2B')) return false;
+      const currentQueue = loadB2bGlQueue();
+      const target = currentQueue.find((q) => q.id === itemId);
+      if (!target) return false;
+
+      const drafts = Array.isArray(target.draftJournals) ? target.draftJournals : [];
+      const resolvedJournals: B2bJournalEntry[] = drafts.map((d, idx) => {
+        const override = accountOverrides?.[d.id];
+        return {
+          id: `${d.id}-rerun-${Date.now()}-${idx}`,
+          journalNo: d.journalNo,
+          date: d.date || getTodayLabel(),
+          period: (d.period as B2bAccountingPeriod) || 'DES_2026',
+          referenceNo: d.referenceNo,
+          sourceType: (d.sourceType as JournalSourceType) || 'INV',
+          description: d.description,
+          debitAccountCode: (override?.debitAccountCode ?? d.debitAccountCode).trim(),
+          creditAccountCode: (override?.creditAccountCode ?? d.creditAccountCode).trim(),
+          amount: d.amount,
+          status: 'POSTED',
+          createdBy: `Re-Run GL (${currentUser?.name || activeRbacRole})`,
+          affectsLiveBalance: true,
+        };
+      });
+
+      const accountDirectory: Record<string, { isHeader?: boolean; isLeaf?: boolean; isActive?: boolean; accountType?: string }> = {};
+      BASE_COA_DEFINITIONS.forEach((acc) => {
+        accountDirectory[acc.code] = { isHeader: false, isLeaf: true, isActive: true, accountType: acc.category };
+      });
+
+      const validationJournals: JournalEntry[] = resolvedJournals.map((j) => ({
+        id: j.id,
+        date: j.date,
+        reference: j.referenceNo,
+        description: j.description,
+        lines: [
+          { accountCode: j.debitAccountCode, accountName: j.debitAccountCode, debit: j.amount, credit: 0 },
+          { accountCode: j.creditAccountCode, accountName: j.creditAccountCode, debit: 0, credit: j.amount },
+        ],
+      }));
+
+      const targetPeriod = (drafts[0]?.period as B2bAccountingPeriod) || 'DES_2026';
+      const validation = validateB2bEpodToInvoiceGl({
+        doNumber: target.doNumber,
+        invoiceNo: target.invoiceNo,
+        isDummySeed: false,
+        periodStatus: state.closedPeriods.includes(targetPeriod) ? 'CLOSED' : 'OPEN',
+        journals: validationJournals,
+        accountDirectory,
+        idempotencyKey: target.idempotencyKey,
+        existingIdempotencyKeys: [],
+      });
+
+      if (!validation.valid) {
+        const updatedQueue = currentQueue.map((q) =>
+          q.id === itemId
+            ? {
+                ...q,
+                status: 'BLOCKED_COA_MAPPING' as const,
+                issues: validation.issues,
+                updatedAt: new Date().toISOString(),
+                draftJournals: drafts.map((d) => {
+                  const override = accountOverrides?.[d.id];
+                  return override ? { ...d, ...override } : d;
+                }),
+              }
+            : q
+        );
+        saveB2bGlQueue(updatedQueue);
+        setGlQueueItems(updatedQueue);
+        showToast(
+          `Re-Run GL gagal: ${validation.issues.map((i) => i.message).join(' | ')}`,
+          'error'
+        );
+        return false;
+      }
+
+      if (resolvedJournals.length > 0) {
+        setState((prev) => ({
+          ...prev,
+          journals: [...resolvedJournals, ...prev.journals],
+        }));
+      }
+
+      const updatedQueue = currentQueue.map((q) =>
+        q.id === itemId
+          ? {
+              ...q,
+              status: 'POSTED' as const,
+              issues: [],
+              updatedAt: new Date().toISOString(),
+              reRunHistory: [
+                {
+                  id: `rr-${Date.now()}`,
+                  actor: currentUser?.name || activeRbacRole,
+                  timestamp: new Date().toISOString(),
+                  beforeMapping: Object.fromEntries(drafts.map((d) => [d.id, `${d.debitAccountCode}/${d.creditAccountCode}`])),
+                  afterMapping: Object.fromEntries(
+                    resolvedJournals.map((j, idx) => [drafts[idx]?.id || j.id, `${j.debitAccountCode}/${j.creditAccountCode}`])
+                  ),
+                  resultJournalId: resolvedJournals[0]?.journalNo,
+                  status: 'SUCCESS' as const,
+                },
+                ...(q.reRunHistory || []),
+              ],
+            }
+          : q
+      );
+      saveB2bGlQueue(updatedQueue);
+      setGlQueueItems(updatedQueue);
+      addAuditLog(
+        'B2B_GL_RERUN_POSTED',
+        `Re-Run GL berhasil untuk ${target.doNumber} / ${target.invoiceNo} oleh ${currentUser?.name || activeRbacRole}.`,
+        'INFO'
+      );
+      showToast(`Re-Run GL berhasil! ${resolvedJournals.length} jurnal ${target.invoiceNo} diposting ke Buku Besar.`, 'success');
+      return true;
+    },
+    [state.closedPeriods, currentUser?.name, activeRbacRole, assertOperationalWriteAllowed, addAuditLog, showToast]
+  );
+
   const value: PureB2bContextValue = {
     state,
     liveCoaAccounts,
@@ -4854,6 +5213,8 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
     approveSalesReturnCn,
     rejectSalesReturnCn,
     paySupplierPayable,
+    glQueueItems,
+    reRunBlockedGlItem,
   };
 
   return <PureB2bContext.Provider value={value}>{children}</PureB2bContext.Provider>;

@@ -353,7 +353,7 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ isLight, isEn }) => {
   };
 
   const generateSlipPrintHtml = (item: (typeof payrollItems)[0]) => {
-    const companyName = (businessProfile?.name || 'PT Mitra Niaga Utama').toUpperCase();
+    const companyName = (businessProfile?.name || 'Entitas Bisnis Aktif').toUpperCase();
     const companySub = businessProfile?.headerNote || 'DOKUMEN PAYROLL RESMI ENTITAS AKTIF';
     const companyAddress =
       businessProfile?.address || 'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245';
@@ -1675,7 +1675,7 @@ Disetujui Oleh: Siti Rahma, S.E. (Manager Finance & HRD)`;
                     </span>
                   </div>
                   <div className="text-[11px] font-mono font-normal text-slate-400">
-                    {businessProfile?.name || 'PT Mitra Niaga Utama'} &bull; {businessProfile?.address || 'Makassar, Indonesia'} &bull; Dokumen Resmi Payroll
+                    {businessProfile?.name || 'Entitas Bisnis Aktif'} &bull; {businessProfile?.address || 'Alamat Entitas Aktif'} &bull; Dokumen Resmi Payroll
                   </div>
                 </div>
               </div>
@@ -1728,7 +1728,7 @@ Disetujui Oleh: Siti Rahma, S.E. (Manager Finance & HRD)`;
                     <div className="flex items-start justify-between">
                       <div>
                         <div className="text-xl font-medium tracking-tight text-slate-900 uppercase">
-                          {businessProfile?.name || 'PT Mitra Niaga Utama'}
+                          {businessProfile?.name || 'Entitas Bisnis Aktif'}
                         </div>
                         <div className="text-[11px] font-mono font-normal text-sky-700 tracking-widest uppercase">
                           {businessProfile?.headerNote || 'DOKUMEN PAYROLL RESMI ENTITAS AKTIF'}
@@ -1960,7 +1960,7 @@ Disetujui Oleh: Siti Rahma, S.E. (Manager Finance & HRD)`;
 
                     {/* Catatan Kaki */}
                     <div className="text-[11px] text-slate-400 text-center italic pt-1">
-                      * Slip gaji ini merupakan dokumen rahasia dan bukti pembayaran resmi dari {businessProfile?.name || 'PT Mitra Niaga Utama'}.
+                      * Slip gaji ini merupakan dokumen rahasia dan bukti pembayaran resmi dari {businessProfile?.name || 'Entitas Bisnis Aktif'}.
                     </div>
                   </div>
                 );

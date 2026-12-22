@@ -357,7 +357,7 @@ export const AboutSystemModal: React.FC<AboutSystemModalProps> = ({
                   Independent Module Lock
                 </h5>
                 <p className="text-[11px] text-gray-400 leading-relaxed">
-                  Setiap modul ber-password memiliki status penguncian mandiri dan validasi PIN terpisah (PIN default: 1234), menjamin pemisahan wewenang (Segregation of Duties).
+                  Setiap modul ber-password memiliki status penguncian mandiri dan validasi PIN terpisah sesuai kebijakan otorisasi RBAC, menjamin pemisahan wewenang (Segregation of Duties).
                 </p>
               </div>
 

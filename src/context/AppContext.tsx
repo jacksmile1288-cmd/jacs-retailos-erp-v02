@@ -101,6 +101,7 @@ import {
   ACTIVE_CASHIER_QUOTA_STORAGE_KEY,
   createBusinessDomainConfig,
   deriveExecutiveVerticalFromProfile,
+  getBusinessModelDefinition,
   getEffectiveBusinessDomainConfig,
   getStoredActiveCashierQuota,
   loadActiveBusinessProfileFromStorage,
@@ -111,19 +112,26 @@ import {
 import {
   clearBoundPosStation,
   getBoundPosStation,
+  getOrCreateDeviceId,
+  loadTerminalProfilesFromStorage,
   normalizeStationCode,
   PosStationBinding,
+  resolveActiveTerminalProfile,
   resolveSynchronizedTerminalDisplayName,
-  setBoundPosStation
+  saveTerminalProfilesToStorage,
+  setBoundPosStation,
+  syncTerminalProfiles,
 } from '../utils/terminalConfigUtils';
 import { buildSalePromoAccountingBreakdown } from '../utils/promoEngine';
 import {
+  assertTerminalServicePermission,
   canConfigureEntityProfile,
   canManageGovernance,
   canManageUsersAndRoles,
   canResetSupervisorPin,
   isOwnerReadOnlyOperational,
   resolveRbacRole,
+  TerminalActionId,
 } from '../utils/rbacPermissions';
 import {
   BUILDING_HARDWARE_PRODUCTS,
@@ -247,6 +255,37 @@ import {
   pushStockMovementToGAS,
 } from '../services/gasSyncService';
 import { verifyAndDecodeSession, hashSha256 } from '../utils/securityUtils';
+import { clearB2bGlQueue } from '../utils/glValidator';
+
+const LEGACY_TEST_AUDIT_REGEX =
+  /OpenMode\s*User|GATEWAY_OPEN_MODE_LOGIN|OPEN_MODE_LOGIN|Budi\s+Santoso|CV\s+Sumber\s+Rejeki\s+Abadi|TRF-970362|PT\s+Mitra\s+Niaga(\s+Utama)?|Bumi\s+Daya\s+Indah(\s+Mart)?|Minimarket\s+Sumber\s+Rejeki|JacS\s+Grosir\s*&\s*Distributor\s+Demo|BACKUP_MIGRASI_LOKAL\.json|BACKUP_TOKO_OFFLINE_TGL\.json|jacs-backup-(?:TOKO|PTMN|BDIM|MSR|DEMO)-/i;
+
+const isLegacyDemoBranchName = (name?: string | null): boolean => {
+  const s = String(name || '').trim();
+  if (!s) return true;
+  return (
+    /jacs\s+grosir\s*&\s*distributor\s*demo/i.test(s) ||
+    /distributor\s+demo/i.test(s) ||
+    /demo\s+sandbox/i.test(s) ||
+    /mitra\s+niaga/i.test(s) ||
+    /bumi\s+daya\s+indah/i.test(s) ||
+    /sumber\s+rejeki/i.test(s) ||
+    /indonesia\s+midi/i.test(s)
+  );
+};
+
+const resolveSyncedPrimaryBranchName = (entityName?: string | null): string => {
+  const cleanEntity = String(entityName || '').trim();
+  if (
+    !cleanEntity ||
+    cleanEntity === '-' ||
+    cleanEntity === 'Unit Usaha RetailOS' ||
+    isLegacyDemoBranchName(cleanEntity)
+  ) {
+    return 'BR-001 — Unit Utama';
+  }
+  return `${cleanEntity} — Unit Utama`;
+};
 import {
   INITIAL_USERS,
   INITIAL_TERMINALS,
@@ -499,7 +538,7 @@ export interface AppContextType {
   transactions: Sale[];
   setSales: React.Dispatch<React.SetStateAction<Sale[]>>;
   addSale: (sale: Sale) => void;
-  processPayment: (payload: PaymentPayload) => Sale;
+  processPayment: (payload: PaymentPayload) => Sale | null;
   showReceipt: (s: Sale) => void;
   closeReceipt: () => void;
   isReceiptModalOpen: boolean;
@@ -551,7 +590,10 @@ export interface AppContextType {
   offlineQueue: any[];
   syncOfflineTransactions: () => Promise<{ success: boolean; syncedCount: number; message: string }>;
   executeCloudSync: (customConfig?: DualBackendConfig) => Promise<CloudSyncResult>;
-  pullCloudSyncData: (customConfig?: DualBackendConfig) => Promise<CloudPullResult>;
+  pullCloudSyncData: (
+    customConfig?: DualBackendConfig,
+    options?: { silent?: boolean; skipAutoSyncOnReset?: boolean }
+  ) => Promise<CloudPullResult>;
   testCloudEndpoints: (customConfig?: DualBackendConfig) => Promise<CloudConnectionPingResult>;
   activeBackendProvider: 'SUPABASE' | 'GAS' | 'LOCAL';
   setActiveBackendProvider: (provider: 'SUPABASE' | 'GAS' | 'LOCAL') => void;
@@ -758,6 +800,10 @@ export interface AppContextType {
   clearSystemErrorLogs: () => void;
   addAuditLog: (actionOrLog: any, moduleOrDetails?: string, severity?: string) => void;
   pruneOldAuditLogs: (keepCount?: number) => { removedCount: number; remainingCount: number; message: string };
+  archiveAndPurgeLegacyTestLogs: (options?: {
+    silent?: boolean;
+    sourceAuditLogs?: AuditLog[];
+  }) => { purgedCount: number; remainingCount: number; archivedAt: string; message: string };
   restoreSystemSnapshot: (snapshot: any) => { success: boolean; restoredKeys: string[]; message: string };
 
   sheetConfig: SheetConfig;
@@ -839,9 +885,25 @@ export interface AppContextType {
   resetDemoSalesAndRestock: () => { success: boolean; message: string };
   isProductionMode: boolean;
   toggleProductionMode: () => void;
-  cleanSlateTransactions: () => { success: boolean; message: string };
-  resetLedgerToActiveEntity: () => { success: boolean; message: string };
-  initializeCleanClientData: () => { success: boolean; message: string };
+  cleanSlateTransactions: (options?: {
+    skipAutoSyncOnReset?: boolean;
+    resetBackupCounter?: boolean;
+    purgeLegacyLogs?: boolean;
+  }) => {
+    success: boolean;
+    message: string;
+    purgedLegacyCount?: number;
+    backupCounterReset?: boolean;
+    autoSyncSkipped?: boolean;
+  };
+  resetLedgerToActiveEntity: (options?: { skipAutoSyncOnReset?: boolean }) => { success: boolean; message: string };
+  initializeCleanClientData: (options?: {
+    skipAutoSyncOnReset?: boolean;
+    resetBackupCounter?: boolean;
+    purgeLegacyLogs?: boolean;
+  }) => { success: boolean; message: string };
+  skipAutoSyncOnReset: boolean;
+  setSkipAutoSyncOnReset: (enabled: boolean) => void;
   isLedgerReset: boolean;
   isMasterCatalogWiped: boolean;
   isIntegratedDemoMode: boolean;
@@ -872,7 +934,14 @@ export interface AppContextType {
     message: string;
     timestamp: string;
   };
-  executeSystemResetByLevel: (level: 1 | 2 | 3 | 4) => {
+  executeSystemResetByLevel: (
+    level: 1 | 2 | 3 | 4,
+    options?: {
+      skipAutoSyncOnReset?: boolean;
+      resetBackupCounter?: boolean;
+      purgeLegacyLogs?: boolean;
+    }
+  ) => {
     success: boolean;
     level: 1 | 2 | 3 | 4;
     title: string;
@@ -885,7 +954,11 @@ export interface AppContextType {
     message: string;
     timestamp: string;
   };
-  clearDemoDataToZero: () => {
+  clearDemoDataToZero: (options?: {
+    skipAutoSyncOnReset?: boolean;
+    resetBackupCounter?: boolean;
+    purgeLegacyLogs?: boolean;
+  }) => {
     success: boolean;
     title: string;
     message: string;
@@ -971,6 +1044,13 @@ export interface AppContextType {
   setAutoBackupIntervalHours: (hours: 6 | 12 | 24) => void;
   lastAutoBackupAt: string | null;
   setLastAutoBackupAt: (iso: string | null) => void;
+  backupCount: number;
+  incrementBackupCounter: () => number;
+  resetBackupCounters: (options?: { silent?: boolean }) => {
+    previousCount: number;
+    clearedLastBackupAt: string | null;
+    message: string;
+  };
   buildTimestampedBackupFilename: () => string;
   triggerSilentAutoBackupIfDue: (triggerSource?: string) => Promise<boolean>;
 
@@ -1008,6 +1088,7 @@ const MASTER_CATALOG_WIPED_KEY = `${STORAGE_PREFIX}master_catalog_wiped_v1`;
 const INTEGRATED_DEMO_MODE_KEY = `${STORAGE_PREFIX}integrated_demo_mode_v1`;
 const IDLE_AUTOLOCK_MINUTES_KEY = `${STORAGE_PREFIX}idle_autolock_minutes_v1`;
 const SECURITY_SHIELD_STATS_KEY = `${STORAGE_PREFIX}security_shield_stats_v1`;
+const SKIP_AUTO_SYNC_ON_RESET_KEY = `${STORAGE_PREFIX}skip_auto_sync_on_reset_v1`;
 const ALL_DIVISION_IDS = ['executive', 'finance', 'purchasing', 'pos', 'warehouse', 'hr'] as const;
 
 const parseErrorStackSummary = (
@@ -1135,286 +1216,11 @@ const normalizeProductPricing = (product: Partial<Product>, idx: number = 0): Pr
   };
 };
 
-const INITIAL_PRODUCTS: Product[] = [
-  {
-    id: 'SKU-001',
-    barcode: '8992727123456',
-    sku: 'SKU-001',
-    name: 'Kao Attack Clean Maximizer Powder Sachet 6x40 Gr',
-    brand: 'KAO ATTACK',
-    category: 'Powder Detergent',
-    categoryCode: 2,
-    costPrice: 8000,
-    cost_price: 8000,
-    sellingPrice: 9600,
-    sell_price: 9600,
-    price_retail: 9600,
-    retailPrice: 9600,
-    price: 9600,
-    memberPrice: 9200,
-    price_member: 9200,
-    wholesalePrice: 8800,
-    price_wholesale: 8800,
-    stock: 120,
-    minStock: 20,
-    min_stock: 20,
-    unit: 'Pack',
-    status: 'Active'
-  },
-  {
-    id: 'SKU-002',
-    barcode: '8992696654321',
-    sku: 'SKU-002',
-    name: 'Dancow Balita Efa Madu Box 200 Gr',
-    brand: 'DANCOW',
-    category: 'Powder Milk',
-    categoryCode: 3,
-    costPrice: 18500,
-    cost_price: 18500,
-    sellingPrice: 22200,
-    sell_price: 22200,
-    price_retail: 22200,
-    retailPrice: 22200,
-    price: 22200,
-    memberPrice: 21300,
-    price_member: 21300,
-    wholesalePrice: 20400,
-    price_wholesale: 20400,
-    stock: 85,
-    minStock: 15,
-    min_stock: 15,
-    unit: 'Box',
-    status: 'Active'
-  },
-  {
-    id: 'SKU-003',
-    barcode: '8993333999888',
-    sku: 'SKU-003',
-    name: 'Bimoli Minyak Goreng Botol 2 Lt',
-    brand: 'BIMOLI',
-    category: 'Cooking Oil',
-    categoryCode: 5,
-    costPrice: 31000,
-    cost_price: 31000,
-    sellingPrice: 37200,
-    sell_price: 37200,
-    price_retail: 37200,
-    retailPrice: 37200,
-    price: 37200,
-    memberPrice: 35700,
-    price_member: 35700,
-    wholesalePrice: 34100,
-    price_wholesale: 34100,
-    stock: 95,
-    minStock: 20,
-    min_stock: 20,
-    unit: 'Btl/Can',
-    status: 'Active'
-  },
-  {
-    id: 'SKU-004',
-    barcode: '8998888111222',
-    sku: 'SKU-004',
-    name: 'Indomie Goreng Spesial Pack 5x85 Gr',
-    brand: 'INDOMIE',
-    category: 'Instant Noodle',
-    categoryCode: 90,
-    costPrice: 13000,
-    cost_price: 13000,
-    sellingPrice: 15600,
-    sell_price: 15600,
-    price_retail: 15600,
-    retailPrice: 15600,
-    price: 15600,
-    memberPrice: 15000,
-    price_member: 15000,
-    wholesalePrice: 14300,
-    price_wholesale: 14300,
-    stock: 210,
-    minStock: 30,
-    min_stock: 30,
-    unit: 'Pack',
-    status: 'Active'
-  },
-  {
-    id: 'SKU-005',
-    barcode: '8997777333444',
-    sku: 'SKU-005',
-    name: 'Beras Ramos Kepala Super Karung 5 Kg',
-    brand: 'RAMOS',
-    category: 'Rice',
-    categoryCode: 342,
-    costPrice: 62000,
-    cost_price: 62000,
-    sellingPrice: 74400,
-    sell_price: 74400,
-    price_retail: 74400,
-    retailPrice: 74400,
-    price: 74400,
-    memberPrice: 71300,
-    price_member: 71300,
-    wholesalePrice: 68200,
-    price_wholesale: 68200,
-    stock: 60,
-    minStock: 10,
-    min_stock: 10,
-    unit: 'Kg/Sak',
-    status: 'Active'
-  }
-];
+const INITIAL_PRODUCTS: Product[] = [];
 
-const INITIAL_SALES: Sale[] = [
-  {
-    transaction_id: 'INV-2026-0001',
-    date: new Date(Date.now() - 3600000 * 5).toISOString(),
-    created_at: new Date(Date.now() - 3600000 * 5).toISOString(),
-    cashier_id: 'USR-01',
-    cashier_name: 'Ismail',
-    terminal_name: 'KASIR 01',
-    terminalId: 'T-01',
-    items_summary: 'Bimoli Minyak Goreng Botol 2 Lt (x50), Beras Ramos Kepala Super Karung 5 Kg (x80)',
-    items: [
-      {
-        product: INITIAL_PRODUCTS[2],
-        quantity: 50,
-        subtotal: 1860000,
-        costPrice: 31000,
-        ...( { productId: 'SKU-003', barcode: '8993333999888', name: 'Bimoli Minyak Goreng Botol 2 Lt', qty: 50, price: 37200 } as any )
-      },
-      {
-        product: INITIAL_PRODUCTS[4],
-        quantity: 80,
-        subtotal: 5952000,
-        costPrice: 62000,
-        ...( { productId: 'SKU-005', barcode: '8997777333444', name: 'Beras Ramos Kepala Super Karung 5 Kg', qty: 80, price: 74400 } as any )
-      }
-    ],
-    subtotal: 7812000,
-    discount: 0,
-    total_amount: 7812000,
-    payment_method: 'QRIS',
-    amount_paid: 7812000,
-    change_amount: 0,
-    status: 'COMPLETED',
-    businessSector: 'RETAIL',
-    businessName: 'JacS Enterprise Demo Ritel',
-    isDemoSeed: true,
-    ...( { id: 'INV-2026-0001', timestamp: new Date(Date.now() - 3600000 * 5).toISOString(), cashierId: 'USR-01', cashierName: 'Ismail', total: 7812000, paymentMethod: 'QRIS', amountPaid: 7812000, change: 0 } as any )
-  },
-  {
-    transaction_id: 'INV-2026-0002',
-    date: new Date(Date.now() - 3600000 * 2).toISOString(),
-    created_at: new Date(Date.now() - 3600000 * 2).toISOString(),
-    cashier_id: 'USR-01',
-    cashier_name: 'Ismail',
-    terminal_name: 'KASIR 01',
-    terminalId: 'T-01',
-    items_summary: 'Indomie Goreng Spesial Pack 5x85 Gr (x150), Dancow Balita Efa Madu Box 200 Gr (x78)',
-    items: [
-      {
-        product: INITIAL_PRODUCTS[3],
-        quantity: 150,
-        subtotal: 2340000,
-        costPrice: 13000,
-        ...( { productId: 'SKU-004', barcode: '8998888111222', name: 'Indomie Goreng Spesial Pack 5x85 Gr', qty: 150, price: 15600 } as any )
-      },
-      {
-        product: INITIAL_PRODUCTS[1],
-        quantity: 78,
-        subtotal: 1748000,
-        costPrice: 18500,
-        ...( { productId: 'SKU-002', barcode: '8992696654321', name: 'Dancow Balita Efa Madu Box 200 Gr', qty: 78, price: 22410 } as any )
-      }
-    ],
-    subtotal: 4088000,
-    discount: 0,
-    total_amount: 4088000,
-    payment_method: 'CASH',
-    amount_paid: 4100000,
-    change_amount: 12000,
-    status: 'COMPLETED',
-    businessSector: 'RETAIL',
-    businessName: 'JacS Enterprise Demo Ritel',
-    isDemoSeed: true,
-    ...( { id: 'INV-2026-0002', timestamp: new Date(Date.now() - 3600000 * 2).toISOString(), cashierId: 'USR-01', cashierName: 'Ismail', total: 4088000, paymentMethod: 'CASH', amountPaid: 4100000, change: 12000 } as any )
-  }
-];
+const INITIAL_SALES: Sale[] = [];
 
-// Saldo Kas Awal + Beban HPP Riil Tersinkronisasi
-const INITIAL_FINANCE: FinanceEntry[] = [
-  {
-    id: 'FIN-OPENING-001',
-    date: new Date(Date.now() - 86400000).toISOString(),
-    type: 'INCOME',
-    category: 'Modal Kas & Bank Operasional',
-    account_target: '1-10002 · Bank Operasional',
-    description: 'Saldo Awal Kas Liquid JacS Enterprise',
-    amount: 451000000,
-    payment_method: 'BANK_TRANSFER',
-    reference: 'CAP-2026-01',
-    ...( { paymentMethod: 'BANK_TRANSFER', referenceId: 'CAP-2026-01' } as any )
-  },
-  {
-    id: 'FIN-REV-001',
-    date: new Date(Date.now() - 3600000 * 5).toISOString(),
-    type: 'INCOME',
-    category: 'Penjualan POS Ritel',
-    account_target: '4-10101 · Pendapatan Penjualan',
-    description: 'Pendapatan Struk #INV-2026-0001',
-    amount: 7812000,
-    payment_method: 'QRIS',
-    reference: 'INV-2026-0001',
-    businessSector: 'RETAIL',
-    businessName: 'JacS Enterprise Demo Ritel',
-    isDemoSeed: true,
-    ...( { paymentMethod: 'QRIS', referenceId: 'INV-2026-0001' } as any )
-  },
-  {
-    id: 'FIN-HPP-001',
-    date: new Date(Date.now() - 3600000 * 5).toISOString(),
-    type: 'EXPENSE',
-    category: 'HPP',
-    account_target: '5-10101 · Harga Pokok Penjualan (HPP)',
-    description: 'Beban Pokok Penjualan (HPP) Struk #INV-2026-0001',
-    amount: 6510000, // (50 * 31.000) + (80 * 62.000)
-    payment_method: 'SYSTEM_AUTO',
-    reference: 'INV-2026-0001',
-    businessSector: 'RETAIL',
-    businessName: 'JacS Enterprise Demo Ritel',
-    isDemoSeed: true,
-    ...( { paymentMethod: 'SYSTEM_AUTO', referenceId: 'INV-2026-0001' } as any )
-  },
-  {
-    id: 'FIN-REV-002',
-    date: new Date(Date.now() - 3600000 * 2).toISOString(),
-    type: 'INCOME',
-    category: 'Penjualan POS Ritel',
-    account_target: '4-10101 · Pendapatan Penjualan',
-    description: 'Pendapatan Struk #INV-2026-0002',
-    amount: 4088000,
-    payment_method: 'CASH',
-    reference: 'INV-2026-0002',
-    businessSector: 'RETAIL',
-    businessName: 'JacS Enterprise Demo Ritel',
-    isDemoSeed: true,
-    ...( { paymentMethod: 'CASH', referenceId: 'INV-2026-0002' } as any )
-  },
-  {
-    id: 'FIN-HPP-002',
-    date: new Date(Date.now() - 3600000 * 2).toISOString(),
-    type: 'EXPENSE',
-    category: 'HPP',
-    account_target: '5-10101 · Harga Pokok Penjualan (HPP)',
-    description: 'Beban Pokok Penjualan (HPP) Struk #INV-2026-0002',
-    amount: 3393000, // (150 * 13.000) + (78 * 18.500)
-    payment_method: 'SYSTEM_AUTO',
-    reference: 'INV-2026-0002',
-    businessSector: 'RETAIL',
-    businessName: 'JacS Enterprise Demo Ritel',
-    isDemoSeed: true,
-    ...( { paymentMethod: 'SYSTEM_AUTO', referenceId: 'INV-2026-0002' } as any )
-  }
-];
+const INITIAL_FINANCE: FinanceEntry[] = [];
 
 const resolveDefaultNavForUser = (user: User | null): ActiveNavModule => {
   if (!user) return 'home';
@@ -1723,15 +1529,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   >(() =>
     loadActiveBusinessProfileFromStorage({
       ...DEFAULT_BUSINESS_PROFILE,
-      name: 'PT Mitra Niaga Utama',
+      name: '',
       category: 'Minimarket',
-      address: 'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245',
-      phone: '(0411) 510-8820 / 0812-8888-9999',
-      email: 'finance@mitraniaga.co.id',
-      companyName: 'PT Mitra Niaga Utama',
-      brandTitle: 'Mitra Retail & Distribusi',
-      tagline: 'Operasional Retail & Distribusi Terpadu',
+      address: '',
+      phone: '',
+      email: '',
+      companyName: '',
+      brandTitle: 'JacS ERP Enterprise V2',
+      tagline: '',
       currency: 'IDR',
+      isConfigured: false,
     })
   );
   const businessProfileRef = useRef(businessProfile);
@@ -1768,25 +1575,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const [branches, setBranches] = useState<BusinessBranch[]>(() => {
+    const fallbackPrimaryName = resolveSyncedPrimaryBranchName(businessProfile?.name || businessProfile?.businessName);
     try {
       const saved = localStorage.getItem(`${STORAGE_PREFIX}branches`);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((br: BusinessBranch, idx: number) => {
+            if ((br.id === 'BR-001' || idx === 0) && isLegacyDemoBranchName(br.name)) {
+              return {
+                ...br,
+                name: fallbackPrimaryName,
+                slogan: isLegacyDemoBranchName(br.slogan) ? 'RetailOS ERP Enterprise Central' : br.slogan,
+              };
+            }
+            return br;
+          });
+        }
       }
     } catch {}
     return [
       {
         id: 'BR-001',
-        branchCode: 'HO-MKS',
-        name: 'Kantor Pusat & Cabang Utama',
+        branchCode: 'HO-MAIN',
+        name: fallbackPrimaryName,
         industryCategory: 'RETAIL',
         isHeadquarters: true,
-        address: 'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245',
-        phone: '(021) 515-8888 / 0812-8888-9999',
-        whatsapp: '081288889999',
-        activeCashierCount: 3,
-        slogan: 'Minimarket & Distribusi Terpadu',
+        address: '',
+        phone: '',
+        whatsapp: '',
+        activeCashierCount: 2,
+        slogan: 'RetailOS ERP Enterprise Central',
         footerNote: 'Terima kasih atas kunjungan & kepercayaan Anda.',
         status: 'ACTIVE'
       }
@@ -1839,6 +1658,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const executeCloudSyncRef = useRef<any>(null);
 
+  const [skipAutoSyncOnReset, setSkipAutoSyncOnResetState] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(SKIP_AUTO_SYNC_ON_RESET_KEY);
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    } catch {}
+    return true;
+  });
+  const skipAutoSyncOnResetRef = useRef<boolean>(skipAutoSyncOnReset);
+  skipAutoSyncOnResetRef.current = skipAutoSyncOnReset;
+
+  const setSkipAutoSyncOnReset = useCallback((enabled: boolean) => {
+    skipAutoSyncOnResetRef.current = enabled;
+    setSkipAutoSyncOnResetState(enabled);
+    try {
+      localStorage.setItem(SKIP_AUTO_SYNC_ON_RESET_KEY, enabled ? 'true' : 'false');
+    } catch {}
+  }, []);
+
+  const autoSyncDebounceTimerRef = useRef<any>(null);
+  const isAutoSyncRunningRef = useRef<boolean>(false);
+  const suppressAutoSyncUntilRef = useRef<number>(0);
+  const isResetOrPullActiveRef = useRef<boolean>(false);
+  const prevStockFingerprintRef = useRef<string>('');
+  const lastTriggeredAutoSyncRef = useRef<{ reason: string; ts: number }>({ reason: '', ts: 0 });
+
   const [publicDemoLockEnabled, setPublicDemoLockEnabledState] = useState<boolean>(() => {
     try {
       return (
@@ -1857,6 +1702,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem('jacs_public_demo_lock_enabled_v1', String(enabled));
     } catch {}
     try {
+      if (isResetOrPullActiveRef.current || Date.now() < suppressAutoSyncUntilRef.current) {
+        return;
+      }
       if (dualBackendSync.getConfig().supabaseUrl || isSupabaseConfigured) {
         executeCloudSyncRef.current?.().catch(() => {});
       }
@@ -1878,6 +1726,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const triggerAiConfigCloudSync = useCallback(() => {
     try {
+      if (isResetOrPullActiveRef.current || Date.now() < suppressAutoSyncUntilRef.current) {
+        return;
+      }
       if (dualBackendSync.getConfig().supabaseUrl || isSupabaseConfigured) {
         executeCloudSyncRef.current?.().catch(() => {});
       }
@@ -1959,6 +1810,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const demoMeta = getDemoBusinessProfileMeta(normalizedType);
     const nextDomainConfig = createBusinessDomainConfig(demoMeta.modelHint);
     const prevProfile = businessProfileRef.current || DEFAULT_BUSINESS_PROFILE;
+    const syncedTermProfiles = syncTerminalProfiles(
+      Number(prevProfile.posUnitCount ?? prevProfile.cashiers ?? 2) || 2,
+      prevProfile.terminalProfiles?.length ? prevProfile.terminalProfiles : loadTerminalProfilesFromStorage(),
+      nextDomainConfig.primaryBusinessModel,
+      nextDomainConfig.activePosTypes,
+      { isHybridMultiUnit: nextDomainConfig.isHybridMultiUnit }
+    );
+    saveTerminalProfilesToStorage(syncedTermProfiles);
     const updatedProfile = saveActiveBusinessProfileToStorage({
       ...prevProfile,
       ...(isDemoSandboxMode()
@@ -1970,7 +1829,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         : {}),
       businessType: normalizedType as any,
-      domainConfig: nextDomainConfig,
+      terminalProfiles: syncedTermProfiles,
+      domainConfig: {
+        ...nextDomainConfig,
+        terminalProfiles: syncedTermProfiles,
+      },
       isConfigured: true,
       updatedAt: Date.now(),
     } as any);
@@ -2119,6 +1982,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     productsRef.current = products;
   }, [products]);
+
+  const activateResetOrPullSyncGuard = useCallback(
+    (opts?: { skipAutoSyncOnReset?: boolean; productsSnapshot?: Product[]; durationMs?: number }) => {
+      const shouldSkip = opts?.skipAutoSyncOnReset ?? skipAutoSyncOnResetRef.current;
+      const list = opts?.productsSnapshot ?? productsRef.current;
+      prevStockFingerprintRef.current =
+        Array.isArray(list) && list.length > 0
+          ? list.map((p) => `${p.id}:${p.stock}`).join(';')
+          : '';
+      if (!shouldSkip) return false;
+
+      if (autoSyncDebounceTimerRef.current) {
+        clearTimeout(autoSyncDebounceTimerRef.current);
+        autoSyncDebounceTimerRef.current = null;
+      }
+      isAutoSyncRunningRef.current = false;
+      suppressAutoSyncUntilRef.current = Date.now() + (opts?.durationMs ?? 5000);
+      return true;
+    },
+    []
+  );
 
   const [sales, setSales] = useState<Sale[]>(() => {
     try {
@@ -2747,65 +2631,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
-      if (localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true') return [];
     } catch {}
-    const nowDate = new Date().toISOString().slice(0, 10);
-    return [
-      {
-        id: 'JV-PROMO-SEED-TPR',
-        date: nowDate,
-        reference: 'INV-2026-PROMO-01',
-        description: 'Klaim Rebate Promo Vendor (PT Nestle Indonesia) - TPR-VEND-NESTLE-04 | Struk #INV-2026-PROMO-01',
-        type: 'PROMO_SUPPLIER_TPR',
-        promoSourceType: 'SUPPLIER_TPR',
-        supplierName: 'PT Nestle Indonesia',
-        promoCode: 'TPR-VEND-NESTLE-04',
-        amount: 268920,
-        businessSector: 'RETAIL',
-        businessName: 'JacS Enterprise Demo Ritel',
-        isDemoSeed: true,
-        lines: [
-          { accountCode: '1-10305', accountName: 'Piutang Rebate Supplier (AP Rebate Claimable)', debit: 268920, credit: 0 },
-          { accountCode: '4-10101', accountName: 'Pendapatan Penjualan', debit: 0, credit: 268920 },
-        ],
-      },
-      {
-        id: 'JV-PROMO-SEED-FEFO',
-        date: nowDate,
-        reference: 'INV-2026-PROMO-02',
-        description: 'Clearance & Penyelamatan Stok Kadaluarsa (FEFO) - 200-EXP-20260315-9921 | 36 unit terselamatkan',
-        type: 'PROMO_FEFO_EXP',
-        promoSourceType: 'FEFO_EXP',
-        promoCode: '200-EXP-20260315-9921',
-        fefoSalvageRevenue: 421200,
-        fefoQtySaved: 36,
-        amount: 140400,
-        businessSector: 'RETAIL',
-        businessName: 'JacS Enterprise Demo Ritel',
-        isDemoSeed: true,
-        lines: [
-          { accountCode: '5-10201', accountName: 'Beban Clearance & Penyelamatan Kadaluarsa (FEFO)', debit: 140400, credit: 0 },
-          { accountCode: '4-10101', accountName: 'Pendapatan Penjualan', debit: 0, credit: 140400 },
-        ],
-      },
-      {
-        id: 'JV-PROMO-SEED-STORE',
-        date: nowDate,
-        reference: 'INV-2026-PROMO-03',
-        description: 'Beban Promosi & Diskon Penjualan Toko (SEASONAL / STORE_BND) - 200-BND-20260312-4410',
-        type: 'PROMO_STORE',
-        promoSourceType: 'STORE_BND',
-        promoCode: '200-BND-20260312-4410',
-        amount: 195000,
-        businessSector: 'RETAIL',
-        businessName: 'JacS Enterprise Demo Ritel',
-        isDemoSeed: true,
-        lines: [
-          { accountCode: '5-10202', accountName: 'Beban Promosi & Diskon Penjualan Toko', debit: 195000, credit: 0 },
-          { accountCode: '4-10101', accountName: 'Pendapatan Penjualan', debit: 0, credit: 195000 },
-        ],
-      },
-    ];
+    return [];
   });
   const [supplierRebateClaims, setSupplierRebateClaims] = useState<SupplierRebateClaim[]>(() => {
     try {
@@ -2815,39 +2642,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (Array.isArray(parsed)) return parsed;
       }
     } catch {}
-    const nowIso = new Date().toISOString();
-    return [
-      {
-        id: 'CLM-SEED-001',
-        transactionId: 'INV-2026-PROMO-01',
-        receiptNumber: 'INV-2026-PROMO-01',
-        date: nowIso,
-        supplierName: 'PT Nestle Indonesia',
-        promoCode: 'TPR-VEND-NESTLE-04',
-        promoName: 'Rebate & TPR PT Nestle Indonesia (Susu & Nutrisi)',
-        productNames: ['Dancow Balita Efa Madu Box 200 Gr'],
-        qtyUnits: 120,
-        claimAmount: 268920,
-        status: 'CLAIMABLE',
-        journalRef: 'JV-PROMO-SEED-TPR',
-        notes: 'Siap dipotongkan ke tagihan AP PT Nestle Indonesia',
-      },
-      {
-        id: 'CLM-SEED-002',
-        transactionId: 'INV-2026-PROMO-04',
-        receiptNumber: 'INV-2026-PROMO-04',
-        date: nowIso,
-        supplierName: 'PT Kao Indonesia',
-        promoCode: 'BXGY-KAO-2G1',
-        promoName: 'Beli 2 Gratis 1 Kao Attack Powder 6x40 Gr',
-        productNames: ['Kao Attack Clean Maximizer Powder Sachet 6x40 Gr'],
-        qtyUnits: 18,
-        claimAmount: 84000,
-        status: 'CLAIMABLE',
-        journalRef: 'JV-PROMO-SEED-KAO',
-        notes: 'Bonus gratis Beli 2 Gratis 1 ditanggung prinsipal PT Kao Indonesia',
-      },
-    ];
+    return [];
   });
   const [showJournalModal, setShowJournalModal] = useState(false);
   const [journalVoucherInitialData, setJournalVoucherInitialData] = useState<any>(null);
@@ -2858,9 +2653,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
-      if (localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true') return [];
     } catch {}
-    return INITIAL_GOODS_RECEIPTS;
+    return [];
   });
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => {
     try {
@@ -2870,7 +2664,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (Array.isArray(parsed)) return parsed;
       }
     } catch {}
-    return INITIAL_AUDIT_LOGS;
+    return [];
   });
   const [errorLogs, setErrorLogs] = useState<SystemError[]>(() => {
     try {
@@ -2908,6 +2702,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
+      }
+      if (
+        localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true' ||
+        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true'
+      ) {
+        return [];
       }
     } catch {}
     const nowIso = new Date().toISOString();
@@ -2958,6 +2758,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
+      }
+      if (
+        localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true' ||
+        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true'
+      ) {
+        return [];
       }
     } catch {}
     const nowIso = new Date().toISOString();
@@ -3062,6 +2868,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
+      if (
+        localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true' ||
+        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true'
+      ) {
+        return [];
+      }
     } catch {}
     const nowIso = new Date().toISOString();
     return [
@@ -3104,6 +2916,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
+      }
+      if (
+        localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true' ||
+        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true'
+      ) {
+        return [];
       }
     } catch {}
     const now = Date.now();
@@ -3262,7 +3080,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     try {
-      if (isMasterCatalogWipedRef.current || localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true') {
+      if (
+        isMasterCatalogWipedRef.current ||
+        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true' ||
+        isResetOrPullActiveRef.current ||
+        (skipAutoSyncOnResetRef.current && Date.now() < suppressAutoSyncUntilRef.current)
+      ) {
         return;
       }
     } catch {}
@@ -3489,6 +3312,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const hasSyncedLaundrySeedRef = useRef(false);
   useEffect(() => {
     if (hasSyncedLaundrySeedRef.current) return;
+    try {
+      if (
+        isMasterCatalogWipedRef.current ||
+        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true' ||
+        localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true' ||
+        isResetOrPullActiveRef.current ||
+        (skipAutoSyncOnResetRef.current && Date.now() < suppressAutoSyncUntilRef.current)
+      ) {
+        return;
+      }
+    } catch {}
     const domainCfg = getEffectiveBusinessDomainConfig(businessProfile);
     const isLaundryActive =
       domainCfg.primaryBusinessModel === 'LAUNDRY' ||
@@ -3810,6 +3644,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const AUTO_BACKUP_ENABLED_KEY = 'jacs_auto_backup_enabled_v1';
   const AUTO_BACKUP_INTERVAL_KEY = 'jacs_auto_backup_interval_hours_v1';
   const AUTO_BACKUP_LAST_AT_KEY = 'jacs_auto_backup_last_at_v1';
+  const AUTO_BACKUP_COUNT_KEY = `${STORAGE_PREFIX}backup_count_v1`;
 
   const [autoBackupEnabled, setAutoBackupEnabledState] = useState<boolean>(() => {
     try {
@@ -3836,6 +3671,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
 
+  const [backupCount, setBackupCountState] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem(AUTO_BACKUP_COUNT_KEY);
+      if (saved !== null) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+      }
+      const shieldRaw = localStorage.getItem(SECURITY_SHIELD_STATS_KEY);
+      if (shieldRaw) {
+        const parsedShield = JSON.parse(shieldRaw);
+        return Math.max(0, Number(parsedShield?.dataExportCount) || 0);
+      }
+    } catch {}
+    return 0;
+  });
+  const backupCountRef = useRef<number>(backupCount);
+  backupCountRef.current = backupCount;
+
   const setAutoBackupEnabled = useCallback((enabled: boolean) => {
     setAutoBackupEnabledState(enabled);
     try {
@@ -3861,29 +3714,78 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {}
   }, []);
 
+  const incrementBackupCounter = useCallback((): number => {
+    const next = Math.max(0, (Number(backupCountRef.current) || 0) + 1);
+    backupCountRef.current = next;
+    setBackupCountState(next);
+    try {
+      localStorage.setItem(AUTO_BACKUP_COUNT_KEY, String(next));
+    } catch {}
+    return next;
+  }, []);
+
+  const resetBackupCounters = useCallback(
+    (options?: { silent?: boolean }): {
+      previousCount: number;
+      clearedLastBackupAt: string | null;
+      message: string;
+    } => {
+      const previousCount = Math.max(
+        Number(backupCountRef.current) || 0,
+        Number(securityShieldStats.dataExportCount) || 0
+      );
+      let clearedLastBackupAt: string | null = null;
+      try {
+        clearedLastBackupAt = localStorage.getItem(AUTO_BACKUP_LAST_AT_KEY) || lastAutoBackupAt || null;
+        localStorage.setItem(AUTO_BACKUP_COUNT_KEY, '0');
+        localStorage.removeItem(AUTO_BACKUP_LAST_AT_KEY);
+      } catch {}
+
+      backupCountRef.current = 0;
+      setBackupCountState(0);
+      setLastAutoBackupAtState(null);
+      setSecurityShieldStats((prev) => ({
+        ...prev,
+        dataExportCount: 0,
+        checksumVerifiedCount: 0,
+        checksumRejectedCount: 0,
+      }));
+
+      try {
+        window.dispatchEvent(new CustomEvent('jacs_backup_counters_reset'));
+      } catch {}
+
+      const msg = `Counter backup direset ke 0 (sebelumnya ${previousCount} ekspor, stempel backup terakhir & statistik verifikasi dibersihkan).`;
+      if (!options?.silent) {
+        showToast(msg, 'success');
+      }
+      return {
+        previousCount,
+        clearedLastBackupAt,
+        message: msg,
+      };
+    },
+    [lastAutoBackupAt, securityShieldStats.dataExportCount, showToast]
+  );
+
   const buildTimestampedBackupFilename = useCallback((): string => {
     const profile = businessProfileRef.current || businessProfile;
     const rawStoreName = (
       profile?.name ||
       profile?.businessName ||
       (profile as any)?.companyName ||
-      'TOKO UTAMA'
+      ''
     ).trim();
 
-    const words = rawStoreName
+    const cleanWords = rawStoreName
       .toUpperCase()
-      .replace(/[^A-Z0-9\s]/g, ' ')
+      .replace(/[^A-Z0-9\s-]/g, ' ')
       .split(/\s+/)
-      .filter(Boolean);
+      .filter((w) => w && !isLegacyDemoBranchName(w));
 
-    let storeCode = 'TOKO';
-    if (words.length >= 2) {
-      storeCode = words
-        .slice(0, 4)
-        .map((w) => w[0])
-        .join('');
-    } else if (words.length === 1 && words[0].length > 0) {
-      storeCode = words[0].slice(0, 6);
+    let entitySlug = 'UNIT-UTAMA';
+    if (cleanWords.length > 0) {
+      entitySlug = cleanWords.join('-').slice(0, 24).replace(/-+$/, '') || 'UNIT-UTAMA';
     }
 
     const now = new Date();
@@ -3892,7 +3794,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const dd = String(now.getDate()).padStart(2, '0');
     const hh = String(now.getHours()).padStart(2, '0');
     const min = String(now.getMinutes()).padStart(2, '0');
-    return `jacs-backup-${storeCode}-${yyyy}-${mm}-${dd}-${hh}${min}.json`;
+    return `jacs-backup-${entitySlug}-${yyyy}-${mm}-${dd}-${hh}${min}.json`;
   }, [businessProfile]);
 
   // --- PWA INSTALL PROMPT ---
@@ -4104,230 +4006,465 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [currentUser, isPosModuleActive, idleAutoLockMinutes, isIdleLocked]);
 
-  const cleanSlateTransactions = useCallback(() => {
-    setSales([]);
-    setFinanceEntries([]);
-    setJournalEntries([]);
-    setPurchaseOrders([]);
-    setPurchaseRequests([]);
-    setGoodsReceipts([]);
-    setCashierShifts([]);
-    setSalesReturns([]);
-    setPurchaseReturns([]);
-    setInvoicesDue([]);
-    setVoidLogs([]);
-    setAuditLogs([]);
-    setSupplierRebateClaims([]);
-    setIsLedgerReset(true);
+  const archiveAndPurgeLegacyTestLogs = useCallback(
+    (options?: {
+      silent?: boolean;
+      sourceAuditLogs?: AuditLog[];
+    }): {
+      purgedCount: number;
+      remainingCount: number;
+      archivedAt: string;
+      message: string;
+    } => {
+      const nowIso = new Date().toISOString();
+      const targetLogs = Array.isArray(options?.sourceAuditLogs) ? options.sourceAuditLogs : auditLogs;
+      const matchesLegacyTrace = (entry: {
+        user?: string;
+        action?: string;
+        module?: string;
+        details?: string;
+      }) => {
+        const combined = `${entry.user || ''} ${entry.action || ''} ${entry.module || ''} ${entry.details || ''}`;
+        return LEGACY_TEST_AUDIT_REGEX.test(combined);
+      };
 
-    try {
-      localStorage.setItem(LEDGER_RESET_ACTIVE_ENTITY_KEY, 'true');
-      localStorage.setItem(`${STORAGE_PREFIX}sales`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}finance`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}journals`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}supplier_rebates`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}purchasing`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}purchase_requests`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}goods_receipts`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}invoices_due`, '[]');
-      localStorage.removeItem(`${STORAGE_PREFIX}shifts`);
-      localStorage.removeItem(`${STORAGE_PREFIX}audit_logs`);
-      localStorage.removeItem('jacs_dual_backend_queue');
-      localStorage.removeItem('jacs_dual_backend_failed_queue_v1');
-      localStorage.removeItem('jacs_supabase_offline_queue_v1');
-      localStorage.removeItem('jacs_supabase_failed_queue_v1');
-      localStorage.removeItem('jacs_gas_offline_queue_v1');
-      localStorage.removeItem('jacs_gas_failed_queue_v1');
-      localStorage.removeItem(SYSTEM_ERROR_LOGS_KEY);
-      localStorage.removeItem('jacs_remote_command_bus');
-      localStorage.removeItem('jacs_remote_ack_bus');
-      localStorage.removeItem('jacs_remote_telemetry_bus');
-    } catch {}
-    dualBackendSync.clearQueue();
-    clearSupabaseOfflineQueue();
-    clearGasOfflineQueue();
-    setGasOfflineQueueCount(0);
-    setSupabaseOfflineQueueCount(0);
+      const legacyMatches = targetLogs.filter(matchesLegacyTrace);
+      const cleanAuditLogs = targetLogs.filter((entry) => !matchesLegacyTrace(entry));
 
-    const msg = 'Clean Slate Berhasil: Seluruh riwayat transaksi dikosongkan ke Rp 0. Katalog Master Data & Konfigurasi API dipertahankan.';
-    showToast(msg, 'success');
-    return { success: true, message: msg };
-  }, [showToast]);
-
-  const resetLedgerToActiveEntity = useCallback(() => {
-    const activeSec = resolveCanonicalSector(businessProfileRef.current);
-    const activeBiz = businessProfileRef.current?.name || 'Entitas Aktif';
-
-    setSales([]);
-    setFinanceEntries([]);
-    setJournalEntries([]);
-    setPurchaseOrders([]);
-    setPurchaseRequests([]);
-    setGoodsReceipts([]);
-    setPurchaseReturns([]);
-    setSupplierRebateClaims([]);
-    setInvoicesDue([]);
-    setSalesReturns([]);
-    setVoidLogs([]);
-    setLaundryOrders([]);
-    setBuildingDeliveryOrders([]);
-    setIsLedgerReset(true);
-
-    try {
-      localStorage.setItem(LEDGER_RESET_ACTIVE_ENTITY_KEY, 'true');
-      localStorage.setItem(`${STORAGE_PREFIX}sales`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}finance`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}journals`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}purchasing`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}purchase_requests`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}goods_receipts`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}invoices_due`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}vendor_invoices`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}ap_invoices`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}supplier_payables`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}supplier_rebates`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}laundry_orders`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}building_do`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}building_delivery_orders`, '[]');
-      localStorage.removeItem('jacs_dual_backend_queue');
-      localStorage.removeItem('jacs_dual_backend_failed_queue_v1');
-      localStorage.removeItem('jacs_supabase_offline_queue_v1');
-      localStorage.removeItem('jacs_supabase_failed_queue_v1');
-      localStorage.removeItem('jacs_gas_offline_queue_v1');
-      localStorage.removeItem('jacs_gas_failed_queue_v1');
-    } catch {}
-    dualBackendSync.clearQueue();
-    clearSupabaseOfflineQueue();
-    clearGasOfflineQueue();
-    setGasOfflineQueueCount(0);
-    setSupabaseOfflineQueueCount(0);
-
-    const auditEntry: AuditLog = {
-      id: `AUD-${Date.now()}-LEDGER-RESET`,
-      timestamp: new Date().toISOString(),
-      user: currentUser?.name || 'Super Admin',
-      action: 'RESET_LEDGER_ACTIVE_ENTITY',
-      module: 'FINANCE',
-      level: 'WARN',
-      details: `Reset Buku Besar ke Entitas Aktif (${activeBiz} • Sektor ${activeSec}): seluruh penjualan, jurnal, PO, dan tagihan Hutang Usaha (AP) demo dibersihkan ke Rp 0.`
-    };
-    setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
-
-    const msg = `Buku Besar & Hutang Usaha (AP) direset bersih ke Rp 0 untuk entitas aktif "${activeBiz}" (${activeSec}).`;
-    showToast(msg, 'success');
-    return { success: true, message: msg };
-  }, [currentUser, showToast]);
-
-  const initializeCleanClientData = useCallback(() => {
-    if (currentUserRef.current && !canManageGovernance(getActorRbacRole())) {
-      const msg = 'Akses ditolak: Inisialisasi/pembersihan data klien hanya dapat dijalankan oleh otoritas OWNER.';
-      showToast(msg, 'error');
-      return { success: false, message: msg };
-    }
-    const nowIso = new Date().toISOString();
-    const activeSec = resolveCanonicalSector(businessProfileRef.current);
-    const activeBiz = businessProfileRef.current?.name || 'Entitas Aktif';
-
-    // Kunci agar produk dummy & transaksi demo tidak ter-seed ulang saat reload
-    isMasterCatalogWipedRef.current = true;
-    setIsMasterCatalogWiped(true);
-    setIsLedgerReset(true);
-    setIsIntegratedDemoMode(false);
-
-    // Kosongkan transaksi, jurnal, operasional & produk dummy — Profil Toko, COA & Akun/Terminal DIPERTAHANKAN
-    setSales([]);
-    setCashierShifts([]);
-    setFinanceEntries([]);
-    setJournalEntries([]);
-    setPurchaseOrders([]);
-    setPurchaseRequests([]);
-    setGoodsReceipts([]);
-    setSalesReturns([]);
-    setPurchaseReturns([]);
-    setVoidLogs([]);
-    setStockMutations([]);
-    setBadStocks([]);
-    setBulkShrinkageLogs([]);
-    setInvoicesDue([]);
-    setSupplierRebateClaims([]);
-    setLaundryOrders([]);
-    setBuildingDeliveryOrders([]);
-    setBuildingAuthRequests([]);
-    setMigrationBatches([]);
-
-    productsRef.current = [];
-    setProducts([]);
-    fnbToppingsRef.current = [];
-    setFnbToppings([]);
-    serviceStylistsRef.current = [];
-    setServiceStylists([]);
-
-    try {
-      localStorage.removeItem(INTEGRATED_DEMO_MODE_KEY);
-      localStorage.setItem(LEDGER_RESET_ACTIVE_ENTITY_KEY, 'true');
-      localStorage.setItem(MASTER_CATALOG_WIPED_KEY, 'true');
-      localStorage.setItem(`${STORAGE_PREFIX}products`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}fnb_toppings`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}service_stylists`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}sales`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}shifts`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}finance`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}journals`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}purchasing`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}purchase_requests`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}goods_receipts`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}stock_mutations`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}bulk_shrinkage`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}invoices_due`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}vendor_invoices`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}ap_invoices`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}supplier_payables`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}supplier_rebates`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}laundry_orders`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}building_do`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}building_delivery_orders`, '[]');
-      localStorage.setItem(`${STORAGE_PREFIX}building_auth`, '[]');
-      localStorage.setItem(
-        IS_DEMO_SANDBOX
-          ? 'jacs_demo_sandbox_tenant_rent_contracts_v1'
-          : 'jacs_tenant_rent_contracts_v1',
-        '[]'
+      const cleanErrorLogs = errorLogs.filter(
+        (err) =>
+          !LEGACY_TEST_AUDIT_REGEX.test(
+            `${err.message || ''} ${err.module || ''} ${err.route || ''} ${err.stackSummary || ''}`
+          )
       );
-      localStorage.removeItem(OFFLINE_TX_QUEUE_KEY);
-      localStorage.removeItem('jacs_dual_backend_queue');
-      localStorage.removeItem('jacs_dual_backend_failed_queue_v1');
-      localStorage.removeItem('jacs_supabase_offline_queue_v1');
-      localStorage.removeItem('jacs_supabase_failed_queue_v1');
-      localStorage.removeItem('jacs_gas_offline_queue_v1');
-      localStorage.removeItem('jacs_gas_failed_queue_v1');
-      window.dispatchEvent(new Event('jacs_tenant_rent_updated'));
-    } catch {}
 
-    dualBackendSync.clearQueue();
-    clearSupabaseOfflineQueue();
-    clearGasOfflineQueue();
-    setGasOfflineQueueCount(0);
-    setSupabaseOfflineQueueCount(0);
+      const purgedCount = legacyMatches.length;
 
-    const auditEntry: AuditLog = {
-      id: `AUD-${Date.now()}-CLEAN-CLIENT-INIT`,
-      timestamp: nowIso,
-      user: currentUser?.name || 'Super Admin',
-      action: 'CLIENT_ONBOARDING_CLEAN_INIT',
-      module: 'SUPER_ADMIN',
-      level: 'WARN',
-      details: `Inisialisasi Data Bersih Klien Baru pada "${activeBiz}" (${activeSec}): seluruh transaksi POS, jurnal/buku besar, PO, mutasi stok, kontrak sewa, antrean offline, dan produk dummy dihapus (0 item). Profil Toko, struktur Akun Akuntansi (COA), dan konfigurasi akun/terminal dipertahankan.`,
-    };
-    setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
+      if (purgedCount > 0) {
+        try {
+          const archiveKey = 'jacs_archived_legacy_audit_meta_v1';
+          const prevArchiveRaw = localStorage.getItem(archiveKey);
+          const prevArchive = prevArchiveRaw ? JSON.parse(prevArchiveRaw) : [];
+          const nextArchive = [
+            {
+              archivedAt: nowIso,
+              purgedCount,
+              actions: Array.from(new Set(legacyMatches.map((m) => m.action))).slice(0, 10),
+            },
+            ...(Array.isArray(prevArchive) ? prevArchive : []),
+          ].slice(0, 20);
+          localStorage.setItem(archiveKey, JSON.stringify(nextArchive));
+        } catch {}
+      }
 
-    const msg = `Inisialisasi Data Bersih selesai untuk "${activeBiz}". Transaksi & produk dummy telah dikosongkan; Profil Toko & struktur Akun Akuntansi (COA) tetap terjaga.`;
-    showToast(msg, 'success');
-    return { success: true, message: msg };
-  }, [currentUser, showToast]);
+      const summaryEntry: AuditLog = {
+        id: `AUD-${Date.now()}-LEGACY-PURGE`,
+        timestamp: nowIso,
+        user: currentUser?.name || 'Super Admin',
+        action: 'LEGACY_TRACE_ARCHIVE_PURGE',
+        module: 'AUDIT_GUARD',
+        level: 'INFO',
+        details:
+          purgedCount > 0
+            ? `${purgedCount} jejak uji lama (OpenMode User / GATEWAY_OPEN_MODE_LOGIN / nama backup lama) diarsipkan & dibersihkan dari viewer.`
+            : 'Audit Log Viewer bersih: 0 jejak uji lama ditemukan.',
+      };
+
+      const nextAuditLogs = [summaryEntry, ...cleanAuditLogs].slice(0, 300);
+      setAuditLogs(nextAuditLogs);
+      if (cleanErrorLogs.length !== errorLogs.length) {
+        setErrorLogs(cleanErrorLogs);
+      }
+      try {
+        localStorage.setItem(`${STORAGE_PREFIX}audit_logs`, JSON.stringify(nextAuditLogs));
+      } catch {}
+
+      const msg =
+        purgedCount > 0
+          ? `${purgedCount} jejak uji lama diarsipkan & dihapus bersih (${nextAuditLogs.length} log aktif tersisa).`
+          : 'Tidak ada jejak uji lama yang perlu dibersihkan — Audit Log Viewer sudah bersih.';
+      if (!options?.silent) {
+        showToast(msg, purgedCount > 0 ? 'success' : 'info');
+      }
+      return {
+        purgedCount,
+        remainingCount: nextAuditLogs.length,
+        archivedAt: nowIso,
+        message: msg,
+      };
+    },
+    [auditLogs, errorLogs, currentUser?.name, showToast]
+  );
+
+  const cleanSlateTransactions = useCallback(
+    (options?: {
+      skipAutoSyncOnReset?: boolean;
+      resetBackupCounter?: boolean;
+      purgeLegacyLogs?: boolean;
+    }) => {
+      const autoSyncSkipped = activateResetOrPullSyncGuard({
+        skipAutoSyncOnReset: options?.skipAutoSyncOnReset,
+        productsSnapshot: productsRef.current,
+        durationMs: 6000,
+      });
+      const syncedBrName = resolveSyncedPrimaryBranchName(
+        businessProfileRef.current?.name || businessProfileRef.current?.businessName
+      );
+      const shouldResetBackup = options?.resetBackupCounter !== false;
+      const shouldPurgeLegacy = options?.purgeLegacyLogs !== false;
+
+      salesRef.current = [];
+      financeEntriesRef.current = [];
+      journalEntriesRef.current = [];
+      setSales([]);
+      setFinanceEntries([]);
+      setJournalEntries([]);
+      setPurchaseOrders([]);
+      setPurchaseRequests([]);
+      setGoodsReceipts([]);
+      setCashierShifts([]);
+      setSalesReturns([]);
+      setPurchaseReturns([]);
+      setInvoicesDue([]);
+      setVoidLogs([]);
+      setSupplierRebateClaims([]);
+      setLaundryOrders([]);
+      setBuildingDeliveryOrders([]);
+      setBuildingAuthRequests([]);
+      setIsLedgerReset(true);
+      setIsIntegratedDemoMode(false);
+      setBranches((prev) =>
+        prev.map((br, idx) =>
+          br.id === 'BR-001' || idx === 0
+            ? {
+                ...br,
+                name: isLegacyDemoBranchName(br.name) || br.name === 'BR-001 — Unit Utama' ? syncedBrName : br.name,
+              }
+            : br
+        )
+      );
+
+      try {
+        localStorage.removeItem(INTEGRATED_DEMO_MODE_KEY);
+        localStorage.setItem(LEDGER_RESET_ACTIVE_ENTITY_KEY, 'true');
+        localStorage.setItem(`${STORAGE_PREFIX}sales`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}finance`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}journals`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}supplier_rebates`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}purchasing`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}purchase_requests`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}goods_receipts`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}invoices_due`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}laundry_orders`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}building_do`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}building_delivery_orders`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}building_auth`, '[]');
+        localStorage.removeItem(`${STORAGE_PREFIX}shifts`);
+        localStorage.removeItem('jacs_dual_backend_queue');
+        localStorage.removeItem('jacs_dual_backend_failed_queue_v1');
+        localStorage.removeItem('jacs_supabase_offline_queue_v1');
+        localStorage.removeItem('jacs_supabase_failed_queue_v1');
+        localStorage.removeItem('jacs_gas_offline_queue_v1');
+        localStorage.removeItem('jacs_gas_failed_queue_v1');
+        localStorage.removeItem(SYSTEM_ERROR_LOGS_KEY);
+        localStorage.removeItem('jacs_remote_command_bus');
+        localStorage.removeItem('jacs_remote_ack_bus');
+        localStorage.removeItem('jacs_remote_telemetry_bus');
+        localStorage.removeItem('jacs_pure_b2b_enterprise_store_v2');
+      } catch {}
+      clearB2bGlQueue();
+      dualBackendSync.clearQueue();
+      clearSupabaseOfflineQueue();
+      clearGasOfflineQueue();
+      setGasOfflineQueueCount(0);
+      setSupabaseOfflineQueueCount(0);
+
+      if (shouldResetBackup) {
+        resetBackupCounters({ silent: true });
+      }
+
+      let purgedLegacyCount = 0;
+      if (shouldPurgeLegacy) {
+        const purgeRes = archiveAndPurgeLegacyTestLogs({ silent: true });
+        purgedLegacyCount = purgeRes.purgedCount;
+      } else {
+        setAuditLogs([]);
+        try {
+          localStorage.removeItem(`${STORAGE_PREFIX}audit_logs`);
+        } catch {}
+      }
+
+      try {
+        window.dispatchEvent(new CustomEvent('jacs_clean_slate_executed'));
+      } catch {}
+
+      const extras: string[] = [];
+      if (shouldResetBackup) extras.push('counter backup direset ke 0');
+      if (shouldPurgeLegacy) extras.push(`${purgedLegacyCount} log uji lama diarsipkan/dibersihkan`);
+      if (autoSyncSkipped) extras.push('auto-sync & re-seed dilewati (skipAutoSyncOnReset)');
+
+      const msg = `Clean Slate Berhasil: Seluruh riwayat transaksi dikosongkan ke Rp 0${
+        extras.length > 0 ? ` (${extras.join(', ')})` : ''
+      }. Katalog Master Data & Konfigurasi API dipertahankan.`;
+      showToast(msg, 'success');
+      return {
+        success: true,
+        message: msg,
+        purgedLegacyCount,
+        backupCounterReset: shouldResetBackup,
+        autoSyncSkipped,
+      };
+    },
+    [activateResetOrPullSyncGuard, archiveAndPurgeLegacyTestLogs, resetBackupCounters, showToast]
+  );
+
+  const resetLedgerToActiveEntity = useCallback(
+    (options?: { skipAutoSyncOnReset?: boolean }) => {
+      activateResetOrPullSyncGuard({
+        skipAutoSyncOnReset: options?.skipAutoSyncOnReset,
+        productsSnapshot: productsRef.current,
+        durationMs: 6000,
+      });
+      const activeSec = resolveCanonicalSector(businessProfileRef.current);
+      const activeBiz = businessProfileRef.current?.name || 'Entitas Aktif';
+      const syncedBrName = resolveSyncedPrimaryBranchName(businessProfileRef.current?.name || businessProfileRef.current?.businessName);
+
+      salesRef.current = [];
+      financeEntriesRef.current = [];
+      journalEntriesRef.current = [];
+      setSales([]);
+      setFinanceEntries([]);
+      setJournalEntries([]);
+      setPurchaseOrders([]);
+      setPurchaseRequests([]);
+      setGoodsReceipts([]);
+      setPurchaseReturns([]);
+      setSupplierRebateClaims([]);
+      setInvoicesDue([]);
+      setSalesReturns([]);
+      setVoidLogs([]);
+      setLaundryOrders([]);
+      setBuildingDeliveryOrders([]);
+      setBuildingAuthRequests([]);
+      setIsLedgerReset(true);
+      setIsIntegratedDemoMode(false);
+      setBranches((prev) =>
+        prev.map((br, idx) =>
+          br.id === 'BR-001' || idx === 0
+            ? {
+                ...br,
+                name: isLegacyDemoBranchName(br.name) || br.name === 'BR-001 — Unit Utama' ? syncedBrName : br.name,
+              }
+            : br
+        )
+      );
+
+      try {
+        localStorage.removeItem(INTEGRATED_DEMO_MODE_KEY);
+        localStorage.setItem(LEDGER_RESET_ACTIVE_ENTITY_KEY, 'true');
+        localStorage.setItem(`${STORAGE_PREFIX}sales`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}finance`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}journals`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}purchasing`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}purchase_requests`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}goods_receipts`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}invoices_due`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}vendor_invoices`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}ap_invoices`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}supplier_payables`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}supplier_rebates`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}laundry_orders`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}building_do`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}building_delivery_orders`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}building_auth`, '[]');
+        localStorage.removeItem('jacs_dual_backend_queue');
+        localStorage.removeItem('jacs_dual_backend_failed_queue_v1');
+        localStorage.removeItem('jacs_supabase_offline_queue_v1');
+        localStorage.removeItem('jacs_supabase_failed_queue_v1');
+        localStorage.removeItem('jacs_gas_offline_queue_v1');
+        localStorage.removeItem('jacs_gas_failed_queue_v1');
+        localStorage.removeItem('jacs_pure_b2b_enterprise_store_v2');
+      } catch {}
+      clearB2bGlQueue();
+      dualBackendSync.clearQueue();
+      clearSupabaseOfflineQueue();
+      clearGasOfflineQueue();
+      setGasOfflineQueueCount(0);
+      setSupabaseOfflineQueueCount(0);
+      try {
+        window.dispatchEvent(new CustomEvent('jacs_clean_slate_executed'));
+      } catch {}
+
+      const auditEntry: AuditLog = {
+        id: `AUD-${Date.now()}-LEDGER-RESET`,
+        timestamp: new Date().toISOString(),
+        user: currentUser?.name || 'Super Admin',
+        action: 'RESET_LEDGER_ACTIVE_ENTITY',
+        module: 'FINANCE',
+        level: 'WARN',
+        details: `Reset Buku Besar ke Entitas Aktif (${activeBiz} • Sektor ${activeSec}): seluruh penjualan, jurnal, PO, dan tagihan Hutang Usaha (AP) demo dibersihkan ke Rp 0.`
+      };
+      setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
+
+      const msg = `Buku Besar & Hutang Usaha (AP) direset bersih ke Rp 0 untuk entitas aktif "${activeBiz}" (${activeSec}).`;
+      showToast(msg, 'success');
+      return { success: true, message: msg };
+    },
+    [activateResetOrPullSyncGuard, currentUser, showToast]
+  );
+
+  const initializeCleanClientData = useCallback(
+    (options?: {
+      skipAutoSyncOnReset?: boolean;
+      resetBackupCounter?: boolean;
+      purgeLegacyLogs?: boolean;
+    }) => {
+      if (currentUserRef.current && !canManageGovernance(getActorRbacRole())) {
+        const msg = 'Akses ditolak: Inisialisasi/pembersihan data klien hanya dapat dijalankan oleh otoritas OWNER.';
+        showToast(msg, 'error');
+        return { success: false, message: msg };
+      }
+      activateResetOrPullSyncGuard({
+        skipAutoSyncOnReset: options?.skipAutoSyncOnReset,
+        productsSnapshot: [],
+        durationMs: 6000,
+      });
+      const nowIso = new Date().toISOString();
+      const activeSec = resolveCanonicalSector(businessProfileRef.current);
+      const activeBiz = businessProfileRef.current?.name || 'Entitas Aktif';
+      const syncedBrName = resolveSyncedPrimaryBranchName(businessProfileRef.current?.name || businessProfileRef.current?.businessName);
+
+      // Kunci agar produk dummy & transaksi demo tidak ter-seed ulang saat reload
+      isMasterCatalogWipedRef.current = true;
+      setIsMasterCatalogWiped(true);
+      setIsLedgerReset(true);
+      setIsIntegratedDemoMode(false);
+
+      // Kosongkan transaksi, jurnal, operasional & produk dummy — Profil Toko, COA & Akun/Terminal DIPERTAHANKAN
+      salesRef.current = [];
+      financeEntriesRef.current = [];
+      journalEntriesRef.current = [];
+      setSales([]);
+      setCashierShifts([]);
+      setFinanceEntries([]);
+      setJournalEntries([]);
+      setPurchaseOrders([]);
+      setPurchaseRequests([]);
+      setGoodsReceipts([]);
+      setSalesReturns([]);
+      setPurchaseReturns([]);
+      setVoidLogs([]);
+      setStockMutations([]);
+      setBadStocks([]);
+      setBulkShrinkageLogs([]);
+      setInvoicesDue([]);
+      setSupplierRebateClaims([]);
+      setLaundryOrders([]);
+      setBuildingDeliveryOrders([]);
+      setBuildingAuthRequests([]);
+      setMigrationBatches([]);
+      setBranches((prev) =>
+        prev.map((br, idx) =>
+          br.id === 'BR-001' || idx === 0
+            ? {
+                ...br,
+                name: isLegacyDemoBranchName(br.name) || br.name === 'BR-001 — Unit Utama' ? syncedBrName : br.name,
+              }
+            : br
+        )
+      );
+
+      productsRef.current = [];
+      setProducts([]);
+      fnbToppingsRef.current = [];
+      setFnbToppings([]);
+      serviceStylistsRef.current = [];
+      setServiceStylists([]);
+
+      try {
+        localStorage.removeItem(INTEGRATED_DEMO_MODE_KEY);
+        localStorage.setItem(LEDGER_RESET_ACTIVE_ENTITY_KEY, 'true');
+        localStorage.setItem(MASTER_CATALOG_WIPED_KEY, 'true');
+        localStorage.setItem(`${STORAGE_PREFIX}products`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}fnb_toppings`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}service_stylists`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}sales`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}shifts`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}finance`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}journals`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}purchasing`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}purchase_requests`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}goods_receipts`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}stock_mutations`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}bulk_shrinkage`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}invoices_due`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}vendor_invoices`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}ap_invoices`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}supplier_payables`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}supplier_rebates`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}laundry_orders`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}building_do`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}building_delivery_orders`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}building_auth`, '[]');
+        localStorage.setItem(
+          IS_DEMO_SANDBOX
+            ? 'jacs_demo_sandbox_tenant_rent_contracts_v1'
+            : 'jacs_tenant_rent_contracts_v1',
+          '[]'
+        );
+        localStorage.removeItem(OFFLINE_TX_QUEUE_KEY);
+        localStorage.removeItem('jacs_dual_backend_queue');
+        localStorage.removeItem('jacs_dual_backend_failed_queue_v1');
+        localStorage.removeItem('jacs_supabase_offline_queue_v1');
+        localStorage.removeItem('jacs_supabase_failed_queue_v1');
+        localStorage.removeItem('jacs_gas_offline_queue_v1');
+        localStorage.removeItem('jacs_gas_failed_queue_v1');
+        localStorage.removeItem('jacs_pure_b2b_enterprise_store_v2');
+        window.dispatchEvent(new Event('jacs_tenant_rent_updated'));
+      } catch {}
+
+      clearB2bGlQueue();
+      dualBackendSync.clearQueue();
+      clearSupabaseOfflineQueue();
+      clearGasOfflineQueue();
+      setGasOfflineQueueCount(0);
+      setSupabaseOfflineQueueCount(0);
+      if (options?.resetBackupCounter !== false) {
+        resetBackupCounters({ silent: true });
+      }
+      if (options?.purgeLegacyLogs !== false) {
+        archiveAndPurgeLegacyTestLogs({ silent: true });
+      }
+      try {
+        window.dispatchEvent(new CustomEvent('jacs_clean_slate_executed'));
+      } catch {}
+
+      const auditEntry: AuditLog = {
+        id: `AUD-${Date.now()}-CLEAN-CLIENT-INIT`,
+        timestamp: nowIso,
+        user: currentUser?.name || 'Super Admin',
+        action: 'CLIENT_ONBOARDING_CLEAN_INIT',
+        module: 'SUPER_ADMIN',
+        level: 'WARN',
+        details: `Inisialisasi Data Bersih Klien Baru pada "${activeBiz}" (${activeSec}): seluruh transaksi POS, jurnal/buku besar, PO, mutasi stok, kontrak sewa, antrean offline, dan produk dummy dihapus (0 item). Profil Toko, struktur Akun Akuntansi (COA), dan konfigurasi akun/terminal dipertahankan.`,
+      };
+      setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
+
+      const msg = `Inisialisasi Data Bersih selesai untuk "${activeBiz}". Transaksi & produk dummy telah dikosongkan; Profil Toko & struktur Akun Akuntansi (COA) tetap terjaga.`;
+      showToast(msg, 'success');
+      return { success: true, message: msg };
+    },
+    [activateResetOrPullSyncGuard, archiveAndPurgeLegacyTestLogs, currentUser, resetBackupCounters, showToast]
+  );
 
   const executeSystemResetByLevel = useCallback(
     (
-      level: 1 | 2 | 3 | 4
+      level: 1 | 2 | 3 | 4,
+      options?: {
+        skipAutoSyncOnReset?: boolean;
+        resetBackupCounter?: boolean;
+        purgeLegacyLogs?: boolean;
+      }
     ): {
       success: boolean;
       level: 1 | 2 | 3 | 4;
@@ -4335,6 +4472,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       message: string;
       timestamp: string;
     } => {
+      activateResetOrPullSyncGuard({
+        skipAutoSyncOnReset: options?.skipAutoSyncOnReset,
+        productsSnapshot: productsRef.current,
+        durationMs: 6000,
+      });
       const nowIso = new Date().toISOString();
       const activeSec = resolveCanonicalSector(businessProfileRef.current);
       const activeBiz = businessProfileRef.current?.name || 'Entitas Aktif';
@@ -4374,6 +4516,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }));
         productsRef.current = zeroStockProducts;
         setProducts(zeroStockProducts);
+        activateResetOrPullSyncGuard({
+          skipAutoSyncOnReset: options?.skipAutoSyncOnReset,
+          productsSnapshot: zeroStockProducts,
+          durationMs: 6000,
+        });
 
         try {
           localStorage.setItem(LEDGER_RESET_ACTIVE_ENTITY_KEY, 'true');
@@ -4655,12 +4802,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         localStorage.setItem(`${STORAGE_PREFIX}audit_logs`, JSON.stringify([auditEntry]));
       } catch {}
 
+      if (options?.resetBackupCounter ?? true) {
+        resetBackupCounters({ silent: true });
+      }
+      if (options?.purgeLegacyLogs) {
+        archiveAndPurgeLegacyTestLogs({ silent: true, sourceAuditLogs: [auditEntry] });
+      }
+
       const title = 'Level 4 — Factory Reset Total (Wipe 100%) Selesai';
       const message = 'Sistem telah dikembalikan 100% ke kondisi kosong awal (0 transaksi, 0 jurnal, 0 master data, profil & logo direset). Siap onboarding ulang dari awal.';
       showToast(message, 'warning');
       return { success: true, level: 4, title, message, timestamp: nowIso };
     },
-    [currentUser, showToast]
+    [activateResetOrPullSyncGuard, archiveAndPurgeLegacyTestLogs, currentUser, resetBackupCounters, showToast]
   );
 
   const restoreDemoSimulationData = useCallback((options?: { silent?: boolean }): {
@@ -4909,12 +5063,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [restoreDemoSimulationData]);
 
-  const clearDemoDataToZero = useCallback((): {
+  const clearDemoDataToZero = useCallback((options?: {
+    skipAutoSyncOnReset?: boolean;
+    resetBackupCounter?: boolean;
+    purgeLegacyLogs?: boolean;
+  }): {
     success: boolean;
     title: string;
     message: string;
     timestamp: string;
   } => {
+    activateResetOrPullSyncGuard({
+      skipAutoSyncOnReset: options?.skipAutoSyncOnReset,
+      productsSnapshot: [],
+      durationMs: 6000,
+    });
     const nowIso = new Date().toISOString();
     const activeBiz = businessProfileRef.current?.name || 'Entitas Aktif';
 
@@ -5018,11 +5181,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
 
+    if (options?.resetBackupCounter ?? true) {
+      resetBackupCounters({ silent: true });
+    }
+    if (options?.purgeLegacyLogs ?? true) {
+      archiveAndPurgeLegacyTestLogs({ silent: true, sourceAuditLogs: [auditEntry] });
+    }
+
     const title = 'Mode Produksi Bersih Aktif (Reset ke 0 Selesai)';
     const message = `Seluruh data simulasi demo telah dihapus bersih ke 0. Profil "${activeBiz}", logo, loket POS, konfigurasi cloud, serta kredensial & PIN login tetap aman dan siap operasional.`;
     showToast(message, 'success');
     return { success: true, title, message, timestamp: nowIso };
-  }, [currentUser, showToast]);
+  }, [activateResetOrPullSyncGuard, archiveAndPurgeLegacyTestLogs, currentUser, resetBackupCounters, showToast]);
 
   const [cloverConfig, setCloverConfig] = useState<CloverConfig>(() => dualBackendSync.getCloverConfig());
 
@@ -5437,10 +5607,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // =========================================================================
   // BACKGROUND AUTO-SYNC SERVICE (NON-BLOCKING)
   // =========================================================================
-  const autoSyncDebounceTimerRef = useRef<any>(null);
-  const isAutoSyncRunningRef = useRef<boolean>(false);
-
   const triggerAutoCloudSync = useCallback((reason: string = 'DATA_CHANGE') => {
+    if (isResetOrPullActiveRef.current || Date.now() < suppressAutoSyncUntilRef.current) {
+      return;
+    }
     const mode = dualBackendSync.getStorageMode();
     if (mode === 'LOCAL_ONLY' || mode === 'HYBRID_MIGRATION') {
       // Mode Lokal Saja (100% Offline) atau Hybrid Buffer: Nonaktifkan panggilan otomatis latar belakang
@@ -5452,11 +5622,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
+    const nowTs = Date.now();
+    if (
+      lastTriggeredAutoSyncRef.current.reason === reason &&
+      nowTs - lastTriggeredAutoSyncRef.current.ts < 1500
+    ) {
+      return;
+    }
+    lastTriggeredAutoSyncRef.current = { reason, ts: nowTs };
+
     if (autoSyncDebounceTimerRef.current) {
       clearTimeout(autoSyncDebounceTimerRef.current);
     }
 
     autoSyncDebounceTimerRef.current = setTimeout(async () => {
+      if (isResetOrPullActiveRef.current || Date.now() < suppressAutoSyncUntilRef.current) {
+        return;
+      }
       if (
         dualBackendSync.getStorageMode() === 'LOCAL_ONLY' ||
         dualBackendSync.getStorageMode() === 'HYBRID_MIGRATION'
@@ -5464,7 +5646,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
       if (isAutoSyncRunningRef.current) {
-        setTimeout(() => triggerAutoCloudSync(reason), 1500);
         return;
       }
 
@@ -5549,10 +5730,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [appendAudit]);
 
   // Deteksi perubahan stok produk secara otomatis untuk memicu Auto-Sync ke cloud
-  const prevStockFingerprintRef = useRef<string>('');
   useEffect(() => {
-    if (!products || products.length === 0) return;
+    if (!products || products.length === 0) {
+      prevStockFingerprintRef.current = '';
+      return;
+    }
     const currentFingerprint = products.map((p) => `${p.id}:${p.stock}`).join(';');
+    if (isResetOrPullActiveRef.current || Date.now() < suppressAutoSyncUntilRef.current) {
+      prevStockFingerprintRef.current = currentFingerprint;
+      return;
+    }
     if (!prevStockFingerprintRef.current) {
       prevStockFingerprintRef.current = currentFingerprint;
       return;
@@ -7656,7 +7843,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const processPayment = useCallback(
-    (payload: PaymentPayload): Sale => {
+    (payload: PaymentPayload): Sale | null => {
       const txId = payload.receiptNumber || `INV-${Date.now()}`;
       const nowIso = payload.timestamp || new Date().toISOString();
       const grossSubtotal =
@@ -7675,12 +7862,99 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const totalDiscountVal = payload.discount ?? promoSavingsVal + voucherDiscVal;
 
       const resolvedStationCode = normalizeStationCode(
-        payload.stationCode ||
+        payload.terminal_code ||
+          payload.stationCode ||
           activeTerminal?.stationCode ||
           boundStation?.stationCode ||
           payload.terminalId ||
           activeTerminalId
       );
+      const resolvedDeviceId = payload.device_id || getOrCreateDeviceId();
+      const currentDomainCfg = getEffectiveBusinessDomainConfig(businessProfileRef.current);
+      const activeTerminalProf = resolveActiveTerminalProfile(
+        resolvedStationCode,
+        businessProfileRef.current?.terminalProfiles,
+        currentDomainCfg.primaryBusinessModel,
+        currentDomainCfg.activePosTypes
+      );
+      const actorRbacRole = getActorRbacRole();
+      const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+      const failTerminalServiceGuard = (
+        action: TerminalActionId,
+        opts?: { hasSupervisorPinApproval?: boolean }
+      ): boolean => {
+        const res = assertTerminalServicePermission({
+          role: actorRbacRole,
+          terminal: activeTerminalProf,
+          action,
+          deviceId: resolvedDeviceId,
+          hasSupervisorPinApproval: opts?.hasSupervisorPinApproval,
+          isOffline: isOfflineNow,
+        });
+        if (!res.allowed) {
+          addAuditLog(
+            'TERMINAL_SERVICE_GUARD_BLOCKED',
+            `[SERVICE GUARD: ${res.code}] Role=${res.role} | Terminal=${res.terminalCode} (${res.laneProfile}) | Device=${res.deviceId} | Action=${res.action} | ${res.reason || 'Ditolak'}`,
+            'SECURITY'
+          );
+          showToast(
+            res.reason || `Aksi ${res.action} diblokir oleh Guard Role × TerminalProfile (${res.terminalCode}).`,
+            'error'
+          );
+          return true;
+        }
+        return false;
+      };
+
+      const upperMethod = String(payload.paymentMethod || 'CASH').toUpperCase();
+      const isCreditOrTempoTx =
+        upperMethod === 'TEMPO' ||
+        upperMethod === 'KREDIT' ||
+        upperMethod === 'KASBON' ||
+        upperMethod === 'AR_CREDIT' ||
+        Number(payload.tempoDays || 0) > 0;
+
+      if (isCreditOrTempoTx && failTerminalServiceGuard('ISSUE_CREDIT_TERMS')) {
+        return null;
+      }
+
+      const hasManualDiscountInput = Boolean(payload.manualDiscountReason) || Number(voucherDiscVal) > 0;
+      if (
+        hasManualDiscountInput &&
+        (activeTerminalProf.lane_profile === 'DO_DISPATCH' || !activeTerminalProf.permissions?.can_edit_price_tier)
+      ) {
+        if (
+          failTerminalServiceGuard('EDIT_DISCOUNT', {
+            hasSupervisorPinApproval: Boolean(payload.manualDiscountAuthorizedBy),
+          })
+        ) {
+          return null;
+        }
+      }
+
+      if (
+        (activeTerminalProf.lane_profile === 'B2B_INVOICE' || activeTerminalProf.lane_profile === 'DO_DISPATCH') &&
+        isCreditOrTempoTx &&
+        failTerminalServiceGuard('CREATE_B2B_INVOICE')
+      ) {
+        return null;
+      }
+
+      if (isCreditOrTempoTx && activeTerminalProf.lane_profile === 'B2B_INVOICE' && payload.customerId) {
+        const custObj = customers.find((c) => c.id === payload.customerId);
+        const custLimit = Number(custObj?.credit_limit || 0);
+        const remainingCheck = Number(payload.remainingBalance || 0);
+        if (custLimit > 0 && remainingCheck > custLimit) {
+          if (
+            failTerminalServiceGuard('APPROVE_CREDIT_OVERRIDE', {
+              hasSupervisorPinApproval: Boolean(payload.manualDiscountAuthorizedBy),
+            })
+          ) {
+            return null;
+          }
+        }
+      }
 
       const activeSecNow = resolveCanonicalSector(businessProfileRef.current);
       const primaryModelNow =
@@ -7768,6 +8042,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         splitCashAmount: payload.splitCashAmount,
         splitNonCashAmount: payload.splitNonCashAmount,
         splitNonCashMethod: payload.splitNonCashMethod,
+        device_id: resolvedDeviceId,
+        terminal_code: resolvedStationCode,
+        idempotency_key: payload.idempotency_key,
+        syncStatus: payload.syncStatus || (isOfflineNow ? 'PENDING_SYNC' : undefined),
       };
       addSale(newSale);
       showReceipt(newSale);
@@ -7785,6 +8063,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           tx_uuid: txUuid,
           tenant_id: activeTenantId,
           terminal_id: resolvedTerminalId,
+          device_id: payload.device_id,
+          terminal_code: payload.terminal_code || resolvedStationCode,
+          idempotency_key: payload.idempotency_key,
+          sync_status: payload.syncStatus || 'PENDING_SYNC',
         });
 
         // 2. Append-Only UUID POS Transaction + Atomic Stock Delta RPC (anti-konflik multi-kasir)
@@ -7825,7 +8107,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               prev.map((s) =>
                 s.transaction_id === newSale.transaction_id ||
                 (newSale.receipt_number && s.receipt_number === newSale.receipt_number)
-                  ? { ...s, syncStatus: res.success ? 'SYNCED' : 'PENDING_SYNC' }
+                  ? {
+                      ...s,
+                      syncStatus:
+                        s.syncStatus === 'PENDING_CREDIT_CHECK'
+                          ? 'PENDING_CREDIT_CHECK'
+                          : res.success
+                          ? 'SYNCED'
+                          : 'PENDING_SYNC',
+                    }
                   : s
               )
             );
@@ -7876,7 +8166,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       return newSale;
     },
-    [currentUser, activeTerminalId, activeTerminal, boundStation, addSale, showReceipt]
+    [currentUser, activeTerminalId, activeTerminal, boundStation, customers, addSale, showReceipt, getActorRbacRole, addAuditLog, showToast]
   );
 
   const processFashionExchange = useCallback(
@@ -8481,6 +8771,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addBuildingDeliveryOrder = useCallback(
     (order: Omit<BuildingDeliveryOrder, 'id' | 'updatedAt'> & { id?: string }): BuildingDeliveryOrder => {
+      const actorRole = getActorRbacRole();
+      const stationBound = getBoundPosStation();
+      const stationCode = stationBound?.stationCode || activeTerminal?.stationCode || 'POS-02';
+      const domainCfg = getEffectiveBusinessDomainConfig(businessProfileRef.current);
+      const termProf = resolveActiveTerminalProfile(
+        stationCode,
+        businessProfileRef.current?.terminalProfiles,
+        domainCfg.primaryBusinessModel,
+        domainCfg.activePosTypes
+      );
+      if (currentUserRef.current && (stationBound || actorRole === 'FINANCE' || actorRole === 'PURCHASING' || actorRole === 'HR')) {
+        const guard = assertTerminalServicePermission({
+          role: actorRole,
+          terminal: termProf,
+          action: 'DISPATCH_DO',
+          deviceId: getOrCreateDeviceId(),
+        });
+        if (!guard.allowed && (actorRole === 'CASHIER' || guard.code === 'ROLE_DENIED')) {
+          addAuditLog(
+            'TERMINAL_SERVICE_GUARD_BLOCKED',
+            `[SERVICE GUARD: ${guard.code}] Role=${guard.role} | Terminal=${guard.terminalCode} (${guard.laneProfile}) | Device=${guard.deviceId} | Action=DISPATCH_DO | ${guard.reason || ''}`,
+            'SECURITY'
+          );
+          showToast(guard.reason || 'Akses dispatch DO ditolak oleh guard Role × TerminalProfile.', 'error');
+          throw new Error(guard.reason || 'TERMINAL_SERVICE_GUARD_BLOCKED');
+        }
+      }
       const nowIso = new Date().toISOString();
       const newOrder: BuildingDeliveryOrder = {
         ...order,
@@ -8491,7 +8808,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       appendAudit('DELIVERY_ORDER_CREATED', 'WAREHOUSE', `Surat Jalan ${newOrder.doNumber} (${newOrder.fleetVehicleName || newOrder.fleetType}) dibuat untuk ${newOrder.customerName}`);
       return newOrder;
     },
-    [appendAudit]
+    [activeTerminal, appendAudit, getActorRbacRole, addAuditLog, showToast]
   );
 
   const updateBuildingDeliveryStatus = useCallback(
@@ -8500,6 +8817,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: BuildingDeliveryStatus,
       meta?: { driverName?: string; vehiclePlate?: string; notes?: string }
     ) => {
+      const actorRole = getActorRbacRole();
+      const stationBound = getBoundPosStation();
+      const stationCode = stationBound?.stationCode || activeTerminal?.stationCode || 'POS-02';
+      const domainCfg = getEffectiveBusinessDomainConfig(businessProfileRef.current);
+      const termProf = resolveActiveTerminalProfile(
+        stationCode,
+        businessProfileRef.current?.terminalProfiles,
+        domainCfg.primaryBusinessModel,
+        domainCfg.activePosTypes
+      );
+      if (currentUserRef.current && (stationBound || actorRole === 'FINANCE' || actorRole === 'PURCHASING' || actorRole === 'HR')) {
+        const guard = assertTerminalServicePermission({
+          role: actorRole,
+          terminal: termProf,
+          action: 'DISPATCH_DO',
+          deviceId: getOrCreateDeviceId(),
+        });
+        if (!guard.allowed && (actorRole === 'CASHIER' || guard.code === 'ROLE_DENIED')) {
+          addAuditLog(
+            'TERMINAL_SERVICE_GUARD_BLOCKED',
+            `[SERVICE GUARD: ${guard.code}] Role=${guard.role} | Terminal=${guard.terminalCode} (${guard.laneProfile}) | Device=${guard.deviceId} | Action=DISPATCH_DO | ${guard.reason || ''}`,
+            'SECURITY'
+          );
+          showToast(guard.reason || 'Akses update status DO ditolak oleh guard Role × TerminalProfile.', 'error');
+          return;
+        }
+      }
       const nowIso = new Date().toISOString();
       setBuildingDeliveryOrders((prev) =>
         prev.map((d) =>
@@ -8524,7 +8868,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       appendAudit('DELIVERY_STATUS_UPDATED', 'WAREHOUSE', `Status Surat Jalan ${id} diperbarui ke ${statusLabel}`);
       showToast(`Status armada & Surat Jalan diperbarui: ${statusLabel}`, 'success');
     },
-    [appendAudit, showToast]
+    [activeTerminal, appendAudit, getActorRbacRole, addAuditLog, showToast]
   );
 
   const recordBulkShrinkage = useCallback(
@@ -11512,16 +11856,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveCashierQuotaState(clamped);
       setUsers((prev) => syncUsersToCashierQuota(prev, clamped));
 
-      // Sinkronkan jumlah loket ke profil bisnis aktif agar badge [0 / N Kasir Online] langsung sinkron
+      // Sinkronkan jumlah loket & TerminalProfile (POS-01..0N) ke profil bisnis aktif
       setBusinessProfile((prevProfile) => {
         const currentDomain = getEffectiveBusinessDomainConfig(prevProfile);
+        const existingProfiles = prevProfile.terminalProfiles?.length
+          ? prevProfile.terminalProfiles
+          : loadTerminalProfilesFromStorage();
+        const syncedTermProfiles = syncTerminalProfiles(
+          clamped,
+          existingProfiles,
+          currentDomain.primaryBusinessModel,
+          currentDomain.activePosTypes,
+          { isHybridMultiUnit: currentDomain.isHybridMultiUnit }
+        );
+        saveTerminalProfilesToStorage(syncedTermProfiles);
         const updatedProfile = normalizeBusinessProfileDomain({
           ...prevProfile,
           posUnitCount: clamped,
           cashiers: clamped,
+          terminalProfiles: syncedTermProfiles,
           domainConfig: {
             ...currentDomain,
             activeStationCount: clamped,
+            terminalProfiles: syncedTermProfiles,
           },
         });
         saveActiveBusinessProfileToStorage(updatedProfile);
@@ -11857,6 +12214,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Kunci stempel waktu terlebih dahulu agar tidak terpicu ganda
         const nowIso = new Date(nowMs).toISOString();
         setLastAutoBackupAt(nowIso);
+        incrementBackupCounter();
 
         const exporterName = currentUser?.name || 'SuperAdmin Auto-Backup';
         const fileName = buildTimestampedBackupFilename();
@@ -11919,6 +12277,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       autoBackupIntervalHours,
       lastAutoBackupAt,
       setLastAutoBackupAt,
+      incrementBackupCounter,
       currentUser?.name,
       buildTimestampedBackupFilename,
       products,
@@ -12039,12 +12398,80 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
 
-      const merged = {
+      const hasExplicitName =
+        sanitizedPatch.name !== undefined || sanitizedPatch.businessName !== undefined;
+      const nextName = hasExplicitName
+        ? (sanitizedPatch.name !== undefined
+            ? sanitizedPatch.name
+            : sanitizedPatch.businessName ?? '')
+        : prev.name;
+      const patchedCompanyName = (sanitizedPatch as any).companyName;
+      const nextCompanyName =
+        patchedCompanyName !== undefined
+          ? patchedCompanyName
+          : hasExplicitName
+            ? nextName
+            : ((prev as any).companyName || prev.name);
+
+      const mergedRaw = {
         ...prev,
         ...sanitizedPatch,
-        name: sanitizedPatch.name || sanitizedPatch.businessName || prev.name,
-        companyName: sanitizedPatch.name || sanitizedPatch.businessName || prev.companyName || prev.name,
+        name: nextName,
+        businessName: nextName,
+        companyName: nextCompanyName,
       };
+      const resolvedDomain = getEffectiveBusinessDomainConfig(mergedRaw);
+      const primaryModelDef = getBusinessModelDefinition(resolvedDomain.primaryBusinessModel);
+      const enforcedActivePosTypes =
+        !isExternalSync && !resolvedDomain.isHybridMultiUnit
+          ? [primaryModelDef.defaultPosType]
+          : Array.from(new Set([primaryModelDef.defaultPosType, ...(resolvedDomain.activePosTypes || [])]));
+      const stationQuotaNow = Math.max(
+        1,
+        Math.min(
+          10,
+          Number(
+            sanitizedPatch.posUnitCount ??
+              sanitizedPatch.cashiers ??
+              resolvedDomain.activeStationCount ??
+              prev.posUnitCount ??
+              2
+          ) || 2
+        )
+      );
+      const shouldSyncTerminals =
+        Boolean(sanitizedPatch.domainConfig) ||
+        Boolean(sanitizedPatch.businessType) ||
+        sanitizedPatch.posUnitCount !== undefined ||
+        sanitizedPatch.cashiers !== undefined ||
+        Boolean(sanitizedPatch.terminalProfiles);
+      const syncedTermProfiles = shouldSyncTerminals
+        ? syncTerminalProfiles(
+            stationQuotaNow,
+            sanitizedPatch.terminalProfiles?.length
+              ? sanitizedPatch.terminalProfiles
+              : prev.terminalProfiles?.length
+              ? prev.terminalProfiles
+              : loadTerminalProfilesFromStorage(),
+            resolvedDomain.primaryBusinessModel,
+            enforcedActivePosTypes,
+            { isHybridMultiUnit: resolvedDomain.isHybridMultiUnit }
+          )
+        : mergedRaw.terminalProfiles;
+      if (shouldSyncTerminals && Array.isArray(syncedTermProfiles)) {
+        saveTerminalProfilesToStorage(syncedTermProfiles);
+      }
+      const merged = normalizeBusinessProfileDomain({
+        ...mergedRaw,
+        posMode: enforcedActivePosTypes[0] || primaryModelDef.defaultPosType,
+        ...(Array.isArray(syncedTermProfiles) ? { terminalProfiles: syncedTermProfiles } : {}),
+        domainConfig: {
+          ...resolvedDomain,
+          activePosTypes: enforcedActivePosTypes,
+          activeStationCount: stationQuotaNow,
+          ...(Array.isArray(syncedTermProfiles) ? { terminalProfiles: syncedTermProfiles } : {}),
+        },
+      });
       const persisted = saveActiveBusinessProfileToStorage(merged);
       if (
         persisted.thermalPaperWidth === '58mm' ||
@@ -12067,6 +12494,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       businessProfileRef.current = persisted;
       setBusinessProfile(persisted);
+      if (!isExternalSync || persisted.name) {
+        const syncedBrName = resolveSyncedPrimaryBranchName(persisted.name || persisted.businessName);
+        setBranches((prevBranches) =>
+          prevBranches.map((br, idx) => {
+            if (br.id === 'BR-001' || idx === 0) {
+              const prevEntitySuffix = prev?.name ? `${prev.name} — Unit Utama` : '';
+              const shouldUpdateName =
+                isLegacyDemoBranchName(br.name) ||
+                br.name === 'BR-001 — Unit Utama' ||
+                (prevEntitySuffix && br.name === prevEntitySuffix);
+              return {
+                ...br,
+                name: shouldUpdateName ? syncedBrName : br.name,
+                slogan: isLegacyDemoBranchName(br.slogan)
+                  ? persisted.tagline || 'RetailOS ERP Enterprise Central'
+                  : br.slogan,
+              };
+            }
+            return br;
+          })
+        );
+      }
       if (!options?.silent) {
         showToast('Profil usaha berhasil diperbarui', 'success');
       }
@@ -12084,19 +12533,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const defaultNorm = saveActiveBusinessProfileToStorage({
       ...DEFAULT_BUSINESS_PROFILE,
-      name: 'PT Mitra Niaga Utama',
+      name: '',
       category: 'Minimarket',
-      address: 'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245',
-      phone: '(021) 515-8888 / 0812-8888-9999',
-      email: 'finance@mitraniaga.co.id',
-      companyName: 'PT Mitra Niaga Utama',
+      address: '',
+      phone: '',
+      email: '',
+      companyName: '',
       brandTitle: 'JacS ERP Enterprise V2',
-      tagline: 'Operasional Retail & Distribusi Terpadu',
+      tagline: '',
       currency: 'IDR',
+      isConfigured: false,
     });
     businessProfileRef.current = defaultNorm;
     setBusinessProfile(defaultNorm);
-    showToast('Profil usaha direset ke pengaturan awal (PT Mitra Niaga Utama)', 'info');
+    showToast('Profil usaha direset ke pengaturan awal (belum dikonfigurasi).', 'info');
   }, [showToast]);
 
   const updateSheetConfig = useCallback((cfg: Partial<SheetConfig>) => setSheetConfig((prev) => ({ ...prev, ...cfg })), []);
@@ -12204,7 +12654,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               {
                 id: 'default-snapshot',
                 businessName:
-                  businessProfile?.name || DEFAULT_BUSINESS_PROFILE.name || 'PT Mitra Niaga Utama',
+                  businessProfile?.name || DEFAULT_BUSINESS_PROFILE.name || 'Unit Bisnis Aktif',
                 productsCount: syncedCounts.products,
                 transactionsCount: syncedCounts.transactions,
                 financeCount: syncedCounts.financeEntries,
@@ -12411,9 +12861,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const pullCloudSyncDataHandler = useCallback(
     async (
       customConfig?: DualBackendConfig,
-      options?: { silent?: boolean }
+      options?: { silent?: boolean; skipAutoSyncOnReset?: boolean }
     ): Promise<CloudPullResult> => {
       const silent = Boolean(options?.silent);
+      const shouldSkipAutoSync = options?.skipAutoSyncOnReset ?? skipAutoSyncOnResetRef.current;
       if (IS_DEMO_SANDBOX) {
         const sandboxMsg = 'DEMO SANDBOX aktif (?demo=1): Tarik data dari cloud produksi dinonaktifkan agar data simulasi tetap terisolasi.';
         if (!silent) showToast(sandboxMsg, 'info');
@@ -12424,6 +12875,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           error: 'DEMO_SANDBOX_ISOLATED',
         };
       }
+      isResetOrPullActiveRef.current = true;
+      activateResetOrPullSyncGuard({
+        skipAutoSyncOnReset: shouldSkipAutoSync,
+        productsSnapshot: productsRef.current,
+        durationMs: 6000,
+      });
       try {
         (dualBackendSync as any).isSyncing = true;
         (dualBackendSync as any).notify?.();
@@ -12490,6 +12947,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           productsRef.current = next;
           setProducts(next);
+          activateResetOrPullSyncGuard({
+            skipAutoSyncOnReset: shouldSkipAutoSync,
+            productsSnapshot: next,
+            durationMs: 4000,
+          });
         }
 
         // 2. Penggabungan Transaksi Penjualan Kasir (POS)
@@ -12720,11 +13182,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           error: err?.message || 'Pull sync error',
         };
       } finally {
+        if (shouldSkipAutoSync) {
+          activateResetOrPullSyncGuard({
+            skipAutoSyncOnReset: true,
+            productsSnapshot: productsRef.current,
+            durationMs: 3500,
+          });
+        }
+        isResetOrPullActiveRef.current = false;
         (dualBackendSync as any).isSyncing = false;
         (dualBackendSync as any).notify?.();
       }
     },
-    [showToast, appendAudit, currentUser, updateBusinessProfile, activeBackendProvider]
+    [activateResetOrPullSyncGuard, showToast, appendAudit, currentUser, updateBusinessProfile, activeBackendProvider]
   );
   executeCloudSyncRef.current = executeCloudSync;
 
@@ -13982,6 +14452,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     clearSystemErrorLogs,
     addAuditLog,
     pruneOldAuditLogs,
+    archiveAndPurgeLegacyTestLogs,
     restoreSystemSnapshot,
 
     sheetConfig,
@@ -14064,6 +14535,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAutoBackupIntervalHours,
     lastAutoBackupAt,
     setLastAutoBackupAt,
+    backupCount,
+    incrementBackupCounter,
+    resetBackupCounters,
+    skipAutoSyncOnReset,
+    setSkipAutoSyncOnReset,
     buildTimestampedBackupFilename,
     triggerSilentAutoBackupIfDue,
 

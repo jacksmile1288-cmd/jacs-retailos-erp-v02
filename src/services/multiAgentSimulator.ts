@@ -1855,7 +1855,7 @@ export function exportSimulationReportJson(
 ): void {
   const payload = {
     meta: {
-      module: 'JacS RetailOS ERP — Multi-Agent Supermarket Stress-Test & Simulator',
+      module: 'JacS RetailOS ERP — Multi-Agent ERP Stress-Test & Simulator',
       sandboxId: state.sandboxId,
       sandboxIsolation: 'IN_MEMORY_ISOLATED_ZERO_PRODUCTION_IMPACT',
       exportedAt: new Date().toISOString(),

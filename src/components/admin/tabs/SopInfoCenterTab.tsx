@@ -60,7 +60,7 @@ const SOP_DIVISIONS: SopDivision[] = [
     color: '#10B981',
     bgGlow: 'rgba(16,185,129,0.15)',
     roleHolder: 'Siti Rahmawati (Executive Manager)',
-    defaultPin: '1234',
+    defaultPin: 'PIN Divisi Terkonfigurasi (SHA-256)',
     accessLevel: 'Level 3 - Direksi / Manajerial Strategis',
     keyResponsibilities: [
       'Otorisasi dokumen bernilai tinggi (PO > Rp 20.000.000,-)',
@@ -99,7 +99,7 @@ const SOP_DIVISIONS: SopDivision[] = [
     color: '#00f2fe',
     bgGlow: 'rgba(0,242,254,0.15)',
     roleHolder: 'Dimas Pratama (HR Staff)',
-    defaultPin: '1234',
+    defaultPin: 'PIN Divisi Terkonfigurasi (SHA-256)',
     accessLevel: 'Level 2 - Staf Fungsional Personalia & Payroll',
     keyResponsibilities: [
       'Master data karyawan, penetapan jadwal shift kerja & NIP',
@@ -140,7 +140,7 @@ const SOP_DIVISIONS: SopDivision[] = [
     color: '#0052FF',
     bgGlow: 'rgba(0,82,255,0.15)',
     roleHolder: 'Maya Indah (Finance Staff)',
-    defaultPin: '1234',
+    defaultPin: 'PIN Divisi Terkonfigurasi (SHA-256)',
     accessLevel: 'Level 2 - Staf Keuangan & Pembukuan Akuntansi',
     keyResponsibilities: [
       'Rekonsiliasi setoran kas register kasir POS harian & Z-Report',
@@ -181,7 +181,7 @@ const SOP_DIVISIONS: SopDivision[] = [
     color: '#F59E0B',
     bgGlow: 'rgba(245,158,11,0.15)',
     roleHolder: 'Agnes Monica (Purchasing Staff)',
-    defaultPin: '1234',
+    defaultPin: 'PIN Divisi Terkonfigurasi (SHA-256)',
     accessLevel: 'Level 2 - Staf Pengadaan & Manajemen Supplier',
     keyResponsibilities: [
       'Proses Purchase Requisition (PR) dari kebutuhan stok gudang',
@@ -220,7 +220,7 @@ const SOP_DIVISIONS: SopDivision[] = [
     color: '#8B5CF6',
     bgGlow: 'rgba(139,92,246,0.15)',
     roleHolder: 'Hendra Wijaya (Inventory Staff)',
-    defaultPin: '1234',
+    defaultPin: 'PIN Divisi Terkonfigurasi (SHA-256)',
     accessLevel: 'Level 2 - Staf Logistik, Rak Bin & Pergudangan',
     keyResponsibilities: [
       'Penerimaan barang fisik (Goods Receipt) & pengecekan kondisi kemasan',
@@ -260,7 +260,7 @@ const SOP_DIVISIONS: SopDivision[] = [
     color: '#ff7a00',
     bgGlow: 'rgba(255,122,0,0.15)',
     roleHolder: 'Andi Pratama, Dewi Lestari, Rian, Siti (Kasir Operasional)',
-    defaultPin: '1111 / 2222 / 3333 / 7777 (atau PIN Sesi Kasir)',
+    defaultPin: 'PIN Sesi Kasir Terminal',
     accessLevel: 'Level 1 - Frontliner Kasir & Layanan Pelanggan',
     keyResponsibilities: [
       'Buka register shift kasir & validasi modal kembalian awal laci kas',
@@ -299,7 +299,7 @@ const SECURITY_MATRIX = [
     code: 'MD-01',
     holder: 'Hendra Wijaya',
     role: 'Inventory & Master Admin',
-    pin: '1234',
+    pin: 'PIN Divisi Aktif',
     level: 'Level 2 - Fungsional',
     privileges: 'Kelola SKU, barcode, kategori, satuan UOM, harga bertingkat, master vendor & customer.',
     status: 'Terkunci (PIN Mandiri)',
@@ -310,7 +310,7 @@ const SECURITY_MATRIX = [
     code: 'EXEC-01',
     holder: 'Siti Rahmawati',
     role: 'Executive Manager',
-    pin: '1234',
+    pin: 'PIN Divisi Aktif',
     level: 'Level 3 - Manajerial',
     privileges: 'Approval PO > 20 Jt, kebijakan batas stok, live telemetry margin laba kotor & bersih.',
     status: 'Terkunci (PIN Mandiri)',
@@ -321,7 +321,7 @@ const SECURITY_MATRIX = [
     code: 'HR-01',
     holder: 'Dimas Pratama',
     role: 'HR Staff',
-    pin: '1234',
+    pin: 'PIN Divisi Aktif',
     level: 'Level 2 - Fungsional',
     privileges: 'Presensi shift, cuti tahunan, payroll, perhitungan BPJS Kesehatan & Ketenagakerjaan.',
     status: 'Terkunci (PIN Mandiri)',
@@ -332,7 +332,7 @@ const SECURITY_MATRIX = [
     code: 'FIN-01',
     holder: 'Maya Indah',
     role: 'Finance Staff',
-    pin: '1234',
+    pin: 'PIN Divisi Aktif',
     level: 'Level 2 - Fungsional',
     privileges: 'Buku besar COA, jurnal umum, rekonsiliasi Z-Report kasir, hutang AP, piutang AR, neraca.',
     status: 'Terkunci (PIN Mandiri)',
@@ -343,7 +343,7 @@ const SECURITY_MATRIX = [
     code: 'PURCH-01',
     holder: 'Agnes Monica',
     role: 'Purchasing Staff',
-    pin: '1234',
+    pin: 'PIN Divisi Aktif',
     level: 'Level 2 - Fungsional',
     privileges: 'Draft PR, penerbitan PO vendor, negosiasi harga modal, pencatatan termin TOP.',
     status: 'Terkunci (PIN Mandiri)',
@@ -354,7 +354,7 @@ const SECURITY_MATRIX = [
     code: 'WH-01',
     holder: 'Hendra Wijaya',
     role: 'Inventory Staff',
-    pin: '1234',
+    pin: 'PIN Divisi Aktif',
     level: 'Level 2 - Fungsional',
     privileges: 'Goods receipt surat jalan, penataan rak bin, kartu stok, BOM formula resep, stock opname.',
     status: 'Terkunci (PIN Mandiri)',
@@ -363,12 +363,12 @@ const SECURITY_MATRIX = [
     module: 'Super Admin Developer',
     key: 'admin',
     code: 'ROOT-00',
-    holder: 'Budi Santoso',
+    holder: 'Administrator Sistem',
     role: 'Super Admin / Developer',
-    pin: '1234 / Admin123',
+    pin: 'SUPERADMIN_PIN (Server/Env)',
     level: 'Level 4 - Root Privileges',
     privileges: 'Reset PIN seluruh staf, sakelar maintenance global, profiling badan usaha, database repair.',
-    status: 'Terkunci (Password Master / PIN)',
+    status: 'Terkunci (SUPERADMIN_PIN)',
   },
   {
     module: 'Point of Sale (POS)',
@@ -376,7 +376,7 @@ const SECURITY_MATRIX = [
     code: 'POS-06',
     holder: 'Staf Kasir Terdaftar',
     role: 'Kasir Operasional',
-    pin: '1111 / 2222 / 3333 / 7777',
+    pin: 'PIN Sesi Kasir',
     level: 'Level 1 - Frontliner',
     privileges: 'Transaksi penjualan ritel/grosir, scan barcode, cetak struk, tutup kasir Z-Report.',
     status: 'Bebas / PIN Sesi Kasir',
@@ -693,7 +693,7 @@ export const SopInfoCenterTab: React.FC<{ isLight: boolean }> = ({ isLight }) =>
                   Matriks Hak Akses &amp; Konfigurasi PIN Modul
                 </h3>
                 <p className="text-xs text-gray-400">
-                  Seluruh modul berdiri sendiri (independen). PIN default sementara diseragamkan ke <strong>1234</strong>.
+                  Seluruh modul memiliki otorisasi mandiri (independen). PIN divisi dikelola di tab Kredensial &amp; RBAC, sedangkan akses root SuperAdmin menggunakan <strong>SUPERADMIN_PIN</strong>.
                 </p>
               </div>
             </div>

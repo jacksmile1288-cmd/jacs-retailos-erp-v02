@@ -34,7 +34,12 @@ import {
   generateTerminalConfigs,
   getBoundPosStation,
   getOperationalTopologyOption,
+  getOrCreateDeviceId,
   isHybridArchitecture,
+  loadTerminalProfilesFromStorage,
+  saveTerminalProfilesToStorage,
+  syncTerminalProfiles,
+  TERMINAL_LANE_PROFILE_META,
 } from '../../utils/terminalConfigUtils';
 import {
   validateSafeImageUpload,
@@ -47,13 +52,19 @@ import {
   DEFAULT_SUPERVISOR_PIN,
   RBAC_ROLE_LIST,
   RBAC_ROLE_META,
+  RbacRole,
   SupervisorPolicyConfig,
+  TERMINAL_ACTION_LABELS,
+  TERMINAL_ACTION_LIST,
+  TerminalActionId,
+  assertTerminalServicePermission,
   canEditSuperAdminCloudAndOwnerPin,
   canManageGovernance,
   loadSupervisorPolicy,
   resolveRbacRole,
   saveSupervisorPolicy,
 } from '../../utils/rbacPermissions';
+import { runHardeningUnitTests } from '../../utils/hardeningVerification';
 import {
   ShieldAlert,
   Lock,
@@ -150,6 +161,7 @@ import {
   BusinessMechanismFamily,
   BusinessModelId,
   Product,
+  TerminalProfile,
 } from '../../types';
 import { DEFAULT_BUSINESS_PROFILE } from '../../data/initialData';
 import {
@@ -167,6 +179,8 @@ import {
   resolveCanonicalSector,
 } from '../../utils/businessProfileUtils';
 import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
+import { resolveDomainPresentation } from '../../utils/businessDomainConfig';
+import { getB2bGlStatusCounts } from '../../utils/glValidator';
 import { DataMigrationModal } from '../master/DataMigrationModal';
 import { AiSmartMapperModal } from '../master/AiSmartMapperModal';
 import { SuperAdminMaintenance } from './SuperAdminMaintenance';
@@ -178,6 +192,8 @@ import { AiCashierAuditPanel } from '../executive/AiCashierAuditPanel';
 import { JacsSOPManualTab } from './JacsSOPManualTab';
 import { JacsBranchManagementTab } from './JacsBranchManagementTab';
 import { MasterDataModule } from '../master/MasterDataModule';
+import { TerminalProfileEditorPanel } from './TerminalProfileEditorPanel';
+import { B2bGlPrePostingValidatorPanel } from './B2bGlPrePostingValidatorPanel';
 import { MigrationEntityType } from '../../types';
 const IS_CLIENT_TRIAL_MODE = import.meta.env.VITE_CLIENT_TRIAL_MODE === 'true';
 
@@ -306,6 +322,7 @@ export const SuperAdminModule: React.FC = () => {
     shiftsHistory,
     getLiquidCashBalance,
     pruneOldAuditLogs,
+    archiveAndPurgeLegacyTestLogs,
     restoreSystemSnapshot,
     calculateCashierCommission,
     addProductsBulk,
@@ -375,6 +392,11 @@ export const SuperAdminModule: React.FC = () => {
     setAutoBackupIntervalHours,
     lastAutoBackupAt,
     setLastAutoBackupAt,
+    backupCount,
+    incrementBackupCounter,
+    resetBackupCounters,
+    skipAutoSyncOnReset,
+    setSkipAutoSyncOnReset,
     buildTimestampedBackupFilename,
     pwaInstallPrompt,
     triggerPwaInstall,
@@ -394,6 +416,8 @@ export const SuperAdminModule: React.FC = () => {
   const [showCleanSlateModal, setShowCleanSlateModal] = useState(false);
   const [cleanSlatePin, setCleanSlatePin] = useState('');
   const [cleanSlateError, setCleanSlateError] = useState<string | null>(null);
+  const [cleanSlateResetBackup, setCleanSlateResetBackup] = useState(true);
+  const [cleanSlatePurgeLegacy, setCleanSlatePurgeLegacy] = useState(true);
   const [showResetLedgerModal, setShowResetLedgerModal] = useState(false);
 
   // Pusat Reset Sistem Bertingkat (4 Level Kebutuhan) States
@@ -428,7 +452,11 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   const handleConfirmClearDemoData = () => {
-    const res = clearDemoDataToZero();
+    const res = clearDemoDataToZero({
+      skipAutoSyncOnReset,
+      resetBackupCounter: true,
+      purgeLegacyLogs: true,
+    });
     if (res.success) {
       setLastResetResult({
         level: 'CLEAR_DEMO',
@@ -463,17 +491,21 @@ export const SuperAdminModule: React.FC = () => {
     setResetLevelError(null);
   };
 
-  const handleExecuteTieredReset = () => {
+  const handleExecuteTieredReset = async () => {
     if (!selectedResetLevel) return;
 
     const cleanPin = resetLevelPinInput.trim();
-    if (cleanPin.length !== 6) {
-      setResetLevelError('PIN Manajemen wajib diisi 6 digit angka.');
+    if (cleanPin.length < 4) {
+      setResetLevelError('PIN Manajemen atau SUPERADMIN_PIN wajib diisi minimal 4 karakter.');
       return;
     }
 
-    if (!verifyManagementAuthPin(cleanPin)) {
-      setResetLevelError('PIN Manajemen 6 digit tidak valid! Periksa tab Kredensial & PIN.');
+    const isValidPin =
+      verifyManagementAuthPin(cleanPin) ||
+      (await verifySuperAdminAuthorityCode(cleanPin)) ||
+      (await verifyServerSuperAdminPin(cleanPin));
+    if (!isValidPin) {
+      setResetLevelError('PIN Manajemen / SUPERADMIN_PIN tidak valid! Periksa tab Kredensial & RBAC.');
       return;
     }
 
@@ -482,7 +514,11 @@ export const SuperAdminModule: React.FC = () => {
       return;
     }
 
-    const res = executeSystemResetByLevel(selectedResetLevel);
+    const res = executeSystemResetByLevel(selectedResetLevel, {
+      skipAutoSyncOnReset,
+      resetBackupCounter: selectedResetLevel === 4,
+      purgeLegacyLogs: selectedResetLevel === 4,
+    });
     if (res.success) {
       setLastResetResult({
         level: selectedResetLevel,
@@ -626,7 +662,7 @@ export const SuperAdminModule: React.FC = () => {
   const [credentialAuthorityOverride, setCredentialAuthorityOverride] = useState<
     'AUTO' | 'SUPERADMIN' | 'EXECUTIVE_MANAGER'
   >('AUTO');
-  const [standardResetPinInput, setStandardResetPinInput] = useState<string>('1234');
+  const [standardResetPinInput, setStandardResetPinInput] = useState<string>('');
 
   // Pengaturan Kuota Loket Kasir Aktif di Legalitas Usaha (Khusus SuperAdmin + Konfirmasi PIN Master)
   const [pendingCashierQuota, setPendingCashierQuota] = useState<number>(() => activeCashierQuota || 2);
@@ -695,11 +731,36 @@ export const SuperAdminModule: React.FC = () => {
       ? 'EXECUTIVE_MANAGER'
       : 'SUPERADMIN';
 
+  const [selectedGuardTerminalCode, setSelectedGuardTerminalCode] = useState<string>('POS-01');
+  const [guardSimRole, setGuardSimRole] = useState<RbacRole>('CASHIER');
+  const [guardSimAction, setGuardSimAction] = useState<TerminalActionId>('ISSUE_CREDIT_TERMS');
+  const [guardVerificationReport, setGuardVerificationReport] = useState<{
+    passed: boolean;
+    summary: string;
+    details: string[];
+  } | null>(null);
+
   const maskCloudSecretValue = (rawVal?: string | null): string => {
     const trimmed = String(rawVal || '').trim();
     if (!trimmed) return 'Belum Diatur';
     if (trimmed.length <= 4) return `••••••••••••${trimmed}`;
     return `••••••••••••${trimmed.slice(-4)}`;
+  };
+
+  const verifyServerSuperAdminPin = async (rawPin: string): Promise<boolean> => {
+    const trimmed = rawPin.trim();
+    if (!trimmed) return false;
+    try {
+      const resp = await fetch('/api/superadmin/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: trimmed }),
+      });
+      const data = await resp.json().catch(() => null);
+      return Boolean(resp.ok && data?.ok);
+    } catch {
+      return false;
+    }
   };
 
   const verifyOwnerCloudPinInput = (rawPin: string): boolean => {
@@ -754,9 +815,7 @@ export const SuperAdminModule: React.FC = () => {
       return true;
     }
 
-    // 4. Fallback ke PIN master default jika belum diubah
-    const defaultMasterPins = ['1234', '123456', '888888', 'Admin123'];
-    return defaultMasterPins.includes(trimmed);
+    return false;
   };
 
   const handleLockCloudPinSession = () => {
@@ -915,7 +974,7 @@ export const SuperAdminModule: React.FC = () => {
     setLastPullResult(null);
     try {
       const cfg = handleSaveCloudConfig(false);
-      const res = await pullCloudSyncData(cfg);
+      const res = await pullCloudSyncData(cfg, { skipAutoSyncOnReset });
       setLastPullResult(res);
       addSyncLog(`📥 Tarik Data Cloud: ${res.message}`);
       if (res.success) {
@@ -1179,8 +1238,9 @@ export const SuperAdminModule: React.FC = () => {
           ? 'SUPABASE'
           : 'GAS';
 
+    const cleanMagicName = (businessProfile?.name || businessProfile?.businessName || '').trim();
     const magicUrl = buildMagicAutoConnectUrl({
-      businessName: businessProfile?.name || 'JacS RetailOS Store',
+      businessName: cleanMagicName && cleanMagicName !== '-' ? cleanMagicName : 'Unit Usaha RetailOS',
       storageMode: effectiveStorageMode,
       activeProvider: effectiveProvider,
       gasWebhookUrl: hasGas ? resolvedGasUrl : undefined,
@@ -1238,15 +1298,19 @@ export const SuperAdminModule: React.FC = () => {
     executeCopyMagicAutoConnectLink();
   };
 
-  const handleUnlockCloudPinSession = (e?: React.FormEvent) => {
+  const handleUnlockCloudPinSession = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!canManageGovernance(activeAdminRbacRole)) {
       showToast('Akses ditolak: Hanya otoritas OWNER yang dapat membuka kunci kredensial Cloud.', 'error');
       return;
     }
-    if (!verifyOwnerCloudPinInput(cloudPinInput)) {
+    const isVerified =
+      verifyOwnerCloudPinInput(cloudPinInput) ||
+      (await verifySuperAdminAuthorityCode(cloudPinInput)) ||
+      (await verifyServerSuperAdminPin(cloudPinInput));
+    if (!isVerified) {
       setCloudPinError(
-        'PIN Owner / SuperAdmin tidak valid! Gunakan PIN akun Owner/SuperAdmin atau PIN Master (default: 1234 / 123456).'
+        'PIN Owner / SuperAdmin tidak valid! Gunakan PIN akun Owner/SuperAdmin atau SUPERADMIN_PIN.'
       );
       recordAudit({
         traceId: `CLOUD-PIN-FAIL-${Date.now()}`,
@@ -1655,6 +1719,7 @@ export const SuperAdminModule: React.FC = () => {
     URL.revokeObjectURL(url);
 
     setLastAutoBackupAt(nowIso);
+    incrementBackupCounter();
 
     recordSecurityShieldEvent({
       type: 'DATA_EXPORT',
@@ -1765,19 +1830,20 @@ export const SuperAdminModule: React.FC = () => {
     e.target.value = '';
   };
 
-  const handleConfirmSnapshotRestore = () => {
+  const handleConfirmSnapshotRestore = async () => {
     if (!canManageGovernance(activeAdminRbacRole)) {
       showToast('Akses ditolak: Restore snapshot hanya diizinkan untuk otoritas OWNER.', 'error');
       return;
     }
     if (!pendingSnapshot) return;
     const trimmedPin = restorePin.trim();
-    if (
-      trimmedPin !== '1234' &&
-      trimmedPin !== developerPassword &&
-      trimmedPin !== 'Admin123'
-    ) {
-      setRestoreError('PIN / Kode Otoritas Super Admin salah!');
+    const isPinValid =
+      (Boolean(developerPassword) && trimmedPin === developerPassword) ||
+      verifyManagementAuthPin(trimmedPin) ||
+      (await verifySuperAdminAuthorityCode(trimmedPin)) ||
+      (await verifyServerSuperAdminPin(trimmedPin));
+    if (!isPinValid) {
+      setRestoreError('PIN / Kode Otoritas SUPERADMIN salah!');
       return;
     }
 
@@ -1807,6 +1873,14 @@ export const SuperAdminModule: React.FC = () => {
     const res = pruneOldAuditLogs(50);
     setAuditPruneSummary(
       `${res.message} (Sebelum: ${(beforeBytes / 1024).toFixed(1)} KB, tersisa ${res.remainingCount} log terbaru).`
+    );
+  };
+
+  const handleArchivePurgeLegacyLogs = () => {
+    const beforeBytes = totalStorageBytes;
+    const res = archiveAndPurgeLegacyTestLogs();
+    setAuditPruneSummary(
+      `${res.message} (Sebelum: ${(beforeBytes / 1024).toFixed(1)} KB, tersisa ${res.remainingCount} log aktif).`
     );
   };
 
@@ -1886,6 +1960,23 @@ export const SuperAdminModule: React.FC = () => {
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [useIndustryPresets, setUseIndustryPresets] = useState(true);
 
+  const liveBusinessName = useMemo(() => {
+    const raw = (
+      profileForm?.name ||
+      profileForm?.businessName ||
+      businessProfile?.name ||
+      businessProfile?.businessName ||
+      ''
+    ).trim();
+    if (!raw || raw === '-') return 'Unit Usaha RetailOS';
+    return raw;
+  }, [
+    profileForm?.name,
+    profileForm?.businessName,
+    businessProfile?.name,
+    businessProfile?.businessName,
+  ]);
+
   const activeDomainConfig = useMemo(
     () => getEffectiveBusinessDomainConfig(profileForm),
     [profileForm]
@@ -1895,6 +1986,110 @@ export const SuperAdminModule: React.FC = () => {
     [activeDomainConfig.primaryBusinessModel]
   );
   const activeFamilyMeta = BUSINESS_MECHANISM_FAMILIES[activeDomainConfig.mechanismFamily];
+  const domainPresentation = useMemo(
+    () => resolveDomainPresentation(activeDomainConfig, language),
+    [activeDomainConfig, language]
+  );
+  const syncedPrimaryBranchName = useMemo(() => {
+    const raw = String(liveBusinessName || '').trim();
+    if (!raw || raw === 'Unit Usaha RetailOS') return 'Unit Utama';
+    return `${raw} — Unit Utama`;
+  }, [liveBusinessName]);
+  const sanitizedBranches = useMemo(() => {
+    return (branches || []).map((b, idx) => {
+      const isPrimary = b.id === 'BR-001' || idx === 0;
+      const rawName = String(b.name || '').trim();
+      const hasLegacyDemo =
+        /jacs\s+grosir\s*&\s*distributor\s+demo|pt\s+mitra\s+niaga|bumi\s+daya\s+indah|minimarket\s+sumber\s+rejeki/i.test(
+          rawName
+        );
+      if (isPrimary && (hasLegacyDemo || !rawName || rawName === 'BR-001 — Unit Utama' || rawName === 'Unit Utama')) {
+        return { ...b, name: syncedPrimaryBranchName };
+      }
+      return { ...b, name: hasLegacyDemo ? syncedPrimaryBranchName : rawName };
+    });
+  }, [branches, syncedPrimaryBranchName]);
+  const isCleanSlateSnapshot =
+    sales.length === 0 && financeEntries.length === 0 && journalEntries.length === 0;
+  const legacyTraceCount = useMemo(() => {
+    const legacyPattern =
+      /OpenMode\s*User|GATEWAY_OPEN_MODE_LOGIN|OPEN_MODE_LOGIN|Budi\s+Santoso|CV\s+Sumber\s+Rejeki\s+Abadi|TRF-970362|PT\s+Mitra\s+Niaga(\s+Utama)?|Bumi\s+Daya\s+Indah(\s+Mart)?|Minimarket\s+Sumber\s+Rejeki|JacS\s+Grosir\s*&\s*Distributor\s+Demo|BACKUP_MIGRASI_LOKAL\.json|BACKUP_TOKO_OFFLINE_TGL\.json|jacs-backup-(?:TOKO|PTMN|BDIM|MSR|DEMO)-/i;
+    return (auditLogs || []).filter((l) =>
+      legacyPattern.test(`${l.user || ''} ${l.action || ''} ${l.module || ''} ${l.details || ''}`)
+    ).length;
+  }, [auditLogs]);
+
+  const [b2bGlStatusCounts, setB2bGlStatusCounts] = useState(() => getB2bGlStatusCounts());
+  useEffect(() => {
+    const refreshCounts = () => setB2bGlStatusCounts(getB2bGlStatusCounts());
+    window.addEventListener('jacs_b2b_gl_queue_updated', refreshCounts);
+    window.addEventListener('jacs_clean_slate_executed', refreshCounts);
+    window.addEventListener('storage', refreshCounts);
+    return () => {
+      window.removeEventListener('jacs_b2b_gl_queue_updated', refreshCounts);
+      window.removeEventListener('jacs_clean_slate_executed', refreshCounts);
+      window.removeEventListener('storage', refreshCounts);
+    };
+  }, []);
+
+  const handleOpenB2bRerunGlShortcut = () => {
+    try {
+      sessionStorage.setItem('jacs_b2b_gl_focus_tab', 'rerun_gl');
+      window.dispatchEvent(new CustomEvent('jacs_open_b2b_rerun_gl'));
+    } catch {}
+    showToast('Membuka modul Finance & GL — Alur Re-Run GL B2B...', 'info');
+  };
+
+  const resolvedTerminalProfiles = useMemo<TerminalProfile[]>(() => {
+    const quota = Math.max(
+      1,
+      Math.min(
+        10,
+        Number(activeCashierQuota ?? activeDomainConfig.activeStationCount ?? profileForm.posUnitCount ?? 2) || 2
+      )
+    );
+    const seedPool =
+      Array.isArray(profileForm.terminalProfiles) && profileForm.terminalProfiles.length > 0
+        ? profileForm.terminalProfiles
+        : Array.isArray(businessProfile?.terminalProfiles) && businessProfile.terminalProfiles.length > 0
+        ? businessProfile.terminalProfiles
+        : loadTerminalProfilesFromStorage();
+    return syncTerminalProfiles(
+      quota,
+      seedPool,
+      activeDomainConfig.primaryBusinessModel,
+      activeDomainConfig.activePosTypes,
+      { isHybridMultiUnit: Boolean(activeDomainConfig.isHybridMultiUnit) }
+    );
+  }, [
+    activeCashierQuota,
+    activeDomainConfig.activeStationCount,
+    activeDomainConfig.primaryBusinessModel,
+    activeDomainConfig.activePosTypes,
+    activeDomainConfig.isHybridMultiUnit,
+    profileForm.posUnitCount,
+    profileForm.terminalProfiles,
+    businessProfile?.terminalProfiles,
+  ]);
+
+  const handleChangeTerminalProfiles = (nextProfiles: TerminalProfile[]) => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Perubahan profil terminal hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
+    saveTerminalProfilesToStorage(nextProfiles);
+    const updatedDomain: BusinessDomainConfig = {
+      ...activeDomainConfig,
+      terminalProfiles: nextProfiles,
+    };
+    const nextProfile: BusinessEntityProfile = normalizeBusinessProfileDomain({
+      ...profileForm,
+      terminalProfiles: nextProfiles,
+      domainConfig: updatedDomain,
+    });
+    setProfileForm(nextProfile);
+    updateBusinessProfile(nextProfile, { silent: true });
+  };
 
   const handleSelectPrimaryBusinessModel = (modelId: BusinessModelId) => {
     if (!canManageGovernance(activeAdminRbacRole)) {
@@ -1902,9 +2097,13 @@ export const SuperAdminModule: React.FC = () => {
       return;
     }
     const def = getBusinessModelDefinition(modelId);
+    const isHybrid = Boolean(activeDomainConfig.isHybridMultiUnit);
     const nextDomainConfig = createBusinessDomainConfig(modelId, {
-      isHybridMultiUnit: activeDomainConfig.isHybridMultiUnit,
-      enabledHybridModels: (activeDomainConfig.enabledHybridModels || []).filter((id) => id !== modelId),
+      isHybridMultiUnit: isHybrid,
+      activePosTypes: [def.defaultPosType],
+      enabledHybridModels: isHybrid
+        ? (activeDomainConfig.enabledHybridModels || []).filter((id) => id !== modelId)
+        : [],
     });
 
     const presetUpdates: Partial<BusinessEntityProfile> = useIndustryPresets
@@ -1916,6 +2115,34 @@ export const SuperAdminModule: React.FC = () => {
       : {};
 
     const canonicalSector = resolveCanonicalSector(nextDomainConfig);
+    const effectiveStations = Math.max(
+      1,
+      Math.min(
+        10,
+        Number(
+          activeCashierQuota ??
+            nextDomainConfig.activeStationCount ??
+            presetUpdates.posUnitCount ??
+            profileForm.posUnitCount ??
+            1
+        ) || 1
+      )
+    );
+    const syncedTerminalConfigs = generateTerminalConfigs(
+      effectiveStations,
+      profileForm.cashierArchitecture || 'HYBRID_FRONT_BACK',
+      def.categoryValue,
+      profileForm.terminalConfigs,
+      'NON_BLOCKING_ERP'
+    );
+    const syncedTermProfiles = syncTerminalProfiles(
+      effectiveStations,
+      profileForm.terminalProfiles?.length ? profileForm.terminalProfiles : loadTerminalProfilesFromStorage(),
+      def.id,
+      [def.defaultPosType],
+      { isHybridMultiUnit: isHybrid }
+    );
+    saveTerminalProfilesToStorage(syncedTermProfiles);
     const nextProfile: BusinessEntityProfile = normalizeBusinessProfileDomain({
       ...profileForm,
       ...presetUpdates,
@@ -1923,15 +2150,23 @@ export const SuperAdminModule: React.FC = () => {
       businessType: def.id,
       activeSector: canonicalSector,
       sector: canonicalSector,
-      posMode: nextDomainConfig.activePosTypes[0] || def.defaultPosType,
-      cashiers: nextDomainConfig.activeStationCount ?? presetUpdates.posUnitCount ?? profileForm.posUnitCount ?? 1,
-      domainConfig: nextDomainConfig,
+      posMode: def.defaultPosType,
+      cashiers: effectiveStations,
+      posUnitCount: effectiveStations,
+      terminalConfigs: syncedTerminalConfigs,
+      terminalProfiles: syncedTermProfiles,
+      domainConfig: {
+        ...nextDomainConfig,
+        activePosTypes: [def.defaultPosType],
+        activeStationCount: effectiveStations,
+        terminalProfiles: syncedTermProfiles,
+      },
     });
 
     setProfileForm(nextProfile);
     updateBusinessProfile(nextProfile, { silent: true });
     showToast(
-      `Jenis Usaha Utama dialihkan ke ${def.label} [Sektor ${canonicalSector}] (${getActivePosTypeOption(def.defaultPosType).label} otomatis aktif).`
+      `Jenis Usaha Utama dialihkan ke ${def.label} [Sektor ${canonicalSector}] — Tipe POS dikunci otomatis ke ${getActivePosTypeOption(def.defaultPosType).label}.`
     );
   };
 
@@ -1964,6 +2199,18 @@ export const SuperAdminModule: React.FC = () => {
       effectiveTopology
     );
     const canonicalSector = resolveCanonicalSector(nextDomainConfig);
+    const syncedTermProfiles = syncTerminalProfiles(
+      effectiveStations,
+      extraProfileUpdates?.terminalProfiles?.length
+        ? extraProfileUpdates.terminalProfiles
+        : profileForm.terminalProfiles?.length
+        ? profileForm.terminalProfiles
+        : loadTerminalProfilesFromStorage(),
+      nextDomainConfig.primaryBusinessModel,
+      nextDomainConfig.activePosTypes,
+      { isHybridMultiUnit: Boolean(nextDomainConfig.isHybridMultiUnit) }
+    );
+    saveTerminalProfilesToStorage(syncedTermProfiles);
     const nextProfile = normalizeBusinessProfileDomain({
       ...profileForm,
       ...extraProfileUpdates,
@@ -1975,10 +2222,12 @@ export const SuperAdminModule: React.FC = () => {
       businessType: nextDomainConfig.primaryBusinessModel,
       posMode: nextDomainConfig.activePosTypes?.[0] || profileForm.posMode,
       terminalConfigs: nextConfigs,
+      terminalProfiles: syncedTermProfiles,
       domainConfig: {
         ...nextDomainConfig,
         operationalTopology: effectiveTopology,
         activeStationCount: effectiveStations,
+        terminalProfiles: syncedTermProfiles,
       },
     });
     setProfileForm(nextProfile);
@@ -2001,8 +2250,26 @@ export const SuperAdminModule: React.FC = () => {
 
   const handleToggleActivePosType = (posType: ActivePosType) => {
     const current = getEffectiveBusinessDomainConfig(profileForm);
-    const existing = current.activePosTypes || [];
+    const primaryDef = getBusinessModelDefinition(current.primaryBusinessModel);
+
+    if (!current.isHybridMultiUnit) {
+      showToast(
+        `Tipe POS dikunci otomatis ke ${getActivePosTypeOption(primaryDef.defaultPosType).label} oleh Jenis Usaha Utama. Aktifkan "Mode Hybrid Multi-Unit" untuk override manual.`,
+        'warning'
+      );
+      return;
+    }
+
+    const existing = current.activePosTypes || [primaryDef.defaultPosType];
     const isChecked = existing.includes(posType);
+
+    if (posType === primaryDef.defaultPosType && isChecked) {
+      showToast(
+        `Tipe POS utama (${getActivePosTypeOption(primaryDef.defaultPosType).label}) wajib aktif sesuai Jenis Usaha Utama.`,
+        'warning'
+      );
+      return;
+    }
 
     if (isChecked && existing.length <= 1) {
       showToast('Minimal 1 Tipe POS Aktif harus tetap dipilih.', 'warning');
@@ -2011,7 +2278,7 @@ export const SuperAdminModule: React.FC = () => {
 
     const nextActivePosTypes: ActivePosType[] = isChecked
       ? existing.filter((t) => t !== posType)
-      : [...existing, posType];
+      : Array.from(new Set([primaryDef.defaultPosType, ...existing, posType]));
 
     applyImmediateDomainConfig({
       ...current,
@@ -2027,7 +2294,13 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   useEffect(() => {
-    setProfileForm(normalizeBusinessProfileDomain(businessProfile));
+    const next = normalizeBusinessProfileDomain(businessProfile);
+    setProfileForm((prev) => {
+      if (prev.name && prev.name.trim() === next.name.trim() && prev.name !== next.name) {
+        return { ...next, name: prev.name, businessName: prev.name };
+      }
+      return next;
+    });
   }, [businessProfile]);
 
   // Credential Management Visibility State
@@ -2242,6 +2515,18 @@ export const SuperAdminModule: React.FC = () => {
   const handleRefreshAndSync = () => {
     setIsRefreshing(true);
     try {
+      const latestName = (profileForm?.name || '').trim();
+      const currentStoredName = (businessProfile?.name || '').trim();
+      if (latestName && latestName !== '-' && latestName !== currentStoredName) {
+        updateBusinessProfile(
+          {
+            ...profileForm,
+            name: latestName,
+            businessName: latestName,
+          },
+          { silent: true }
+        );
+      }
       refreshSystemState();
     } catch (err) {
       console.error(err);
@@ -2254,10 +2539,26 @@ export const SuperAdminModule: React.FC = () => {
 
   // Database Backup & Restore Handlers
   const handleBackupDatabase = () => {
+    const exportedName =
+      (profileForm?.name || '').trim() && (profileForm?.name || '').trim() !== '-'
+        ? (profileForm.name || '').trim()
+        : (businessProfile?.name || '').trim();
+    const syncedBackupProfile = normalizeBusinessProfileDomain({
+      ...businessProfile,
+      ...profileForm,
+      name: exportedName,
+      businessName: exportedName,
+      terminalProfiles: resolvedTerminalProfiles,
+      domainConfig: {
+        ...activeDomainConfig,
+        terminalProfiles: resolvedTerminalProfiles,
+      },
+    });
     const backupData = {
       timestamp: new Date().toISOString(),
       version: 'JacS-ERP-v2.5',
-      businessProfile,
+      businessProfile: syncedBackupProfile,
+      terminalProfiles: resolvedTerminalProfiles,
       terminals,
       users,
       products,
@@ -2300,6 +2601,24 @@ export const SuperAdminModule: React.FC = () => {
         const parsed = JSON.parse(event.target?.result as string);
         if (parsed.businessProfile) {
           updateBusinessProfile(parsed.businessProfile);
+        }
+        const restoredProfiles = Array.isArray(parsed.terminalProfiles)
+          ? parsed.terminalProfiles
+          : Array.isArray(parsed.businessProfile?.terminalProfiles)
+          ? parsed.businessProfile.terminalProfiles
+          : null;
+        if (restoredProfiles && restoredProfiles.length > 0) {
+          saveTerminalProfilesToStorage(restoredProfiles);
+          if (!parsed.businessProfile) {
+            setProfileForm((prev) => ({
+              ...prev,
+              terminalProfiles: restoredProfiles,
+              domainConfig: {
+                ...getEffectiveBusinessDomainConfig(prev),
+                terminalProfiles: restoredProfiles,
+              },
+            }));
+          }
         }
         if (Array.isArray(parsed.products)) {
           localStorage.setItem('jacs_erp_products', JSON.stringify(parsed.products));
@@ -2406,13 +2725,13 @@ export const SuperAdminModule: React.FC = () => {
   const [superAdminCodeError, setSuperAdminCodeError] = useState<string | null>(null);
   const [isSavingSuperAdminCode, setIsSavingSuperAdminCode] = useState(false);
 
-  const [mgmtAuthPinInput, setMgmtAuthPinInput] = useState<string>(() => managementAuthPin || '123456');
+  const [mgmtAuthPinInput, setMgmtAuthPinInput] = useState<string>(() => managementAuthPin || '');
   const [showMgmtAuthPin, setShowMgmtAuthPin] = useState<boolean>(false);
   const [supervisorPolicy, setSupervisorPolicy] = useState<SupervisorPolicyConfig>(() =>
     loadSupervisorPolicy()
   );
   const [supervisorPinInput, setSupervisorPinInput] = useState<string>(
-    () => managementAuthPin || DEFAULT_SUPERVISOR_PIN
+    () => managementAuthPin || ''
   );
   const [showSupervisorPin, setShowSupervisorPin] = useState<boolean>(false);
 
@@ -2423,8 +2742,8 @@ export const SuperAdminModule: React.FC = () => {
   const canEditOwnerSecurityControls = canEditSuperAdminCloudAndOwnerPin(activeAdminRbacRole);
 
   useEffect(() => {
-    setMgmtAuthPinInput(managementAuthPin || '123456');
-    setSupervisorPinInput(managementAuthPin || DEFAULT_SUPERVISOR_PIN);
+    setMgmtAuthPinInput(managementAuthPin || '');
+    setSupervisorPinInput(managementAuthPin || '');
   }, [managementAuthPin]);
 
   const handleSaveSupervisorPin = () => {
@@ -2664,8 +2983,10 @@ export const SuperAdminModule: React.FC = () => {
       }
     } catch {}
     const isAuthorityHashMatch = await verifySuperAdminAuthorityCode(passwordInput);
+    const isServerPinMatch = isAuthorityHashMatch || (await verifyServerSuperAdminPin(passwordInput));
     const isMasterMatch =
       isAuthorityHashMatch ||
+      isServerPinMatch ||
       passwordInput === developerPassword ||
       (Boolean(storedMaster) && passwordInput === storedMaster);
 
@@ -3038,8 +3359,8 @@ export const SuperAdminModule: React.FC = () => {
   }
 
   const adminHeaderSpec = resolveModuleHeaderSpec('admin', {
-    businessProfile,
-    businessDomainConfig,
+    businessProfile: profileForm,
+    businessDomainConfig: activeDomainConfig,
     activeSector,
     activeBusinessType: businessType,
     language,
@@ -3065,12 +3386,13 @@ export const SuperAdminModule: React.FC = () => {
                 {adminHeaderSpec.title}
               </h1>
               <span
+                title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
-                  isLight ? adminHeaderSpec.badgeClassName : adminHeaderSpec.darkBadgeClassName
+                  isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
                 }`}
               >
-                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${adminHeaderSpec.dotClassName}`} />
-                <span>{adminHeaderSpec.lineBadge}</span>
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                <span>{domainPresentation.badgeLabel}</span>
               </span>
             </div>
             <p className={`text-xs font-normal tracking-wide truncate ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
@@ -3206,6 +3528,23 @@ export const SuperAdminModule: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
+                <span className={`px-2.5 py-1 rounded-lg font-mono font-semibold text-[10px] border flex items-center gap-1.5 ${
+                  isLight
+                    ? 'bg-cyan-50 border-cyan-400/70 text-cyan-800'
+                    : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                }`}>
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span className="truncate max-w-[200px]">{liveBusinessName}</span>
+                </span>
+                <span
+                  title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-mono font-semibold uppercase tracking-wider text-[10px] border ${
+                    isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                  <span>{domainPresentation.badgeLabel}</span>
+                </span>
                 <span className={`px-2.5 py-1 rounded-lg font-mono font-medium uppercase tracking-widest text-[10px] border flex items-center gap-1.5 ${
                   isLight
                     ? isFirstRunSetup
@@ -3238,6 +3577,283 @@ export const SuperAdminModule: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {/* SERVICE-LAYER GUARD: ROLE × TERMINAL PROFILE & TERMINAL SESSION */}
+            {(() => {
+              const activeDeviceIdNow = getOrCreateDeviceId();
+              const boundStationNow = getBoundPosStation();
+              const inspectedTerminal =
+                resolvedTerminalProfiles.find((tp) => tp.terminal_code === selectedGuardTerminalCode) ||
+                resolvedTerminalProfiles[0];
+              const guardRolesToDisplay: RbacRole[] = ['OWNER', 'MANAGER', 'CASHIER', 'FINANCE', 'WAREHOUSE'];
+              const liveSimulationResult = inspectedTerminal
+                ? assertTerminalServicePermission({
+                    role: guardSimRole,
+                    terminal: inspectedTerminal,
+                    action: guardSimAction,
+                    deviceId: activeDeviceIdNow,
+                  })
+                : null;
+
+              const handleRunGuardSuite = () => {
+                const suite = runHardeningUnitTests();
+                const simDesc = liveSimulationResult
+                  ? `Simulasi ${liveSimulationResult.role} @ ${liveSimulationResult.terminalCode} (${liveSimulationResult.laneProfile}) -> ${liveSimulationResult.action}: ${liveSimulationResult.allowed ? 'ALLOWED' : liveSimulationResult.code}`
+                  : '';
+                setGuardVerificationReport({
+                  passed: suite.passed,
+                  summary: suite.passed
+                    ? `Semua ${suite.testResults.length} test hardening & service-layer guard LULUS.`
+                    : 'Terdapat test guard yang gagal — periksa konfigurasi.',
+                  details: [
+                    ...suite.testResults.map((t) => `${t.success ? 'PASS' : 'FAIL'} · ${t.name}: ${t.details}`),
+                    ...(simDesc ? [simDesc] : []),
+                  ],
+                });
+                showToast(
+                  suite.passed
+                    ? 'Verifikasi Guard Service-Layer Role × TerminalProfile lolos penuh!'
+                    : 'Verifikasi guard menemukan peringatan.',
+                  suite.passed ? 'success' : 'warning'
+                );
+              };
+
+              return (
+                <div
+                  className={`pt-4 border-t space-y-4 ${
+                    isLight ? 'border-slate-200' : 'border-slate-800'
+                  }`}
+                >
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold">
+                          Service-Layer Guard: Role × TerminalProfile
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${
+                            isLight
+                              ? 'bg-sky-50 text-sky-800 border-sky-200'
+                              : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                          }`}
+                        >
+                          PIN_SCOPE: TERMINAL_SESSION
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono tabular-nums border ${
+                            isLight
+                              ? 'bg-slate-100 text-slate-700 border-slate-300'
+                              : 'bg-[#0d1117] text-slate-300 border-slate-700'
+                          }`}
+                        >
+                          Device: {activeDeviceIdNow}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                            isLight
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                          }`}
+                        >
+                          Station Bind: {boundStationNow?.stationCode || 'Belum Terikat'}
+                        </span>
+                      </div>
+                      <p className={`text-[11px] mt-1 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                        Validasi aktif pada <span className="font-mono">processPayment</span>, <span className="font-mono">dispatchSoToWarehouse</span>, dan mutasi Delivery Order — memblokir aksi terlarang di layer service (bukan hanya menyembunyikan tombol UI).
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleRunGuardSuite}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-medium border inline-flex items-center gap-1.5 cursor-pointer transition shrink-0 ${
+                        isLight
+                          ? 'bg-slate-900 hover:bg-slate-800 text-white border-slate-900'
+                          : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border-cyan-500/40'
+                      }`}
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Uji Guard Service Layer</span>
+                    </button>
+                  </div>
+
+                  {/* Terminal Selector Pills */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {resolvedTerminalProfiles.map((tp) => {
+                      const active = inspectedTerminal?.terminal_code === tp.terminal_code;
+                      const laneMeta = TERMINAL_LANE_PROFILE_META[tp.lane_profile];
+                      return (
+                        <button
+                          key={`cred-tp-${tp.terminal_code}`}
+                          type="button"
+                          onClick={() => setSelectedGuardTerminalCode(tp.terminal_code)}
+                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-mono font-semibold transition cursor-pointer ${
+                            active
+                              ? isLight
+                                ? 'bg-slate-900 text-white border-slate-900'
+                                : 'bg-cyan-500 text-slate-950 border-cyan-400'
+                              : isLight
+                              ? 'bg-slate-50 text-slate-700 border-slate-300 hover:border-cyan-400'
+                              : 'bg-[#0d1117] text-slate-300 border-slate-700 hover:border-cyan-500/40'
+                          }`}
+                        >
+                          {tp.terminal_code} · {laneMeta?.shortLabel || tp.lane_profile}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Live Role x Action Matrix Table for Selected Terminal */}
+                  {inspectedTerminal && (
+                    <div className={`overflow-x-auto rounded-xl border ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+                      <table className="w-full text-left border-collapse text-[11px]">
+                        <thead>
+                          <tr className={isLight ? 'bg-slate-100 text-slate-700' : 'bg-[#0d1117] text-slate-300'}>
+                            <th className="py-2 px-3 font-mono uppercase tracking-wider text-[10px]">
+                              Peran ({inspectedTerminal.terminal_code} · {inspectedTerminal.lane_profile})
+                            </th>
+                            {TERMINAL_ACTION_LIST.map((act) => (
+                              <th key={act} className="py-2 px-2.5 font-mono uppercase tracking-wider text-[10px] text-center">
+                                {TERMINAL_ACTION_LABELS[act]}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
+                          {guardRolesToDisplay.map((rKey) => (
+                            <tr
+                              key={`guard-row-${rKey}`}
+                              className={isLight ? 'bg-white hover:bg-slate-50' : 'bg-[#161b22] hover:bg-[#1c232d]'}
+                            >
+                              <td className="py-2 px-3 font-mono font-semibold whitespace-nowrap">
+                                {rKey}
+                              </td>
+                              {TERMINAL_ACTION_LIST.map((act) => {
+                                const evalRes = assertTerminalServicePermission({
+                                  role: rKey,
+                                  terminal: inspectedTerminal,
+                                  action: act,
+                                  deviceId: activeDeviceIdNow,
+                                });
+                                const badgeText = evalRes.allowed
+                                  ? 'IZIN'
+                                  : evalRes.code === 'SUPERVISOR_PIN_REQUIRED'
+                                  ? 'PIN MGR'
+                                  : evalRes.code === 'LANE_RESTRICTED'
+                                  ? 'LOCK LANE'
+                                  : 'TOLAK';
+                                return (
+                                  <td key={`${rKey}-${act}`} className="py-2 px-2 text-center">
+                                    <span
+                                      title={evalRes.reason || `${rKey} diizinkan melakukan ${act} pada ${inspectedTerminal.terminal_code}`}
+                                      className={`inline-block px-2 py-0.5 rounded font-mono text-[9.5px] font-bold border ${
+                                        evalRes.allowed
+                                          ? isLight
+                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                          : evalRes.code === 'SUPERVISOR_PIN_REQUIRED'
+                                          ? isLight
+                                            ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                            : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                          : isLight
+                                          ? 'bg-rose-50 text-rose-700 border-rose-300'
+                                          : 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                                      }`}
+                                    >
+                                      {badgeText}
+                                    </span>
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {/* Interactive Guard Probe Bar */}
+                  {inspectedTerminal && liveSimulationResult && (
+                    <div
+                      className={`p-3 rounded-xl border flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                        isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#0d1117] border-slate-800'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
+                          Probe Service Guard:
+                        </span>
+                        <select
+                          value={guardSimRole}
+                          onChange={(e) => setGuardSimRole(e.target.value as RbacRole)}
+                          className={`px-2 py-1 rounded-lg border font-mono text-[11px] ${
+                            isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-[#161b22] border-slate-700 text-white'
+                          }`}
+                        >
+                          {RBAC_ROLE_LIST.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={guardSimAction}
+                          onChange={(e) => setGuardSimAction(e.target.value as TerminalActionId)}
+                          className={`px-2 py-1 rounded-lg border font-mono text-[11px] ${
+                            isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-[#161b22] border-slate-700 text-white'
+                          }`}
+                        >
+                          {TERMINAL_ACTION_LIST.map((act) => (
+                            <option key={act} value={act}>
+                              {act} — {TERMINAL_ACTION_LABELS[act]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="text-[11px] font-mono">
+                        <span
+                          className={`px-2 py-0.5 rounded font-bold border mr-2 ${
+                            liveSimulationResult.allowed
+                              ? isLight
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                              : isLight
+                              ? 'bg-rose-50 text-rose-800 border-rose-300'
+                              : 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                          }`}
+                        >
+                          {liveSimulationResult.code}
+                        </span>
+                        <span className={isLight ? 'text-slate-700' : 'text-slate-300'}>
+                          {liveSimulationResult.reason || `Diizinkan pada ${inspectedTerminal.terminal_code} (${inspectedTerminal.lane_profile})`}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {guardVerificationReport && (
+                    <div
+                      className={`p-3 rounded-xl border text-[11px] font-mono space-y-1 ${
+                        guardVerificationReport.passed
+                          ? isLight
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                            : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                          : isLight
+                          ? 'bg-rose-50 border-rose-300 text-rose-900'
+                          : 'bg-rose-500/10 border-rose-500/35 text-rose-300'
+                      }`}
+                    >
+                      <div className="font-bold">{guardVerificationReport.summary}</div>
+                      {guardVerificationReport.details.map((line, i) => (
+                        <div key={i} className="text-[10.5px] opacity-90">
+                          • {line}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -3261,6 +3877,14 @@ export const SuperAdminModule: React.FC = () => {
                 const cleanedName = clean(profileForm.name);
 
                 const canonicalSector = resolveCanonicalSector(activeDomainConfig);
+                const lockedActivePosTypes: ActivePosType[] = activeDomainConfig.isHybridMultiUnit
+                  ? Array.from(
+                      new Set([
+                        activeModelDef.defaultPosType,
+                        ...(activeDomainConfig.activePosTypes || []),
+                      ])
+                    )
+                  : [activeModelDef.defaultPosType];
                 const cleanedProfile: BusinessEntityProfile = normalizeBusinessProfileDomain({
                   ...profileForm,
                   name: cleanedName,
@@ -3269,7 +3893,7 @@ export const SuperAdminModule: React.FC = () => {
                   businessType: activeModelDef.id,
                   activeSector: canonicalSector,
                   sector: canonicalSector,
-                  posMode: activeDomainConfig.activePosTypes?.[0] || activeModelDef.defaultPosType,
+                  posMode: lockedActivePosTypes[0] || activeModelDef.defaultPosType,
                   cashiers: effectiveUnits,
                   address: clean(profileForm.address),
                   headerNote: clean(profileForm.headerNote),
@@ -3285,6 +3909,7 @@ export const SuperAdminModule: React.FC = () => {
                   posUnitCount: effectiveUnits,
                   domainConfig: {
                     ...activeDomainConfig,
+                    activePosTypes: lockedActivePosTypes,
                     operationalTopology: effectiveTopology,
                     activeStationCount: effectiveUnits,
                   },
@@ -3314,6 +3939,15 @@ export const SuperAdminModule: React.FC = () => {
                     ? profileForm.showAutoWhatsAppReceiptButton
                     : loadWhatsAppSettings(businessProfile).showAutoWhatsAppReceiptButton;
 
+                const syncedTermProfiles = syncTerminalProfiles(
+                  effectiveUnits,
+                  profileForm.terminalProfiles?.length ? profileForm.terminalProfiles : loadTerminalProfilesFromStorage(),
+                  activeModelDef.id,
+                  lockedActivePosTypes,
+                  { isHybridMultiUnit: Boolean(activeDomainConfig.isHybridMultiUnit) }
+                );
+                saveTerminalProfilesToStorage(syncedTermProfiles);
+
                 const finalProfile: BusinessEntityProfile = normalizeBusinessProfileDomain({
                   ...cleanedProfile,
                   thermalPaperWidth: effectiveThermalWidth,
@@ -3324,6 +3958,14 @@ export const SuperAdminModule: React.FC = () => {
                   posUnitCount: effectiveUnits,
                   cashiers: effectiveUnits,
                   terminalConfigs,
+                  terminalProfiles: syncedTermProfiles,
+                  domainConfig: {
+                    ...activeDomainConfig,
+                    activePosTypes: lockedActivePosTypes,
+                    operationalTopology: effectiveTopology,
+                    activeStationCount: effectiveUnits,
+                    terminalProfiles: syncedTermProfiles,
+                  },
                   isConfigured: true,
                   updatedAt: Date.now(),
                 });
@@ -3379,8 +4021,22 @@ export const SuperAdminModule: React.FC = () => {
                     type="text"
                     required
                     value={profileForm.name}
-                    onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
-                    placeholder="Contoh: PT JacS RetailOS Indonesia Tbk / Minimarket Sumber Rejeki"
+                    onChange={(e) => {
+                      const nextName = e.target.value;
+                      setProfileForm((prev) => ({
+                        ...prev,
+                        name: nextName,
+                        businessName: nextName,
+                      }));
+                      updateBusinessProfile(
+                        {
+                          name: nextName,
+                          businessName: nextName,
+                        },
+                        { silent: true }
+                      );
+                    }}
+                    placeholder="Contoh: Unit Usaha RetailOS / Jacs Enterprise"
                     className={`w-full p-3 rounded-xl border font-medium text-sm ${
                       isLight
                         ? 'bg-slate-50 border-slate-300 text-slate-900 focus:bg-white'
@@ -3440,57 +4096,115 @@ export const SuperAdminModule: React.FC = () => {
                         <span className="text-rose-400 text-xs font-semibold">*</span>
                       </div>
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-medium border ${
-                          isLight
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium border ${
+                          activeDomainConfig.isHybridMultiUnit
+                            ? isLight
+                              ? 'bg-amber-50 text-amber-800 border-amber-300'
+                              : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                            : isLight
                             ? 'bg-cyan-50 text-cyan-800 border-cyan-300'
                             : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
                         }`}
                       >
-                        Otomatis sesuai Jenis Usaha · Multi-Pilih Tersedia
+                        {activeDomainConfig.isHybridMultiUnit ? (
+                          <Unlock className="w-3 h-3 shrink-0" />
+                        ) : (
+                          <Lock className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>
+                          {activeDomainConfig.isHybridMultiUnit
+                            ? 'Hybrid Multi-Unit · Override Manual Aktif'
+                            : 'Terkunci Otomatis oleh Jenis Usaha'}
+                        </span>
                       </span>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                       {ACTIVE_POS_TYPE_OPTIONS.map((posOpt) => {
-                        const isChecked = (activeDomainConfig.activePosTypes || []).includes(posOpt.id);
-                        const isRecommended = activeModelDef.defaultPosType === posOpt.id;
+                        const isPrimaryPos = activeModelDef.defaultPosType === posOpt.id;
+                        const isHybrid = Boolean(activeDomainConfig.isHybridMultiUnit);
+                        const isChecked = isPrimaryPos
+                          ? true
+                          : isHybrid && (activeDomainConfig.activePosTypes || []).includes(posOpt.id);
+                        const isLockedOther = !isHybrid && !isPrimaryPos;
+                        const isDisabled = isLockedOther || isPrimaryPos;
                         return (
                           <label
                             key={posOpt.id}
-                            className={`p-3 rounded-xl border flex items-start gap-2.5 cursor-pointer transition-all duration-150 ${
+                            title={
+                              isPrimaryPos
+                                ? `Aktif & terkunci otomatis untuk Jenis Usaha "${activeModelDef.label}"`
+                                : isLockedOther
+                                ? 'Terkunci otomatis. Aktifkan "Mode Hybrid Multi-Unit" untuk menambah lintas Tipe POS.'
+                                : 'Tambahan lintas Tipe POS (Mode Hybrid Multi-Unit)'
+                            }
+                            className={`p-3 rounded-xl border flex items-start gap-2.5 transition-all duration-150 ${
                               isChecked
                                 ? isLight
                                   ? 'bg-cyan-50/90 border-cyan-500 text-slate-900 shadow-[0_0_12px_rgba(6,182,212,0.16)]'
                                   : 'bg-cyan-500/15 border-cyan-400/70 text-cyan-100 shadow-[0_0_12px_rgba(6,182,212,0.14)]'
+                                : isLockedOther
+                                ? isLight
+                                  ? 'bg-slate-100/80 border-slate-200 text-slate-400 opacity-65'
+                                  : 'bg-[#12161d] border-gray-800 text-gray-500 opacity-55'
                                 : isLight
                                 ? 'bg-slate-50 border-slate-300 text-slate-800 hover:border-cyan-400'
                                 : 'bg-[#161b22] border-gray-700 text-gray-300 hover:border-cyan-500/40'
-                            }`}
+                            } ${isDisabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
                           >
                             <input
                               type="checkbox"
                               checked={isChecked}
+                              disabled={isDisabled}
                               onChange={() => handleToggleActivePosType(posOpt.id)}
-                              className="mt-0.5 accent-cyan-500 w-4 h-4 cursor-pointer shrink-0"
+                              className={`mt-0.5 accent-cyan-500 w-4 h-4 shrink-0 ${
+                                isDisabled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
+                              }`}
                             />
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-1.5">
+                              <div className="flex items-center justify-between gap-1.5 flex-wrap">
                                 <span className="font-semibold text-[11px] leading-4">
                                   {posOpt.emoji} {posOpt.label}
                                 </span>
-                                {isRecommended && (
+                                {isPrimaryPos ? (
                                   <span
-                                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase shrink-0 ${
+                                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase shrink-0 ${
                                       isLight
                                         ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                                         : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
                                     }`}
                                   >
-                                    Default
+                                    <Lock className="w-2.5 h-2.5" />
+                                    Terkunci
                                   </span>
-                                )}
+                                ) : isLockedOther ? (
+                                  <span
+                                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold uppercase shrink-0 ${
+                                      isLight
+                                        ? 'bg-slate-200 text-slate-600 border border-slate-300'
+                                        : 'bg-gray-800 text-gray-400 border border-gray-700'
+                                    }`}
+                                  >
+                                    <Lock className="w-2.5 h-2.5" />
+                                    Locked
+                                  </span>
+                                ) : isChecked ? (
+                                  <span
+                                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase shrink-0 ${
+                                      isLight
+                                        ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                        : 'bg-amber-500/20 text-amber-300 border border-amber-500/35'
+                                    }`}
+                                  >
+                                    Hybrid
+                                  </span>
+                                ) : null}
                               </div>
-                              <p className={`text-[10px] mt-1 leading-snug ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
+                              <p className={`text-[10px] mt-1 leading-snug ${
+                                isLockedOther
+                                  ? isLight ? 'text-slate-400' : 'text-gray-500'
+                                  : isLight ? 'text-slate-600' : 'text-gray-400'
+                              }`}>
                                 {posOpt.description}
                               </p>
                             </div>
@@ -3516,25 +4230,13 @@ export const SuperAdminModule: React.FC = () => {
                         </span>
                       </div>
                       <span
-                        className={`px-2.5 py-0.5 rounded-md font-mono text-[10px] font-bold tracking-wider border ${
-                          activeDomainConfig.mechanismFamily === 'RETAIL_GENERAL'
-                            ? isLight
-                              ? 'bg-cyan-100 text-cyan-900 border-cyan-400'
-                              : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
-                            : activeDomainConfig.mechanismFamily === 'FNB_CULINARY'
-                            ? isLight
-                              ? 'bg-amber-100 text-amber-900 border-amber-400'
-                              : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                            : activeDomainConfig.mechanismFamily === 'BUILDING_BULK'
-                            ? isLight
-                              ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
-                              : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                            : isLight
-                            ? 'bg-purple-100 text-purple-900 border-purple-400'
-                            : 'bg-purple-500/20 text-purple-300 border-purple-500/40'
+                        title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-mono text-[10px] font-bold tracking-wider uppercase border ${
+                          isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
                         }`}
                       >
-                        {activeDomainConfig.mechanismFamily}
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                        <span>{domainPresentation.badgeLabel}</span>
                       </span>
                     </div>
 
@@ -3650,11 +4352,20 @@ export const SuperAdminModule: React.FC = () => {
                           onClick={() => {
                             const nextVal = !activeDomainConfig.isHybridMultiUnit;
                             const current = getEffectiveBusinessDomainConfig(profileForm);
+                            const primaryDef = getBusinessModelDefinition(current.primaryBusinessModel);
                             applyImmediateDomainConfig({
                               ...current,
                               isHybridMultiUnit: nextVal,
+                              activePosTypes: nextVal
+                                ? Array.from(new Set([primaryDef.defaultPosType, ...(current.activePosTypes || [])]))
+                                : [primaryDef.defaultPosType],
                               enabledHybridModels: nextVal ? current.enabledHybridModels || [] : [],
                             });
+                            showToast(
+                              nextVal
+                                ? 'Mode Hybrid Multi-Unit diaktifkan — Anda dapat menambahkan lintas Tipe POS.'
+                                : `Mode Hybrid Multi-Unit dinonaktifkan — Tipe POS dikunci kembali ke ${getActivePosTypeOption(primaryDef.defaultPosType).label}.`
+                            );
                           }}
                           className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
                             activeDomainConfig.isHybridMultiUnit
@@ -4005,6 +4716,19 @@ export const SuperAdminModule: React.FC = () => {
                           </div>
                         )}
 
+                        <TerminalProfileEditorPanel
+                          profiles={resolvedTerminalProfiles}
+                          stationCount={currentStationCount}
+                          primaryBusinessModel={activeDomainConfig.primaryBusinessModel}
+                          activePosTypes={activeDomainConfig.activePosTypes || []}
+                          isHybridMultiUnit={Boolean(activeDomainConfig.isHybridMultiUnit)}
+                          branchId={profileForm.branchCode || businessProfile?.branchCode || 'HQ'}
+                          readOnly={isExecReadOnly}
+                          isLight={isLight}
+                          onChange={handleChangeTerminalProfiles}
+                          onNotify={showToast}
+                        />
+
                         {/* Log Pembaruan Kuota & Sinkronisasi Kasir */}
                         {cashierQuotaLogs && cashierQuotaLogs.length > 0 && (
                           <div
@@ -4133,7 +4857,7 @@ export const SuperAdminModule: React.FC = () => {
                           PIN Otorisasi Manajemen (6 Digit): <span className="text-rose-400">*</span>
                         </label>
                         <p className={`text-[10px] ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
-                          Wajib dimasukkan saat berpindah dari layar Kasir POS ke 6 Pilar Manajemen atau saat menekan Ganti Loket PC. Default: <span className="font-mono font-bold">123456</span>.
+                          Wajib dimasukkan saat berpindah dari layar Kasir POS ke 6 Pilar Manajemen atau saat menekan Ganti Loket PC (6 digit numerik terkonfigurasi / otoritas <span className="font-mono font-bold">SUPERADMIN_PIN</span>).
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -4148,7 +4872,7 @@ export const SuperAdminModule: React.FC = () => {
                               const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 6);
                               setMgmtAuthPinInput(digitsOnly);
                             }}
-                            placeholder="123456"
+                            placeholder="••••••"
                             className={`w-36 pl-3 pr-9 py-1.5 rounded-lg border font-mono font-bold text-xs tracking-widest outline-none ${
                               isLight
                                 ? 'bg-white border-amber-400 text-slate-900'
@@ -4658,7 +5382,7 @@ export const SuperAdminModule: React.FC = () => {
                   type="button"
                   onClick={() => {
                     resetBusinessProfileToDefault();
-                    setProfileForm(DEFAULT_BUSINESS_PROFILE);
+                    setProfileForm(normalizeBusinessProfileDomain(DEFAULT_BUSINESS_PROFILE));
                   }}
                   className={`px-4 py-3 rounded-xl font-medium text-xs border transition cursor-pointer ${
                     isLight
@@ -4717,7 +5441,7 @@ export const SuperAdminModule: React.FC = () => {
                       />
                     )}
                     <div className="font-medium text-sm uppercase text-black">
-                      {profileForm.name || 'NAMA BISNIS ANDA'}
+                      {liveBusinessName}
                     </div>
 
                     {hasValidProfileValue(profileForm.headerNote) && (
@@ -4746,12 +5470,30 @@ export const SuperAdminModule: React.FC = () => {
                   <div className="text-slate-900 font-normal text-xs space-y-0.5 py-1 border-b border-dashed border-slate-400">
                     <div className="flex justify-between">
                       <span>No. Trx:</span>
-                      <span className="font-medium text-slate-950">TRX-2026-0001</span>
+                      <span className="font-medium text-slate-950">
+                        {(activeDomainConfig.primaryBusinessModel === 'DISTRIBUTOR_B2B' ||
+                          (activeDomainConfig.activePosTypes || []).includes('POS_DISTRIBUTOR_B2B'))
+                          ? 'INV-B2B-2026-0001'
+                          : 'TRX-2026-0001'}
+                      </span>
                     </div>
-                    <div className="flex justify-between">
+                    <div className="flex justify-between gap-2">
                       <span>Terminal:</span>
-                      <span className="font-medium text-slate-900">KASIR 01 - REGULER</span>
+                      <span className="font-medium text-slate-900 text-right">
+                        POS-01 · {getActivePosTypeOption(
+                          activeDomainConfig.isHybridMultiUnit
+                            ? activeDomainConfig.activePosTypes?.[0] || activeModelDef.defaultPosType
+                            : activeModelDef.defaultPosType
+                        ).shortLabel.toUpperCase()}
+                      </span>
                     </div>
+                    {(activeDomainConfig.primaryBusinessModel === 'DISTRIBUTOR_B2B' ||
+                      (activeDomainConfig.activePosTypes || []).includes('POS_DISTRIBUTOR_B2B')) && (
+                      <div className="flex justify-between gap-2 text-[10px] text-slate-700 pt-0.5">
+                        <span>Skema B2B:</span>
+                        <span className="font-medium text-right">Faktur B2B • MOQ • Tempo • DO Armada</span>
+                      </div>
+                    )}
                   </div>
 
                   {hasValidProfileValue(profileForm.footerNote) && (
@@ -4772,14 +5514,26 @@ export const SuperAdminModule: React.FC = () => {
                     <SlidersHorizontal className="w-4 h-4" />
                     <span>Ringkasan BusinessDomainConfig</span>
                   </div>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${isLight ? 'bg-cyan-50 text-cyan-800 border border-cyan-300' : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/35'}`}>
-                    {activeDomainConfig.mechanismFamily}
+                  <span
+                    title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border ${
+                      isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                    }`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                    <span>{domainPresentation.badgeLabel}</span>
                   </span>
                 </div>
                 <div className={`space-y-2 text-[11px] ${isLight ? 'text-slate-700' : 'text-gray-300'}`}>
                   <div className="flex justify-between gap-2">
+                    <span className={isLight ? 'text-slate-500' : 'text-gray-400'}>Nama Entitas Aktif:</span>
+                    <span className={`font-semibold text-right truncate max-w-[180px] ${isLight ? 'text-cyan-800' : 'text-cyan-300'}`}>
+                      {liveBusinessName}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
                     <span className={isLight ? 'text-slate-500' : 'text-gray-400'}>Jenis Usaha Utama:</span>
-                    <span className="font-semibold text-right">{activeModelDef.label}</span>
+                    <span className="font-semibold text-right">{domainPresentation.displayLabel}</span>
                   </div>
                   <div className="space-y-1">
                     <span className={`block ${isLight ? 'text-slate-500' : 'text-gray-400'}`}>Tipe POS Aktif:</span>
@@ -4873,9 +5627,20 @@ export const SuperAdminModule: React.FC = () => {
                   </p>
                 </div>
               </div>
-              <span className="px-3 py-1 rounded-xl text-xs font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 self-start sm:self-auto">
-                Provider Aktif: [{activeBackendProvider}]
-              </span>
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+                <span
+                  title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                    isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                  <span>{domainPresentation.badgeLabel}</span>
+                </span>
+                <span className="px-3 py-1 rounded-xl text-xs font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                  Provider Aktif: [{activeBackendProvider}]
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
@@ -5208,9 +5973,18 @@ export const SuperAdminModule: React.FC = () => {
               : 'bg-cyan-950/35 border-cyan-500/40 text-cyan-200'
           }`}>
             <div className="space-y-0.5">
-              <div>
-                <span className="font-semibold">Sinkronisasi Topologi &amp; Loket POS Aktif:</span>{' '}
-                <span className="font-semibold">{primaryDef.label}</span> ({activePosLabels || primaryPosId}) •{' '}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold">Sinkronisasi Topologi &amp; Loket POS Aktif:</span>
+                <span
+                  title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                    isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                  <span>{domainPresentation.badgeLabel}</span>
+                </span>
+                <span className="font-semibold">{domainPresentation.displayLabel}</span> ({activePosLabels || primaryPosId}) •{' '}
                 <span className="font-mono font-bold">
                   {getOperationalTopologyOption('NON_BLOCKING_ERP').shortLabel}
                 </span>{' '}
@@ -5331,6 +6105,9 @@ export const SuperAdminModule: React.FC = () => {
                     )}
                     {(isHybridPosEnabled || (businessDomainConfig.activePosTypes || []).includes('POS_GROSIR_DISTRIBUSI')) && (
                       <option value="POS Grosir & Distribusi">POS Grosir &amp; Distribusi</option>
+                    )}
+                    {(isHybridPosEnabled || (businessDomainConfig.activePosTypes || []).includes('POS_DISTRIBUTOR_B2B') || businessDomainConfig.primaryBusinessModel === 'DISTRIBUTOR_B2B') && (
+                      <option value="POS Distributor B2B">POS Distributor B2B</option>
                     )}
                     {(isHybridPosEnabled || (businessDomainConfig.activePosTypes || []).includes('POS_FNB') || businessDomainConfig.mechanismFamily === 'FNB_CULINARY') && (
                       <option value="POS F&B (Resto & Cafe)">POS F&amp;B (Resto &amp; Cafe)</option>
@@ -5474,6 +6251,20 @@ export const SuperAdminModule: React.FC = () => {
                           : 'bg-slate-800 text-slate-300 border-slate-700'
                     }`}>
                       {cloverConfig?.lastSyncAt ? 'TERHUBUNG LIVE' : 'SIAP DIKONFIGURASI'}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${
+                      isLight ? 'bg-cyan-50 text-cyan-800 border-cyan-300' : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                    }`}>
+                      {liveBusinessName}
+                    </span>
+                    <span
+                      title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                        isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                      <span>{domainPresentation.badgeLabel}</span>
                     </span>
                   </div>
                   <p className={`text-xs font-normal mt-0.5 leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
@@ -5688,7 +6479,7 @@ export const SuperAdminModule: React.FC = () => {
                     PIN Otorisasi Manajemen (6 Digit)
                   </h3>
                   <p className={`text-xs font-normal mt-0.5 leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                    Melindungi perpindahan dari layar <strong className="text-cyan-500">Kasir POS</strong> menuju <strong className="text-amber-500">6 Pilar Manajemen</strong> maupun tombol <strong className="text-amber-500">Ganti Loket PC</strong>. Default awal: <span className="font-mono font-bold">123456</span>.
+                    Melindungi perpindahan dari layar <strong className="text-cyan-500">Kasir POS</strong> menuju <strong className="text-amber-500">6 Pilar Manajemen</strong> maupun tombol <strong className="text-amber-500">Ganti Loket PC</strong> (6 digit numerik terkonfigurasi / otoritas <span className="font-mono font-bold">SUPERADMIN_PIN</span>).
                   </p>
                 </div>
               </div>
@@ -5705,7 +6496,7 @@ export const SuperAdminModule: React.FC = () => {
                       const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 6);
                       setMgmtAuthPinInput(digitsOnly);
                     }}
-                    placeholder="123456"
+                    placeholder="••••••"
                     className={`w-40 pl-3 pr-9 py-2 rounded-xl border font-mono font-bold text-sm tracking-[0.25em] outline-none ${
                       isLight
                         ? 'bg-slate-50 border-amber-400 text-slate-900'
@@ -5786,7 +6577,7 @@ export const SuperAdminModule: React.FC = () => {
                       const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 6);
                       setSupervisorPinInput(digitsOnly);
                     }}
-                    placeholder="123456"
+                    placeholder="••••••"
                     className={`w-40 pl-3 pr-9 py-2 rounded-xl border font-mono font-bold text-sm tracking-[0.25em] outline-none disabled:opacity-50 ${
                       isLight
                         ? 'bg-slate-50 border-cyan-400 text-slate-900'
@@ -6290,9 +7081,9 @@ export const SuperAdminModule: React.FC = () => {
                       type="text"
                       maxLength={6}
                       value={standardResetPinInput}
-                      onChange={(e) => setStandardResetPinInput(e.target.value.replace(/\s+/g, '') || '1234')}
-                      placeholder="1234"
-                      className={`w-16 py-1.5 px-2 rounded-lg border font-mono text-xs text-center font-bold ${
+                      onChange={(e) => setStandardResetPinInput(e.target.value.replace(/\s+/g, ''))}
+                      placeholder="PIN baru"
+                      className={`w-24 py-1.5 px-2 rounded-lg border font-mono text-xs text-center font-bold ${
                         isLight
                           ? 'bg-slate-50 border-amber-400 text-slate-900'
                           : 'bg-[#0d1117] border-amber-500/40 text-amber-300'
@@ -6307,7 +7098,11 @@ export const SuperAdminModule: React.FC = () => {
                         showToast('Akses ditolak: Reset total PIN operasional hanya diizinkan untuk otoritas OWNER.', 'error');
                         return;
                       }
-                      const targetDefaultPin = (standardResetPinInput || '1234').trim() || '1234';
+                      const targetDefaultPin = standardResetPinInput.trim();
+                      if (targetDefaultPin.length < 4) {
+                        showToast('Masukkan PIN standar baru (4–6 digit) terlebih dahulu.', 'warning');
+                        return;
+                      }
                       resetAllUserPinsToDefault(targetDefaultPin);
                       recordAudit({
                         traceId: `RESET-ALL-OPERATIONAL-PINS-${Date.now()}`,
@@ -6553,6 +7348,20 @@ export const SuperAdminModule: React.FC = () => {
                     <h2 className={`text-lg font-bold tracking-wide ${isLight ? 'text-slate-900' : 'text-white'}`}>
                       Konfigurasi AI Engine Toko (BYOK)
                     </h2>
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${
+                      isLight ? 'bg-cyan-50 text-cyan-800 border-cyan-300' : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                    }`}>
+                      {liveBusinessName}
+                    </span>
+                    <span
+                      title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                        isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                      <span>{domainPresentation.badgeLabel}</span>
+                    </span>
                     <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider border flex items-center gap-1.5 ${
                       activeAiBadge.isCustom
                         ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
@@ -6946,6 +7755,20 @@ export const SuperAdminModule: React.FC = () => {
                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                       LIVE CLOUD SYNC
                     </span>
+                    <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold border ${
+                      isLight ? 'bg-cyan-50 text-cyan-800 border-cyan-300' : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                    }`}>
+                      {liveBusinessName}
+                    </span>
+                    <span
+                      title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                        isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                      <span>{domainPresentation.badgeLabel}</span>
+                    </span>
                   </div>
                   <p className={`text-xs font-normal mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                     Kirim snapshot data riil (Katalog Produk, Transaksi POS, Entri Keuangan, &amp; Jurnal Buku Besar) secara paralel ke Supabase REST API dan Google Apps Script Webhook.
@@ -7305,7 +8128,7 @@ export const SuperAdminModule: React.FC = () => {
                         setCloudPinInput(e.target.value);
                         if (cloudPinError) setCloudPinError(null);
                       }}
-                      placeholder="Masukkan PIN Owner / SuperAdmin (contoh: 1234 / 123456)"
+                      placeholder="Masukkan PIN Owner atau SUPERADMIN_PIN"
                       className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono border transition focus:outline-none focus:ring-2 focus:ring-amber-500 ${
                         isLight
                           ? 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400'
@@ -7605,24 +8428,44 @@ export const SuperAdminModule: React.FC = () => {
               </div>
 
               {/* Tombol Utama: Uji Koneksi & Sync Sekarang (Push Sync) */}
-              <button
-                type="button"
-                id="btn-cloud-test-and-sync-now"
-                onClick={handleTestAndSyncNow}
-                disabled={isCloudTestingAndSyncing || isPullingCloudSync}
-                className={`px-5 py-2.5 rounded-xl font-bold text-xs tracking-wide flex items-center justify-center gap-2 transition cursor-pointer active:scale-95 shadow-lg ${
-                  isCloudTestingAndSyncing
-                    ? 'bg-slate-700 text-slate-400 cursor-not-allowed shadow-none'
-                    : 'bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:via-teal-500 hover:to-cyan-500 text-white shadow-emerald-500/25'
-                }`}
-              >
-                <RefreshCw className={`w-4 h-4 ${isCloudTestingAndSyncing ? 'animate-spin' : ''}`} />
-                <span>
-                  {isCloudTestingAndSyncing
-                    ? 'Menghubungkan &amp; Mengirim Snapshot...'
-                    : 'Uji Koneksi &amp; Sync Sekarang'}
-                </span>
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-[11px] font-medium cursor-pointer select-none ${
+                  skipAutoSyncOnReset
+                    ? isLight
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                      : 'bg-emerald-950/35 border-emerald-500/40 text-emerald-300'
+                    : isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-600'
+                    : 'bg-slate-900/60 border-slate-700 text-slate-400'
+                }`}>
+                  <input
+                    type="checkbox"
+                    checked={skipAutoSyncOnReset}
+                    onChange={(e) => setSkipAutoSyncOnReset(e.target.checked)}
+                    className="rounded border-emerald-500 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>skipAutoSyncOnReset ({skipAutoSyncOnReset ? 'ON' : 'OFF'})</span>
+                </label>
+
+                <button
+                  type="button"
+                  id="btn-cloud-test-and-sync-now"
+                  onClick={handleTestAndSyncNow}
+                  disabled={isCloudTestingAndSyncing || isPullingCloudSync}
+                  className={`px-5 py-2.5 rounded-xl font-bold text-xs tracking-wide flex items-center justify-center gap-2 transition cursor-pointer active:scale-95 shadow-lg ${
+                    isCloudTestingAndSyncing
+                      ? 'bg-slate-700 text-slate-400 cursor-not-allowed shadow-none'
+                      : 'bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:via-teal-500 hover:to-cyan-500 text-white shadow-emerald-500/25'
+                  }`}
+                >
+                  <RefreshCw className={`w-4 h-4 ${isCloudTestingAndSyncing ? 'animate-spin' : ''}`} />
+                  <span>
+                    {isCloudTestingAndSyncing
+                      ? 'Menghubungkan &amp; Mengirim Snapshot...'
+                      : 'Uji Koneksi &amp; Sync Sekarang'}
+                  </span>
+                </button>
+              </div>
             </div>
 
             {/* Magic Onboarding Link & Deployment Auto-Connect Panel */}
@@ -8107,6 +8950,20 @@ export const SuperAdminModule: React.FC = () => {
                   <h3 className={`font-semibold text-base sm:text-lg tracking-wide ${isLight ? 'text-slate-900' : 'text-white'}`}>
                     SOP Cloud &amp; Disaster Recovery — Backup Kredensial Supabase
                   </h3>
+                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${
+                    isLight ? 'bg-cyan-50 text-cyan-800 border-cyan-300' : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                  }`}>
+                    {liveBusinessName}
+                  </span>
+                  <span
+                    title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                      isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                    }`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                    <span>{domainPresentation.badgeLabel}</span>
+                  </span>
                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                     JACS ENTERPRISE STANDARD
                   </span>
@@ -8326,7 +9183,7 @@ export const SuperAdminModule: React.FC = () => {
                       setCloudPinInput(e.target.value);
                       if (cloudPinError) setCloudPinError(null);
                     }}
-                    placeholder="Masukkan PIN Owner / SuperAdmin (contoh: 1234 / 123456)"
+                    placeholder="Masukkan PIN Owner atau SUPERADMIN_PIN"
                     className={`flex-1 max-w-md px-3 py-2 rounded-xl text-xs font-mono border focus:outline-none focus:ring-2 focus:ring-amber-500 ${
                       isLight
                         ? 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400'
@@ -9026,7 +9883,7 @@ export const SuperAdminModule: React.FC = () => {
                         <strong className="text-amber-500 dark:text-amber-400 block mb-0.5">
                           • Jika Memilih MODE OFFLINE (Lokal Saja):
                         </strong>
-                        Buka <strong>"SOP Cloud &amp; Backup"</strong> → klik tombol <strong>"1. Lokal Saja (100% Offline)"</strong> → pastikan badge header berubah menjadi <code className="font-mono text-amber-400">LOCAL OFFLINE MODE</code> → klik <strong>"Unduh Backup Data Lokal (.json)"</strong> dan simpan ke folder PC/Flashdisk dengan nama <code className="font-mono">BACKUP_TOKO_OFFLINE_TGL.json</code> → toko siap transaksi kasir tanpa internet.
+                        Buka <strong>"SOP Cloud &amp; Backup"</strong> → klik tombol <strong>"1. Lokal Saja (100% Offline)"</strong> → pastikan badge header berubah menjadi <code className="font-mono text-amber-400">LOCAL OFFLINE MODE</code> → klik <strong>"Unduh Backup Data Lokal (.json)"</strong> dan simpan ke folder PC/Flashdisk dengan nama <code className="font-mono">{buildTimestampedBackupFilename()}</code> → entitas bisnis siap operasional tanpa internet.
                       </div>
                       <div className="p-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5">
                         <strong className="text-emerald-500 dark:text-emerald-400 block mb-0.5">
@@ -9105,7 +9962,7 @@ export const SuperAdminModule: React.FC = () => {
                     </div>
                     <ul className={`list-disc pl-4 space-y-1.5 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
                       <li>
-                        <strong>Jika Lanjut Offline Dulu untuk Uji Coba Kasir:</strong> Aktifkan <strong>"1. Lokal Saja (100% Offline)"</strong> → klik <strong>"Unduh Backup Data Lokal (.json)"</strong> dan simpan file <code className="font-mono text-amber-400">BACKUP_MIGRASI_LOKAL.json</code> ke flashdisk.
+                        <strong>Jika Lanjut Offline Dulu untuk Uji Coba Operasional:</strong> Aktifkan <strong>"1. Lokal Saja (100% Offline)"</strong> → klik <strong>"Unduh Backup Data Lokal (.json)"</strong> dan simpan file <code className="font-mono text-amber-400">{buildTimestampedBackupFilename()}</code> ke flashdisk.
                       </li>
                       <li>
                         <strong>Jika Langsung Online ke Cloud (atau Pindah dari Offline ke Online Setelah Uji Coba):</strong> Isi kredensial Supabase + GAS di <strong>"Integrasi Cloud"</strong> → klik tombol <strong>"Migrasi Offline ke Online (Push ke Supabase &amp; GAS)"</strong> → verifikasi jumlah produk &amp; saldo stok di cloud sudah identik 100% dengan sistem lama.
@@ -9119,25 +9976,130 @@ export const SuperAdminModule: React.FC = () => {
         </div>
       )}
 
-      {/* TAB TEST HUB */}
+      {/* TAB TEST HUB (SANDBOX ONLY - ZERO PRODUCTION MUTATION) */}
       {adminTab === 'test-hub' && (
         <div className="space-y-6 animate-fadeIn">
-          <FieldChaosTestRunnerPanel isLight={isLight} onNotify={showToast} />
+          {/* BANNER ISOLASI SANDBOX TEST HUB */}
+          <div
+            className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 transition-all ${
+              isLight
+                ? 'bg-sky-50/90 border-sky-300 text-sky-950 shadow-sm'
+                : 'bg-sky-950/40 border-sky-500/40 text-sky-200 shadow-md'
+            }`}
+          >
+            <div className="flex items-start sm:items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-500/40 flex items-center justify-center shrink-0 text-sky-400">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-xs uppercase tracking-wider">
+                    Pusat Uji Sistem • SANDBOX ONLY (Terisolasi 100%)
+                  </span>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-sky-500/20 text-sky-400 border border-sky-400/40">
+                    ZERO LEDGER MUTATION
+                  </span>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/35">
+                    CLOUD SYNC PROTECTED
+                  </span>
+                </div>
+                <p className={`text-[11px] mt-0.5 leading-relaxed ${isLight ? 'text-sky-800' : 'text-sky-300/90'}`}>
+                  Seluruh skenario stres &amp; field chaos (negative stock, expired item, retur fisik, overdue AP, cash shortage) berjalan in-memory murni tanpa memutasi transaksi riil, tanpa mengubah saldo buku besar perusahaan, dan tanpa mengirim beban ke cloud.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <FieldChaosTestRunnerPanel
+            isLight={isLight}
+            domainPresentation={domainPresentation}
+            businessName={liveBusinessName}
+            onNotify={showToast}
+          />
           <JacsSystemDiagnostics />
         </div>
       )}
 
-      {/* TAB SIMULASI MULTI-AGEN */}
+      {/* TAB SIMULASI MULTI-AGEN (SANDBOX ONLY - ZERO PRODUCTION MUTATION) */}
       {adminTab === 'multi-agent-sim' && (
-        <div className="animate-fadeIn">
-          <MultiAgentSimulatorTab isLight={isLight} onNotify={showToast} />
+        <div className="space-y-6 animate-fadeIn">
+          {/* BANNER ISOLASI SANDBOX MULTI-AGEN */}
+          <div
+            className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 transition-all ${
+              isLight
+                ? 'bg-emerald-50/90 border-emerald-300 text-emerald-950 shadow-sm'
+                : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200 shadow-md'
+            }`}
+          >
+            <div className="flex items-start sm:items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center shrink-0 text-emerald-400">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-xs uppercase tracking-wider">
+                    Simulasi Multi-Agen • SANDBOX ONLY (Virtual Environment)
+                  </span>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-400/40">
+                    17 VIRTUAL AGENTS
+                  </span>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-sky-500/20 text-sky-400 border border-sky-400/35">
+                    LEDGER SAFE
+                  </span>
+                </div>
+                <p className={`text-[11px] mt-0.5 leading-relaxed ${isLight ? 'text-emerald-800' : 'text-emerald-300/90'}`}>
+                  17 agen otonom (5 Kasir POS, 5 Pembeli, 5 Distributor, 1 Gudang, 1 Manajer HR) bertransaksi pada virtual sandbox memory. Tidak ada mutasi penjualan riil, tidak mengubah saldo kas/bank perusahaan, dan tidak memicu trigger auto-sync cloud.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <MultiAgentSimulatorTab
+            isLight={isLight}
+            domainPresentation={domainPresentation}
+            businessName={liveBusinessName}
+            onNotify={showToast}
+          />
         </div>
       )}
 
       {/* TAB REMOTE / SYSTEM STATUS */}
       {(adminTab === 'remote' || adminTab === 'system') && (
         <div className="space-y-6">
-          {/* KUNCI AKSES PIN PRODUKSI (MODE SHOWCASE DEMO PUBLIK) SETTING CARD */}
+          {/* STATUS DOMAIN & ENTITAS AKTIF TERKINI */}
+          <div className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
+            isLight
+              ? 'bg-slate-50/90 border-slate-200 text-slate-800'
+              : 'bg-[#161b22] border-cyan-500/30 text-slate-100'
+          }`}>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Building2 className="w-4 h-4 text-cyan-500 shrink-0" />
+              <span className="text-xs font-bold">{liveBusinessName}</span>
+              <span
+                title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                  isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${domainPresentation.dotClassName}`} />
+                <span>{domainPresentation.badgeLabel}</span>
+              </span>
+              <span className={`text-[11px] font-mono ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                Cabang Utama: <strong>BR-001 — {syncedPrimaryBranchName}</strong>
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[10px] font-mono">
+              <span className={`px-2 py-0.5 rounded border font-bold ${
+                isCleanSlateSnapshot
+                  ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/35'
+                  : 'bg-cyan-500/15 text-cyan-400 border-cyan-500/35'
+              }`}>
+                {isCleanSlateSnapshot ? 'CLEAN SLATE • 0 TRANSAKSI' : `AKTIF • ${sales.length} SALES / ${journalEntries.length} JURNAL`}
+              </span>
+            </div>
+          </div>
+
+          {/* KUNCI AKSES PIN PRODUKSI SETTING CARD */}
           <div className={`p-6 rounded-2xl border transition-all duration-200 ${
             publicDemoLockEnabled
               ? isLight
@@ -9159,7 +10121,7 @@ export const SuperAdminModule: React.FC = () => {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className={`text-base font-black tracking-wide ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                      Kunci Akses PIN Produksi (Mode Showcase Demo Publik)
+                      Kunci Akses PIN Produksi
                     </h3>
                     <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-mono font-black uppercase tracking-wider border flex items-center gap-1.5 ${
                       publicDemoLockEnabled
@@ -9167,13 +10129,13 @@ export const SuperAdminModule: React.FC = () => {
                         : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
                     }`}>
                       <span className={`w-1.5 h-1.5 rounded-full ${publicDemoLockEnabled ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'}`} />
-                      {publicDemoLockEnabled ? 'TERKUNCI (MODE DEMO PUBLIK)' : 'TERBUKA (MODE PRODUKSI NORMAL)'}
+                      {publicDemoLockEnabled ? 'TERKUNCI (AKSES TAMU TERBATAS)' : 'AKTIF (SESI PRODUKSI TERBUKA)'}
                     </span>
                   </div>
                   <p className={`text-xs mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-300'}`}>
                     {publicDemoLockEnabled
-                      ? 'Tombol ON (Kunci PIN Publik) — Menyembunyikan input PIN divisi & tombol SuperAdmin di layar depan. Pengunjung hanya dapat mengakses Simulasi Demo (Pilih Tipe Bisnis — Tanpa PIN).'
-                      : 'Tombol OFF (Buka Login Produksi) — Menampilkan kembali form login PIN divisi & SuperAdmin secara normal.'}
+                      ? 'Tombol ON (Kunci PIN Publik) — Menyembunyikan input PIN divisi & tombol SuperAdmin di layar depan untuk membatasi akses tamu.'
+                      : 'Tombol OFF (Sesi Produksi Normal) — Login PIN divisi & akses konsol SuperAdmin berjalan penuh untuk entitas bisnis aktif.'}
                   </p>
                 </div>
               </div>
@@ -9186,12 +10148,12 @@ export const SuperAdminModule: React.FC = () => {
                     setPublicDemoLockEnabled(nextVal);
                     showToast(
                       nextVal
-                        ? '🔒 Kunci Akses PIN Produksi diaktifkan (Mode Showcase Demo Publik).'
-                        : '🔓 Kunci Akses PIN Produksi dinonaktifkan (Login Produksi Normal Terbuka).',
+                        ? '🔒 Kunci Akses PIN Produksi diaktifkan (akses PIN publik dikunci).'
+                        : '🔓 Kunci Akses PIN Produksi dinonaktifkan (Sesi Produksi Normal Aktif).',
                       nextVal ? 'warning' : 'success'
                     );
                     addAuditLog(
-                      `Ubah Status Kunci Akses PIN Publik: ${nextVal ? 'ON (TERKUNCI)' : 'OFF (TERBUKA)'}`,
+                      `Ubah Status Kunci Akses PIN Produksi: ${nextVal ? 'ON (TERKUNCI)' : 'OFF (SESI PRODUKSI)'}`,
                       'SUPER_ADMIN',
                       'WARN'
                     );
@@ -9203,7 +10165,7 @@ export const SuperAdminModule: React.FC = () => {
                   }`}
                 >
                   <span className="w-2.5 h-2.5 rounded-full bg-current animate-pulse" />
-                  <span>{publicDemoLockEnabled ? 'ON (Kunci PIN Publik)' : 'OFF (Buka Login Produksi)'}</span>
+                  <span>{publicDemoLockEnabled ? 'ON (Kunci PIN Publik)' : 'OFF (Sesi Produksi Aktif)'}</span>
                 </button>
               </div>
             </div>
@@ -9231,7 +10193,7 @@ export const SuperAdminModule: React.FC = () => {
                   </div>
                   <p className={`text-xs mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-300'}`}>
                     Hapus seluruh transaksi lama, jurnal/kas, PO, mutasi stok, kontrak sewa, dan katalog produk dummy agar aplikasi bersih 0 transaksi saat serah terima ke klien baru.
-                    <strong className={isLight ? ' text-emerald-700' : ' text-emerald-400'}> Struktur Akun Akuntansi (COA), Profil Toko ({businessProfile?.name || 'Aktif'}), serta konfigurasi User/Terminal tetap dipertahankan.</strong>
+                    <strong className={isLight ? ' text-emerald-700' : ' text-emerald-400'}> Struktur Akun Akuntansi (COA), Profil Toko ({liveBusinessName}), serta konfigurasi User/Terminal tetap dipertahankan.</strong>
                   </p>
                   {cleanClientInitMessage && (
                     <div className={`mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-medium border ${
@@ -9725,55 +10687,156 @@ export const SuperAdminModule: React.FC = () => {
             </div>
           </div>
 
-          {/* Clean Slate / Reset Transaksi Demo Card */}
-          <div className={`p-6 rounded-2xl border transition-all duration-200 ${
+          {/* Unified Clean Slate, Reset Backup Counter & Purge Jejak Uji Lama Card */}
+          <div className={`p-6 rounded-2xl border space-y-4 transition-all duration-200 ${
             isLight
               ? 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.18)] hover:border-cyan-500 hover:shadow-[0_0_22px_rgba(6,182,212,0.32)]'
               : 'bg-[#161b22] border-cyan-500/35 shadow-[0_0_16px_rgba(6,182,212,0.08)] hover:border-cyan-400/60 hover:shadow-[0_0_20px_rgba(6,182,212,0.16)]'
           }`}>
-            <div className="flex items-center justify-between gap-4 flex-wrap">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div>
                 <h3 className="font-medium text-base tracking-wide text-rose-500 flex flex-wrap items-center gap-2">
-                  <span>Clean Slate / Reset Transaksi Demo</span>
+                  <span>Clean Slate, Reset Counter Backup &amp; Purge Log Uji Lama</span>
                   <span className={`text-[10px] font-mono font-medium uppercase tracking-widest px-2 py-0.5 rounded border ${
                     isLight
                       ? 'bg-rose-50 text-rose-700 border-rose-400/70'
                       : 'bg-rose-500/20 text-rose-300 border-rose-500/35'
                   }`}>
-                    MASTER DATA DIPERTAHANKAN
+                    MASTER DATA &amp; COA DIPERTAHANKAN
                   </span>
                 </h3>
-                <p className={`text-xs font-normal mt-1 ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
-                  Kosongkan seluruh riwayat transaksi (<code className="font-mono">sales</code>, <code className="font-mono">financeEntries</code>, <code className="font-mono">journalEntries</code>, <code className="font-mono">purchaseOrders</code>, <code className="font-mono">shiftHistory</code>) ke Rp 0, namun pertahankan Master Data katalog produk, karyawan, cabang/terminal, serta konfigurasi API.
+                <p className={`text-xs font-normal mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
+                  Satu pusat kontrol pembersihan untuk mengosongkan transaksi (<code className="font-mono">sales</code>, <code className="font-mono">financeEntries</code>, <code className="font-mono">journalEntries</code>, <code className="font-mono">purchaseOrders</code>, <code className="font-mono">shiftHistory</code>) ke Rp 0, mereset counter ekspor/auto-backup ke <span className="font-mono font-semibold">0</span>, serta mengarsipkan &amp; membersihkan jejak uji lama.
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => resetBackupCounters()}
+                  className={`px-3.5 py-2.5 rounded-xl font-medium text-xs border flex items-center gap-1.5 transition cursor-pointer active:scale-95 ${
+                    isLight
+                      ? 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-300'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                  }`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-cyan-500" />
+                  <span>Reset Counter Backup ({backupCount})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleArchivePurgeLegacyLogs}
+                  className={`px-3.5 py-2.5 rounded-xl font-medium text-xs border flex items-center gap-1.5 transition cursor-pointer active:scale-95 ${
+                    isLight
+                      ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300'
+                      : 'bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border-indigo-500/35'
+                  }`}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Purge Log Uji Lama ({legacyTraceCount})</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowResetLedgerModal(true)}
-                  className={`px-4 py-3 rounded-xl font-medium text-xs border flex items-center gap-2 transition cursor-pointer active:scale-95 ${
+                  className={`px-3.5 py-2.5 rounded-xl font-medium text-xs border flex items-center gap-1.5 transition cursor-pointer active:scale-95 ${
                     isLight
                       ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
                       : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/35'
                   }`}
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Reset Buku Besar ke Entitas Aktif</span>
+                  <span>Reset Buku Besar</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setCleanSlatePin('');
                     setCleanSlateError(null);
+                    setCleanSlateResetBackup(true);
+                    setCleanSlatePurgeLegacy(true);
                     setShowCleanSlateModal(true);
                   }}
-                  className="px-5 py-3 rounded-xl font-medium text-xs flex items-center gap-2 bg-rose-600 hover:bg-rose-500 text-white transition cursor-pointer active:scale-95 shadow-[0_0_18px_rgba(244,63,94,0.28)]"
+                  className="px-4 py-2.5 rounded-xl font-medium text-xs flex items-center gap-2 bg-rose-600 hover:bg-rose-500 text-white transition cursor-pointer active:scale-95 shadow-[0_0_18px_rgba(244,63,94,0.28)]"
                 >
-                  <span>🗑️ Jalankan Clean Slate...</span>
+                  <span>🗑️ Jalankan Clean Slate Terpadu...</span>
                 </button>
               </div>
             </div>
+
+            {/* Unified Status & skipAutoSyncOnReset Guard */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs font-mono">
+              <div className={`px-3 py-2 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-[#0d1117] border-gray-800 text-slate-200'}`}>
+                <span className="text-[10px] text-gray-400 block uppercase">Transaksi &amp; Jurnal Aktif</span>
+                <span className="font-bold">
+                  {sales.length} Sales / {financeEntries.length} Fin / {journalEntries.length} GL
+                </span>
+              </div>
+              <div className={`px-3 py-2 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-[#0d1117] border-gray-800 text-slate-200'}`}>
+                <span className="text-[10px] text-gray-400 block uppercase">Counter Ekspor / Auto-Backup</span>
+                <span className="font-bold text-cyan-500">
+                  {backupCount}x {lastAutoBackupAt ? `• ${new Date(lastAutoBackupAt).toLocaleTimeString('id-ID')}` : '• Belum ada'}
+                </span>
+              </div>
+              <div className={`px-3 py-2 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-[#0d1117] border-gray-800 text-slate-200'}`}>
+                <span className="text-[10px] text-gray-400 block uppercase">Jejak Uji Lama Terdeteksi</span>
+                <span className={`font-bold ${legacyTraceCount > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
+                  {legacyTraceCount} Entri {legacyTraceCount === 0 ? '(Bersih)' : ''}
+                </span>
+              </div>
+              <div className={`px-3 py-2 rounded-xl border ${
+                skipAutoSyncOnReset
+                  ? isLight ? 'bg-emerald-50/70 border-emerald-300 text-emerald-800' : 'bg-emerald-950/25 border-emerald-500/35 text-emerald-300'
+                  : isLight ? 'bg-amber-50/70 border-amber-300 text-amber-800' : 'bg-amber-950/25 border-amber-500/35 text-amber-300'
+              }`}>
+                <span className="text-[10px] opacity-80 block uppercase">Guard skipAutoSyncOnReset</span>
+                <span className="font-bold">
+                  {skipAutoSyncOnReset ? 'AKTIF (Anti-Loop / No Re-Seed)' : 'NONAKTIF'}
+                </span>
+              </div>
+            </div>
+
+            <label className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border cursor-pointer transition ${
+              skipAutoSyncOnReset
+                ? isLight
+                  ? 'bg-emerald-50/60 border-emerald-300'
+                  : 'bg-emerald-950/20 border-emerald-500/35'
+                : isLight
+                ? 'bg-slate-50 border-slate-200'
+                : 'bg-[#0d1117] border-gray-800'
+            }`}>
+              <div className="flex items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  checked={skipAutoSyncOnReset}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setSkipAutoSyncOnReset(next);
+                    showToast(
+                      next
+                        ? 'Guard skipAutoSyncOnReset diaktifkan: Reset & Pull Cloud tidak memicu auto-sync berulang atau re-seed.'
+                        : 'Guard skipAutoSyncOnReset dinonaktifkan.',
+                      next ? 'success' : 'info'
+                    );
+                  }}
+                  className="mt-0.5 rounded border-emerald-500 text-emerald-600 focus:ring-emerald-500"
+                />
+                <div>
+                  <div className={`text-xs font-bold flex flex-wrap items-center gap-2 ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                    <span>Lewati Auto-Sync saat Reset &amp; Pull Cloud (skipAutoSyncOnReset)</span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                      skipAutoSyncOnReset
+                        ? 'bg-emerald-500/20 text-emerald-500 border-emerald-500/40'
+                        : 'bg-slate-500/20 text-slate-400 border-slate-500/40'
+                    }`}>
+                      {skipAutoSyncOnReset ? 'RECOMMENDED ON' : 'OFF'}
+                    </span>
+                  </div>
+                  <p className={`text-[11px] mt-0.5 ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
+                    Mencegah event perubahan stok/profil setelah Clean Slate, Reset Buku Besar, atau Tarik Snapshot Cloud (Pull) memicu re-seed data dummy maupun siklus auto-sync berulang ke server.
+                  </p>
+                </div>
+              </div>
+            </label>
           </div>
 
           {/* Panel Alat Pemeliharaan Lanjutan 1: Full JSON Snapshot Backup & Restore */}
@@ -9793,6 +10856,13 @@ export const SuperAdminModule: React.FC = () => {
                       : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                   }`}>
                     SHA-256 SIGNED GUARD
+                  </span>
+                  <span className={`text-[10px] font-mono font-medium uppercase tracking-widest px-2 py-0.5 rounded border ${
+                    isLight
+                      ? 'bg-cyan-50 text-cyan-700 border-cyan-300'
+                      : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                  }`}>
+                    {backupCount}x BACKUP
                   </span>
                 </h3>
                 <p className={`text-xs font-normal mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
@@ -9825,6 +10895,18 @@ export const SuperAdminModule: React.FC = () => {
                   <Upload className="w-4 h-4 shrink-0 text-amber-500" />
                   <span>Verifikasi &amp; Restore Backup</span>
                 </label>
+                <button
+                  type="button"
+                  onClick={() => resetBackupCounters()}
+                  className={`px-3.5 py-2.5 rounded-xl font-medium text-xs border flex items-center gap-1.5 transition cursor-pointer active:scale-95 ${
+                    isLight
+                      ? 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-700'
+                      : 'bg-[#0d1117] hover:bg-slate-800 border-gray-700 text-gray-300'
+                  }`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-cyan-500" />
+                  <span>Reset Counter (0)</span>
+                </button>
               </div>
             </div>
 
@@ -9870,7 +10952,7 @@ export const SuperAdminModule: React.FC = () => {
               </div>
               <div className={`px-2.5 py-1.5 rounded-lg border ${isLight ? 'bg-slate-50 border-cyan-500/40' : 'bg-[#0d1117] border-cyan-500/25'}`}>
                 <span className="text-[10px] text-gray-400 block">Branches</span>
-                <span className="font-medium">{branches.length}</span>
+                <span className="font-medium">{sanitizedBranches.length}</span>
               </div>
               <div className={`px-2.5 py-1.5 rounded-lg border ${isLight ? 'bg-slate-50 border-cyan-500/40' : 'bg-[#0d1117] border-cyan-500/25'}`}>
                 <span className="text-[10px] text-gray-400 block">Employees</span>
@@ -9879,6 +10961,86 @@ export const SuperAdminModule: React.FC = () => {
               <div className={`px-2.5 py-1.5 rounded-lg border ${isLight ? 'bg-slate-50 border-cyan-500/40' : 'bg-[#0d1117] border-cyan-500/25'}`}>
                 <span className="text-[10px] text-gray-400 block">Suppliers</span>
                 <span className="font-medium">{suppliers.length}</span>
+              </div>
+            </div>
+
+            <div className={`flex flex-wrap items-center justify-between gap-2 pt-2 text-[11px] font-mono ${
+              isLight ? 'text-slate-600' : 'text-gray-400'
+            }`}>
+              <span>
+                Target Cabang Utama: <strong className={isLight ? 'text-slate-900' : 'text-white'}>BR-001 — {syncedPrimaryBranchName}</strong>
+              </span>
+              <span>
+                Format Auto-Backup Aktif: <code className="text-cyan-500 font-semibold">{buildTimestampedBackupFilename()}</code>
+              </span>
+            </div>
+          </div>
+
+          {/* Ringkasan Status GL B2B & Validasi COA (Zero Dummy Data) */}
+          <div className={`p-6 rounded-2xl border space-y-4 transition-all duration-200 ${
+            b2bGlStatusCounts.totalActionRequired > 0
+              ? isLight
+                ? 'bg-amber-50/75 border-amber-400 shadow-[0_0_18px_rgba(245,158,11,0.16)]'
+                : 'bg-amber-950/20 border-amber-500/45 shadow-[0_0_18px_rgba(245,158,11,0.12)]'
+              : isLight
+              ? 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.18)]'
+              : 'bg-[#161b22] border-cyan-500/35 shadow-[0_0_16px_rgba(6,182,212,0.08)]'
+          }`}>
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <h3 className="font-medium text-base tracking-wide flex flex-wrap items-center gap-2 text-cyan-600 dark:text-cyan-400">
+                  <RotateCcw className="w-5 h-5 shrink-0" />
+                  <span>Status GL B2B &amp; Validasi COA (Auto-GL)</span>
+                  <span className={`text-[10px] font-mono font-semibold uppercase tracking-widest px-2 py-0.5 rounded border ${
+                    b2bGlStatusCounts.totalActionRequired > 0
+                      ? 'bg-amber-500/20 text-amber-500 border-amber-500/40'
+                      : 'bg-emerald-500/15 text-emerald-500 border-emerald-500/35'
+                  }`}>
+                    {b2bGlStatusCounts.totalActionRequired > 0
+                      ? `${b2bGlStatusCounts.totalActionRequired} PERLU RE-RUN GL`
+                      : '0 ANTREAN TERTAHAN'}
+                  </span>
+                </h3>
+                <p className={`text-xs font-normal mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
+                  Pantau jumlah jurnal e-POD / faktur B2B yang tertahan validasi COA (<code className="font-mono">BLOCKED_COA_MAPPING</code>) atau menunggu tinjauan (<code className="font-mono">PENDING_GL_REVIEW</code>) tanpa injeksi data dummy.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleOpenB2bRerunGlShortcut}
+                className="px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 bg-cyan-600 hover:bg-cyan-500 text-white transition cursor-pointer active:scale-95 shadow-sm shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Buka Alur Re-Run GL</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
+              <div className={`p-3 rounded-xl border ${
+                isLight ? 'bg-white border-rose-200 text-slate-800' : 'bg-[#0d1117] border-rose-500/30 text-slate-200'
+              }`}>
+                <span className="text-[10px] text-gray-400 block uppercase">BLOCKED_COA_MAPPING</span>
+                <span className={`text-lg font-bold ${b2bGlStatusCounts.blockedCoaMappingCount > 0 ? 'text-rose-500' : 'text-emerald-500'}`}>
+                  {b2bGlStatusCounts.blockedCoaMappingCount}
+                </span>
+              </div>
+              <div className={`p-3 rounded-xl border ${
+                isLight ? 'bg-white border-amber-200 text-slate-800' : 'bg-[#0d1117] border-amber-500/30 text-slate-200'
+              }`}>
+                <span className="text-[10px] text-gray-400 block uppercase">PENDING_GL_REVIEW</span>
+                <span className={`text-lg font-bold ${b2bGlStatusCounts.pendingGlReviewCount > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
+                  {b2bGlStatusCounts.pendingGlReviewCount}
+                </span>
+              </div>
+              <div className={`p-3 rounded-xl border ${
+                isLight ? 'bg-white border-emerald-200 text-slate-800' : 'bg-[#0d1117] border-emerald-500/30 text-slate-200'
+              }`}>
+                <span className="text-[10px] text-gray-400 block uppercase">POSTED VIA RE-RUN GL</span>
+                <span className="text-lg font-bold text-cyan-500">
+                  {b2bGlStatusCounts.postedCount}
+                </span>
               </div>
             </div>
           </div>
@@ -9901,13 +11063,26 @@ export const SuperAdminModule: React.FC = () => {
                   }`}>
                     {auditLogs.length} LOG • {(totalStorageBytes / 1024).toFixed(1)} KB
                   </span>
+                  {legacyTraceCount > 0 && (
+                    <span className="text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded border bg-amber-500/15 text-amber-500 border-amber-500/35">
+                      {legacyTraceCount} JEJAK UJI LAMA
+                    </span>
+                  )}
                 </h3>
                 <p className={`text-xs font-normal mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
-                  Pantau aktivitas sensitif sistem, pangkas log lama (menyisakan 50 log terbaru) untuk menghemat ruang <code className="font-mono">localStorage</code>, serta verifikasi konsistensi saldo buku besar secara langsung.
+                  Pantau aktivitas sensitif sistem, arsipkan &amp; bersihkan jejak uji lama (<code className="font-mono">OpenMode User</code> / <code className="font-mono">GATEWAY_OPEN_MODE_LOGIN</code> / nama backup lama), pangkas log lama, serta verifikasi integritas buku besar.
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleArchivePurgeLegacyLogs}
+                  className="px-4 py-2.5 rounded-xl font-medium text-xs flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer active:scale-95 shadow-sm"
+                >
+                  <Trash2 className="w-4 h-4 shrink-0" />
+                  <span>Arsipkan / Purge Jejak Uji Lama{legacyTraceCount > 0 ? ` (${legacyTraceCount})` : ''}</span>
+                </button>
                 <button
                   type="button"
                   onClick={handlePruneAuditLogs}
@@ -10266,7 +11441,7 @@ export const SuperAdminModule: React.FC = () => {
                   }`}
                 >
                   <option value="ALL_BRANCHES">ALL_BRANCHES — Semua Cabang (Broadcast)</option>
-                  {branches.map((b) => (
+                  {sanitizedBranches.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.id} — {b.name} {b.id === activeBranchId ? '(Cabang Aktif)' : ''}
                     </option>
@@ -10681,8 +11856,19 @@ export const SuperAdminModule: React.FC = () => {
             ? 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.18)] hover:border-cyan-500 hover:shadow-[0_0_22px_rgba(6,182,212,0.32)] text-slate-900'
             : 'bg-[#161b22] border-cyan-500/35 shadow-[0_0_16px_rgba(6,182,212,0.08)] hover:border-cyan-400/60 hover:shadow-[0_0_20px_rgba(6,182,212,0.16)] text-white'
         }`}>
-          <div className="flex justify-between items-center">
-            <h3 className="font-medium text-base tracking-wide">Google Sheets Webhook</h3>
+          <div className="flex justify-between items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="font-medium text-base tracking-wide">Google Sheets Webhook</h3>
+              <span
+                title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                  isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                <span>{domainPresentation.badgeLabel}</span>
+              </span>
+            </div>
             <button
               onClick={async () => {
                 await testSheetConnection();
@@ -10730,27 +11916,45 @@ export const SuperAdminModule: React.FC = () => {
 
       {/* TAB DATA MIGRATION WIZARD */}
       {adminTab === 'migration' && (
-        <div className={`p-6 rounded-2xl border space-y-4 transition-all duration-200 ${
-          isLight
-            ? 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.18)] hover:border-cyan-500 hover:shadow-[0_0_22px_rgba(6,182,212,0.32)] text-slate-900'
-            : 'bg-[#161b22] border-cyan-500/35 shadow-[0_0_16px_rgba(6,182,212,0.08)] hover:border-cyan-400/60 hover:shadow-[0_0_20px_rgba(6,182,212,0.16)] text-white'
-        }`}>
-          <div className="flex justify-between items-center">
-            <div>
-              <h2 className="text-xl font-medium tracking-wide">Data Migration Wizard</h2>
-              <p className={`text-xs font-normal ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>Migrasi data master barang, pemasok, dan pelanggan.</p>
+        <div className="space-y-6">
+          <div className={`p-6 rounded-2xl border space-y-4 transition-all duration-200 ${
+            isLight
+              ? 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.18)] hover:border-cyan-500 hover:shadow-[0_0_22px_rgba(6,182,212,0.32)] text-slate-900'
+              : 'bg-[#161b22] border-cyan-500/35 shadow-[0_0_16px_rgba(6,182,212,0.08)] hover:border-cyan-400/60 hover:shadow-[0_0_20px_rgba(6,182,212,0.16)] text-white'
+          }`}>
+            <div className="flex justify-between items-center">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-xl font-medium tracking-wide">Data Migration Wizard</h2>
+                  <span
+                    title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                      isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                    }`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                    <span>{domainPresentation.badgeLabel}</span>
+                  </span>
+                </div>
+                <p className={`text-xs font-normal ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>Migrasi data master barang, pemasok, dan pelanggan.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMigrationInitialEntity('product');
+                  setIsMigrationModalOpen(true);
+                }}
+                className="px-6 py-3 rounded-xl text-xs font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center gap-2 cursor-pointer transition"
+              >
+                <Zap className="w-4 h-4" /> Buka Wizard Migrasi
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setMigrationInitialEntity('product');
-                setIsMigrationModalOpen(true);
-              }}
-              className="px-6 py-3 rounded-xl text-xs font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center gap-2 cursor-pointer transition"
-            >
-              <Zap className="w-4 h-4" /> Buka Wizard Migrasi
-            </button>
           </div>
+          <B2bGlPrePostingValidatorPanel
+            isLight={isLight}
+            domainPresentation={domainPresentation}
+            onNotify={showToast}
+          />
         </div>
       )}
 
@@ -10781,6 +11985,20 @@ export const SuperAdminModule: React.FC = () => {
                     </h3>
                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-500/15 text-amber-400 border border-amber-500/30">
                       Protected by 6-Digit PIN
+                    </span>
+                    <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold border ${
+                      isLight ? 'bg-cyan-50 text-cyan-800 border-cyan-300' : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                    }`}>
+                      {liveBusinessName}
+                    </span>
+                    <span
+                      title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                        isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                      <span>{domainPresentation.badgeLabel}</span>
                     </span>
                   </div>
                   <p className={`text-xs mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
@@ -11148,16 +12366,16 @@ export const SuperAdminModule: React.FC = () => {
                 </div>
                 <div>
                   <div className="text-sm font-black flex items-center gap-2">
-                    <span>Kunci Akses PIN Produksi (Mode Showcase Demo Publik)</span>
+                    <span>Kunci Akses PIN Produksi</span>
                     <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${
-                      publicDemoLockEnabled ? 'bg-amber-500/25 text-amber-300 border border-amber-400/40' : 'bg-slate-800 text-slate-400 border border-slate-700'
+                      publicDemoLockEnabled ? 'bg-amber-500/25 text-amber-300 border border-amber-400/40' : 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/35'
                     }`}>
-                      {publicDemoLockEnabled ? 'ON (MODE PUBLIK)' : 'OFF (PRODUKSI NORMAL)'}
+                      {publicDemoLockEnabled ? 'ON (AKSES PUBLIK TERKUNCI)' : 'OFF (SESI PRODUKSI AKTIF)'}
                     </span>
                   </div>
                   <p className={`text-[11px] mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
                     {publicDemoLockEnabled
-                      ? 'Form input PIN divisi & SuperAdmin Access disembunyikan dari layar login. Pengunjung hanya dapat mencoba simulasi demo tanpa PIN.'
+                      ? 'Form input PIN divisi & akses SuperAdmin disembunyikan sementara dari layar login publik.'
                       : 'Gerbang login PIN produksi normal terbuka untuk staf dan manajemen perusahaan.'}
                   </p>
                 </div>
@@ -11351,6 +12569,12 @@ export const SuperAdminModule: React.FC = () => {
             )}
           </div>
 
+          <B2bGlPrePostingValidatorPanel
+            isLight={isLight}
+            domainPresentation={domainPresentation}
+            onNotify={showToast}
+          />
+
           <MasterDataModule />
         </div>
       )}
@@ -11481,7 +12705,7 @@ export const SuperAdminModule: React.FC = () => {
               </p>
               <div className="font-black text-emerald-400 pt-1">Tetap Dipertahankan Utuh:</div>
               <p className="text-[11px]">
-                Profil Usaha ({businessProfile?.name || 'Toko'}), Logo, Konfigurasi Loket/Terminal POS, Pengaturan Cloud/API, serta Kredensial &amp; PIN Login.
+                Profil Usaha ({liveBusinessName}), Logo, Konfigurasi Loket/Terminal POS, Pengaturan Cloud/API, serta Kredensial &amp; PIN Login.
               </p>
             </div>
 
@@ -11575,7 +12799,7 @@ export const SuperAdminModule: React.FC = () => {
                     <li>Seluruh Jurnal Buku Besar ({(journalEntries || []).length} entri), Stok produk di-nol-kan (0), dan Nomor Struk kembali ke <span className="font-mono font-bold">0001</span></li>
                   </ul>
                   <div className="font-black text-emerald-400 pt-1">Data yang TETAP AMAN:</div>
-                  <p className="text-[11px]">Profil Entitas Bisnis ({businessProfile.name || 'Aktif'}), Logo, Loket POS, dan Katalog Produk/Layanan/Kontak ({(products || []).length} SKU).</p>
+                  <p className="text-[11px]">Profil Entitas Bisnis ({liveBusinessName}), Logo, Loket POS, dan Katalog Produk/Layanan/Kontak ({(products || []).length} SKU).</p>
                 </>
               )}
               {selectedResetLevel === 2 && (
@@ -11586,7 +12810,7 @@ export const SuperAdminModule: React.FC = () => {
                     <li>Seluruh Daftar Supplier ({(suppliers || []).length}), Pelanggan ({(customers || []).length}), Karyawan ({(employees || []).length}), dan Stylist/Kapster ({(serviceStylists || []).length})</li>
                   </ul>
                   <div className="font-black text-emerald-400 pt-1">Data yang TETAP AMAN:</div>
-                  <p className="text-[11px]">Profil Entitas Bisnis ({businessProfile.name || 'Aktif'}), Logo, Loket POS, PIN Manajemen, dan Struktur Chart of Accounts (COA).</p>
+                  <p className="text-[11px]">Profil Entitas Bisnis ({liveBusinessName}), Logo, Loket POS, PIN Manajemen, dan Struktur Chart of Accounts (COA).</p>
                 </>
               )}
               {selectedResetLevel === 3 && (
@@ -11597,7 +12821,7 @@ export const SuperAdminModule: React.FC = () => {
                     <li>Seluruh saldo akun Chart of Accounts (COA), Laba Rugi, Neraca Saldo, dan Hutang/Piutang kembali ke <span className="font-mono font-bold">Rp 0</span></li>
                   </ul>
                   <div className="font-black text-emerald-400 pt-1">Data yang TETAP AMAN:</div>
-                  <p className="text-[11px]">Profil Entitas Bisnis ({businessProfile.name || 'Aktif'}), Logo, Struktur Kode Akun COA, dan Katalog Master Produk/Layanan ({(products || []).length} SKU).</p>
+                  <p className="text-[11px]">Profil Entitas Bisnis ({liveBusinessName}), Logo, Struktur Kode Akun COA, dan Katalog Master Produk/Layanan ({(products || []).length} SKU).</p>
                 </>
               )}
               {selectedResetLevel === 4 && (
@@ -11618,19 +12842,18 @@ export const SuperAdminModule: React.FC = () => {
             <div className="space-y-3">
               <div>
                 <label className="block text-[11px] font-black uppercase tracking-wider mb-1.5 text-gray-400">
-                  Masukkan PIN Manajemen 6 Digit
+                  Masukkan PIN Manajemen atau SUPERADMIN_PIN
                 </label>
                 <input
                   type="password"
-                  inputMode="numeric"
-                  maxLength={6}
+                  maxLength={32}
                   value={resetLevelPinInput}
                   onChange={(e) => {
-                    setResetLevelPinInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    setResetLevelPinInput(e.target.value);
                     setResetLevelError(null);
                   }}
-                  placeholder="•••••• (Default: 123456)"
-                  className={`w-full px-4 py-2.5 rounded-xl border font-mono text-center text-base tracking-[0.35em] focus:outline-none ${
+                  placeholder="•••••• (PIN Manajemen / SUPERADMIN_PIN)"
+                  className={`w-full px-4 py-2.5 rounded-xl border font-mono text-center text-base tracking-[0.25em] focus:outline-none ${
                     isLight
                       ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-amber-500'
                       : 'bg-[#0d1117] border-gray-700 text-white focus:border-amber-400'
@@ -11684,7 +12907,7 @@ export const SuperAdminModule: React.FC = () => {
                 type="button"
                 onClick={handleExecuteTieredReset}
                 disabled={
-                  resetLevelPinInput.trim().length !== 6 ||
+                  resetLevelPinInput.trim().length < 4 ||
                   (selectedResetLevel === 4 && resetLevelConfirmPhrase.trim() !== 'RESET TOTAL')
                 }
                 className={`px-5 py-2.5 rounded-xl text-xs font-black flex items-center gap-2 transition disabled:opacity-40 disabled:cursor-not-allowed ${
@@ -11739,7 +12962,7 @@ export const SuperAdminModule: React.FC = () => {
                 <div className="text-[11px] font-mono uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
                   Entitas &amp; Sektor Aktif Target
                 </div>
-                <div className="font-semibold text-sm">{businessProfile?.name || 'Entitas Aktif'}</div>
+                <div className="font-semibold text-sm">{liveBusinessName}</div>
                 <div className="text-[11px] font-mono text-slate-500 dark:text-gray-400">
                   Sektor Kanonik: {activeSector} • Tahun Fiskal: {new Date().getFullYear()} (Jan - Des)
                 </div>
@@ -11771,7 +12994,7 @@ export const SuperAdminModule: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  resetLedgerToActiveEntity();
+                  resetLedgerToActiveEntity({ skipAutoSyncOnReset });
                   setShowResetLedgerModal(false);
                 }}
                 className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-medium text-xs transition cursor-pointer shadow-md"
@@ -11794,7 +13017,7 @@ export const SuperAdminModule: React.FC = () => {
             <div className={`flex items-center justify-between pb-3 border-b ${isLight ? 'border-slate-200' : 'border-gray-800'}`}>
               <div className="flex items-center gap-2.5 text-rose-500">
                 <ShieldAlert className="w-6 h-6" />
-                <h3 className="font-medium text-base tracking-wide">Konfirmasi Keamanan Clean Slate</h3>
+                <h3 className="font-medium text-base tracking-wide">Konfirmasi Clean Slate Terpadu</h3>
               </div>
               <button onClick={() => setShowCleanSlateModal(false)} className={`cursor-pointer ${isLight ? 'text-slate-400 hover:text-slate-700' : 'text-gray-400 hover:text-white'}`}><X className="w-5 h-5" /></button>
             </div>
@@ -11805,15 +13028,52 @@ export const SuperAdminModule: React.FC = () => {
                   ? 'text-amber-800 bg-amber-50 border-amber-300'
                   : 'text-amber-300 bg-amber-950/40 border-amber-500/30'
               }`}>
-                ⚠️ Peringatan Kritis: Tindakan ini akan menghapus seluruh riwayat transaksi, jurnal keuangan, PO, dan shift kasir ke posisi Rp 0. Katalog Master Data, karyawan, dan API Keys akan dipertahankan.
+                ⚠️ Tindakan ini menghapus seluruh riwayat transaksi, jurnal keuangan, PO, dan shift kasir ke posisi Rp 0. Katalog Master Data, COA, karyawan, dan API Keys tetap aman.
               </p>
+
+              <div className={`p-3 rounded-xl border space-y-2 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#0d1117] border-gray-800'}`}>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cleanSlateResetBackup}
+                    onChange={(e) => setCleanSlateResetBackup(e.target.checked)}
+                    className="rounded border-gray-500 text-rose-600 focus:ring-rose-500"
+                  />
+                  <span className="text-[11px] font-medium">
+                    Reset counter ekspor &amp; auto-backup ke 0 ({backupCount}x aktif)
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cleanSlatePurgeLegacy}
+                    onChange={(e) => setCleanSlatePurgeLegacy(e.target.checked)}
+                    className="rounded border-gray-500 text-rose-600 focus:ring-rose-500"
+                  />
+                  <span className="text-[11px] font-medium">
+                    Arsipkan &amp; purge jejak uji lama ({legacyTraceCount} log)
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={skipAutoSyncOnReset}
+                    onChange={(e) => setSkipAutoSyncOnReset(e.target.checked)}
+                    className="rounded border-gray-500 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                    Lewati auto-sync &amp; cegah re-seed saat reset (skipAutoSyncOnReset)
+                  </span>
+                </label>
+              </div>
+
               <div>
-                <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-gray-400'}`}>Masukkan PIN Super Admin / Password (1234):</label>
+                <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-gray-400'}`}>Masukkan PIN / Kode Otoritas SUPERADMIN:</label>
                 <input
                   type="password"
                   value={cleanSlatePin}
                   onChange={(e) => setCleanSlatePin(e.target.value)}
-                  placeholder="PIN Otorisasi..."
+                  placeholder="PIN Otorisasi (SUPERADMIN_PIN)..."
                   className={`w-full border rounded-xl px-3.5 py-2.5 font-mono text-sm outline-none focus:border-rose-500 ${
                     isLight
                       ? 'bg-white border-rose-300 text-slate-900'
@@ -11836,18 +13096,27 @@ export const SuperAdminModule: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (cleanSlatePin === '1234' || cleanSlatePin === developerPassword || cleanSlatePin === '8888') {
-                    cleanSlateTransactions();
+                onClick={async () => {
+                  const trimmedCleanPin = cleanSlatePin.trim();
+                  const isValid =
+                    (Boolean(developerPassword) && trimmedCleanPin === developerPassword) ||
+                    verifyManagementAuthPin(trimmedCleanPin) ||
+                    (await verifySuperAdminAuthorityCode(trimmedCleanPin)) ||
+                    (await verifyServerSuperAdminPin(trimmedCleanPin));
+                  if (isValid) {
+                    cleanSlateTransactions({
+                      skipAutoSyncOnReset,
+                      resetBackupCounter: cleanSlateResetBackup,
+                      purgeLegacyLogs: cleanSlatePurgeLegacy,
+                    });
                     setShowCleanSlateModal(false);
-                    showToast('Clean Slate berhasil dieksekusi! Data transaksi dikosongkan.');
                   } else {
-                    setCleanSlateError('PIN / Password Otorisasi salah!');
+                    setCleanSlateError('PIN / Kode Otoritas SUPERADMIN salah!');
                   }
                 }}
                 className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-medium text-xs transition cursor-pointer shadow-md"
               >
-                Konfirmasi Clean Slate (Reset Transaksi)
+                Konfirmasi Clean Slate Terpadu
               </button>
             </div>
           </div>
@@ -11908,7 +13177,7 @@ export const SuperAdminModule: React.FC = () => {
                 Data aplikasi saat ini akan ditimpa dengan isi snapshot cadangan. Pastikan Anda sudah mencadangkan data terbaru sebelum melanjutkan.
               </p>
               <div>
-                <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-gray-400'}`}>Masukkan PIN / Kode Otoritas Super Admin (1234):</label>
+                <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-gray-400'}`}>Masukkan PIN / Kode Otoritas SUPERADMIN:</label>
                 <input
                   type="password"
                   value={restorePin}
@@ -11919,7 +13188,7 @@ export const SuperAdminModule: React.FC = () => {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') handleConfirmSnapshotRestore();
                   }}
-                  placeholder="PIN Otorisasi..."
+                  placeholder="PIN Otorisasi (SUPERADMIN_PIN)..."
                   className={`w-full border rounded-xl px-3.5 py-2.5 font-mono text-sm outline-none focus:border-cyan-500 ${
                     isLight
                       ? 'bg-white border-cyan-500/50 text-slate-900'
@@ -12369,7 +13638,7 @@ export const SuperAdminModule: React.FC = () => {
                   </div>
                   <ul className={`space-y-1 text-[11px] list-disc pl-4 ${isLight ? 'text-slate-700' : 'text-gray-300'}`}>
                     <li>Struktur Akun Akuntansi (COA)</li>
-                    <li>Profil Toko ({businessProfile?.name || 'Entitas Aktif'})</li>
+                    <li>Profil Toko ({liveBusinessName})</li>
                     <li>Logo, Alamat &amp; Pengaturan Struk</li>
                     <li>Akun PIN Divisi &amp; Konfigurasi Loket</li>
                   </ul>
@@ -12425,7 +13694,11 @@ export const SuperAdminModule: React.FC = () => {
                       showToast('Akses ditolak: Pembersihan data klien hanya diizinkan untuk otoritas OWNER.', 'error');
                       return;
                     }
-                    const res = initializeCleanClientData();
+                    const res = initializeCleanClientData({
+                      skipAutoSyncOnReset,
+                      resetBackupCounter: true,
+                      purgeLegacyLogs: true,
+                    });
                     if (res.success) {
                       setCleanClientInitMessage(res.message);
                       addAuditLog(res.message, 'SUPER_ADMIN', 'WARN');

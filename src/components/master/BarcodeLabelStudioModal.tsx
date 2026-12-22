@@ -137,7 +137,7 @@ export const BarcodeLabelStudioModal: React.FC<BarcodeLabelStudioModalProps> = (
   const [showPrice, setShowPrice] = useState<boolean>(true);
   const [storeName, setStoreName] = useState<string>(() => {
     const active = loadActiveBusinessProfileFromStorage(DEFAULT_BUSINESS_PROFILE);
-    return active?.name || 'PT Mitra Niaga Utama';
+    return active?.name || 'Unit Bisnis Aktif';
   });
 
   useEffect(() => {
@@ -427,7 +427,7 @@ export const BarcodeLabelStudioModal: React.FC<BarcodeLabelStudioModalProps> = (
                   <div className="border-b border-gray-300 pb-1 mb-1 flex items-center justify-between gap-1">
                     {showStoreName ? (
                       <div className="font-extrabold text-[11px] uppercase tracking-wider text-black truncate">
-                        {storeName || 'PT Mitra Niaga Utama'}
+                        {storeName || 'Unit Bisnis Aktif'}
                       </div>
                     ) : (
                       <span />

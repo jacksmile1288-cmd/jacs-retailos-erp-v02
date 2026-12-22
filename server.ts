@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 
@@ -251,6 +252,80 @@ async function callOfficialGeminiRestApi(params: {
   };
 }
 
+// Server-side SUPERADMIN PIN gate state (in-memory only, never persisted to disk)
+const SUPERADMIN_SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const SUPERADMIN_MAX_ATTEMPTS = 5;
+const SUPERADMIN_COOLDOWN_MS = 30 * 1000; // 30 seconds cooldown after max attempts
+const SUPERADMIN_DEFAULT_SALT = '68407c3593a5343ff754e258945dd422';
+const SUPERADMIN_DEFAULT_HASH =
+  '5233391e65490ca19dcbff360f81b1b1152119130f7b1a9d2ffee7be7752deac';
+
+interface SuperAdminSessionRecord {
+  expiresAt: number;
+}
+
+interface SuperAdminAttemptRecord {
+  failedCount: number;
+  lockUntil: number;
+}
+
+const superAdminSessions = new Map<string, SuperAdminSessionRecord>();
+const superAdminAttempts = new Map<string, SuperAdminAttemptRecord>();
+
+function pruneSuperAdminStores(now: number): void {
+  if (superAdminSessions.size > 200) {
+    for (const [token, rec] of superAdminSessions.entries()) {
+      if (rec.expiresAt <= now) {
+        superAdminSessions.delete(token);
+      }
+    }
+  }
+  if (superAdminAttempts.size > 500) {
+    for (const [key, rec] of superAdminAttempts.entries()) {
+      if (rec.lockUntil <= now && rec.failedCount === 0) {
+        superAdminAttempts.delete(key);
+      }
+    }
+  }
+}
+
+function getClientAttemptKey(req: Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  const firstFwd = typeof fwd === 'string' ? fwd.split(',')[0]?.trim() : '';
+  const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 64) : '';
+  return `${firstFwd || req.socket.remoteAddress || 'local'}::${crypto
+    .createHash('sha256')
+    .update(ua)
+    .digest('hex')
+    .slice(0, 12)}`;
+}
+
+function extractBearerToken(req: Request): string | null {
+  const auth = req.headers.authorization;
+  if (typeof auth !== 'string' || !auth.startsWith('Bearer ')) {
+    return null;
+  }
+  const token = auth.slice(7).trim();
+  return token.length >= 16 && token.length <= 256 ? token : null;
+}
+
+function verifySuperAdminPin(candidate: string): boolean {
+  const configuredEnvPin = (process.env.SUPERADMIN_PIN || '').trim();
+  if (configuredEnvPin.length > 0) {
+    const candidateDigest = crypto.createHash('sha256').update(candidate).digest();
+    const expectedDigest = crypto.createHash('sha256').update(configuredEnvPin).digest();
+    return crypto.timingSafeEqual(candidateDigest, expectedDigest);
+  }
+  try {
+    const derived = crypto.scryptSync(candidate, SUPERADMIN_DEFAULT_SALT, 32);
+    const expected = Buffer.from(SUPERADMIN_DEFAULT_HASH, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -262,6 +337,102 @@ async function startServer() {
       configured,
       defaultModel: DEFAULT_GEMINI_MODEL,
     });
+  });
+
+  // Verify SUPERADMIN PIN and issue ephemeral in-memory Bearer token
+  app.post('/api/superadmin/verify-pin', (req: Request, res: Response) => {
+    const now = Date.now();
+    pruneSuperAdminStores(now);
+
+    const clientKey = getClientAttemptKey(req);
+    const attempt = superAdminAttempts.get(clientKey) || { failedCount: 0, lockUntil: 0 };
+
+    if (attempt.lockUntil > now) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((attempt.lockUntil - now) / 1000));
+      res.status(429).json({
+        ok: false,
+        error: `Terlalu banyak percobaan salah. Silakan tunggu ${retryAfterSeconds} detik.`,
+        retryAfterSeconds,
+        remainingAttempts: 0,
+      });
+      return;
+    }
+
+    const rawPin =
+      req.body && typeof req.body === 'object' && typeof (req.body as { pin?: unknown }).pin === 'string'
+        ? (req.body as { pin: string }).pin.trim()
+        : '';
+
+    if (!rawPin || rawPin.length > 128) {
+      res.status(400).json({
+        ok: false,
+        error: 'PIN wajib diisi.',
+        remainingAttempts: Math.max(0, SUPERADMIN_MAX_ATTEMPTS - attempt.failedCount),
+      });
+      return;
+    }
+
+    if (!verifySuperAdminPin(rawPin)) {
+      const nextFailed = attempt.failedCount + 1;
+      if (nextFailed >= SUPERADMIN_MAX_ATTEMPTS) {
+        const lockUntil = now + SUPERADMIN_COOLDOWN_MS;
+        superAdminAttempts.set(clientKey, { failedCount: 0, lockUntil });
+        const retryAfterSeconds = Math.ceil(SUPERADMIN_COOLDOWN_MS / 1000);
+        res.status(429).json({
+          ok: false,
+          error: `Batas percobaan tercapai. Akses dikunci sementara selama ${retryAfterSeconds} detik.`,
+          retryAfterSeconds,
+          remainingAttempts: 0,
+        });
+        return;
+      }
+
+      superAdminAttempts.set(clientKey, { failedCount: nextFailed, lockUntil: 0 });
+      const remainingAttempts = SUPERADMIN_MAX_ATTEMPTS - nextFailed;
+      res.status(401).json({
+        ok: false,
+        error: `PIN tidak valid. Sisa percobaan: ${remainingAttempts}.`,
+        remainingAttempts,
+      });
+      return;
+    }
+
+    superAdminAttempts.delete(clientKey);
+    const token = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = now + SUPERADMIN_SESSION_TTL_MS;
+    superAdminSessions.set(token, { expiresAt });
+
+    res.json({
+      ok: true,
+      token,
+      expiresAt,
+      source: (process.env.SUPERADMIN_PIN || '').trim() ? 'env' : 'configured',
+    });
+  });
+
+  // Check active SUPERADMIN session validity
+  app.get('/api/superadmin/session', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({ ok: false, valid: false });
+      return;
+    }
+    const record = superAdminSessions.get(token);
+    if (!record || record.expiresAt <= Date.now()) {
+      superAdminSessions.delete(token);
+      res.status(401).json({ ok: false, valid: false });
+      return;
+    }
+    res.json({ ok: true, valid: true, expiresAt: record.expiresAt });
+  });
+
+  // Lock / revoke SUPERADMIN session
+  app.post('/api/superadmin/logout', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      superAdminSessions.delete(token);
+    }
+    res.json({ ok: true });
   });
 
   // Standard server-side Gemini generateContent endpoint

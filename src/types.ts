@@ -459,6 +459,11 @@ export interface PaymentPayload {
   splitCashAmount?: number;
   splitNonCashAmount?: number;
   splitNonCashMethod?: 'QRIS' | 'DEBIT' | 'TRANSFER' | string;
+  // Terminal Profile, Idempotency & Offline Sync Metadata
+  device_id?: string;
+  terminal_code?: string;
+  idempotency_key?: string;
+  syncStatus?: 'SYNCED' | 'PENDING_SYNC' | 'PENDING_CREDIT_CHECK' | 'PENDING' | 'FAILED';
 }
 
 export interface FashionExchangePayload {
@@ -715,7 +720,10 @@ export interface Sale {
   returned_amount?: number;
   sales_returns?: SalesReturn[];
   isOffline?: boolean;
-  syncStatus?: 'PENDING' | 'SYNCED' | 'FAILED' | 'PENDING_SYNC';
+  syncStatus?: 'PENDING' | 'SYNCED' | 'FAILED' | 'PENDING_SYNC' | 'PENDING_CREDIT_CHECK';
+  device_id?: string;
+  terminal_code?: string;
+  idempotency_key?: string;
   void_approved_by?: string;
   void_reason?: string;
   branchId?: string;
@@ -1604,6 +1612,41 @@ export interface TerminalConfigMetadata {
   pinRequired: boolean;
 }
 
+export type TerminalLaneProfile =
+  | 'B2B_INVOICE'
+  | 'DO_DISPATCH'
+  | 'B2B_CASH'
+  | 'RETAIL_POS'
+  | 'WHOLESALE_POS';
+
+export type TerminalPinScope = 'TERMINAL_SESSION';
+
+export type TerminalDocType = 'invoice' | 'do' | 'creditNote';
+
+export interface TerminalDocPrefix {
+  invoice: string;
+  do: string;
+  creditNote: string;
+}
+
+export interface TerminalProfilePermissions {
+  can_create_b2b_invoice: boolean;
+  can_approve_credit_override: boolean;
+  can_dispatch_do: boolean;
+  can_edit_price_tier: boolean;
+  can_issue_credit_terms: boolean;
+}
+
+export interface TerminalProfile {
+  terminal_code: string;
+  lane_profile: TerminalLaneProfile;
+  display_label: string;
+  doc_prefix: TerminalDocPrefix;
+  permissions: TerminalProfilePermissions;
+  pin_scope: TerminalPinScope;
+  is_manual_override?: boolean;
+}
+
 export interface BusinessBranch {
   id: string; // 'BR-001', 'BR-002', dst.
   branchCode: string;
@@ -1635,6 +1678,7 @@ export type BusinessMechanismFamily =
 export type ActivePosType =
   | 'POS_RETAIL'
   | 'POS_GROSIR_DISTRIBUSI'
+  | 'POS_DISTRIBUTOR_B2B'
   | 'POS_FNB'
   | 'POS_BANGUNAN'
   | 'POS_JASA_LAYANAN';
@@ -1649,6 +1693,7 @@ export type BusinessModelId =
   | 'GROSIR_BESAR'
   | 'GROSIR_KECIL'
   | 'DEPO_DISTRIBUTOR'
+  | 'DISTRIBUTOR_B2B'
   | 'RESTO_CAFE'
   | 'BAHAN_BANGUNAN_MATERIAL'
   | 'PET_SHOP'
@@ -1684,6 +1729,7 @@ export interface BusinessDomainConfig {
   enabledHybridModels?: BusinessModelId[]; // Unit tambahan bila Mode Hybrid Multi-Unit aktif
   operationalTopology?: OperationalTopologyMode; // Skala & Mode Request User
   activeStationCount?: number; // Jumlah Loket / PC Kasir Aktif (1..10)
+  terminalProfiles?: TerminalProfile[];
 }
 
 export type ThermalPaperWidth = '58mm' | '80mm';
@@ -1728,6 +1774,14 @@ export interface BusinessEntityProfile {
   operationalTopology?: OperationalTopologyMode;
   cashierArchitecture?: 'CENTRALIZED_FRONTEND' | 'HYBRID_FRONT_BACKEND' | 'HYBRID_FRONT_BACK'; // 'Kasir Terpusat (Front-End Only)' | 'Hybrid (Front-End Kasir + Back-End Admin/Gudang)'
   terminalConfigs?: TerminalConfigMetadata[];
+  terminalProfiles?: TerminalProfile[];
+  // SuperAdmin Unit Bisnis Configuration
+  branchCode?: string;
+  taxRate?: number;
+  currency?: string;
+  pricingMode?: string;
+  activeBusinessUnitId?: string;
+  activeBusinessUnitName?: string;
 }
 
 export type BusinessProfile = BusinessEntityProfile;

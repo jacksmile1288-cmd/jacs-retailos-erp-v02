@@ -675,7 +675,7 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({ isLigh
 
   // Export CSV Helper
   const handleExportCsv = () => {
-    const compName = businessProfile?.name || 'PT Mitra Niaga Utama';
+    const compName = businessProfile?.name || 'Entitas Bisnis Aktif';
     if (activeReport === 'income_statement') {
       const rows = [
         [`LAPORAN LABA RUGI (INCOME STATEMENT) - ${compName.toUpperCase()}`],
@@ -878,7 +878,7 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({ isLigh
                     {activePrimaryBusinessSubtitle}
                   </span>
                   <h2 className="text-base leading-6 font-medium tracking-tight text-slate-900 dark:text-white uppercase">
-                    {businessProfile?.name || 'PT Mitra Niaga Utama'}
+                    {businessProfile?.name || 'Entitas Bisnis Aktif'}
                   </h2>
                   {(hasValidProfileValue(businessProfile?.address) || hasValidProfileValue(businessProfile?.phone) || hasValidProfileValue(businessProfile?.email)) && (
                     <p className="text-sm leading-5 font-normal text-slate-500 dark:text-gray-400">
@@ -1316,7 +1316,7 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({ isLigh
                     {activePrimaryBusinessSubtitle}
                   </span>
                   <h2 className="text-base leading-6 font-medium tracking-tight text-slate-900 dark:text-white uppercase">
-                    {businessProfile?.name || 'PT Mitra Niaga Utama'}
+                    {businessProfile?.name || 'Entitas Bisnis Aktif'}
                   </h2>
                   {(hasValidProfileValue(businessProfile?.address) || hasValidProfileValue(businessProfile?.phone) || hasValidProfileValue(businessProfile?.email)) && (
                     <p className="text-xs leading-5 text-slate-500 dark:text-gray-400 font-normal">

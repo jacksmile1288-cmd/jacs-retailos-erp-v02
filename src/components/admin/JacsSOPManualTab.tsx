@@ -39,12 +39,20 @@ import {
   ClipboardCheck,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import {
+  getEffectiveBusinessDomainConfig,
+  resolveDomainPresentation,
+} from '../../utils/businessDomainConfig';
 import { OperationalSopGuide } from '../common/OperationalSopGuide';
 import { DivisionSopHandbookTab } from '../executive/DivisionSopHandbookTab';
 
 export const JacsSOPManualTab: React.FC = () => {
-  const { theme, showToast, businessProfile } = useApp();
+  const { theme, showToast, businessProfile, language } = useApp();
   const isLight = theme === 'light';
+  const domainPresentation = resolveDomainPresentation(
+    getEffectiveBusinessDomainConfig(businessProfile),
+    language
+  );
   const [sopViewMode, setSopViewMode] = useState<'operational' | 'divisions' | 'technical'>('operational');
   const [openAccordion, setOpenAccordion] = useState<string | null>('modul-1');
   const [expandAll, setExpandAll] = useState<boolean>(false);
@@ -58,7 +66,7 @@ export const JacsSOPManualTab: React.FC = () => {
   const storeName = (
     businessProfile?.name ||
     businessProfile?.businessName ||
-    'PT Mitra Niaga Utama'
+    'Unit Bisnis Aktif'
   ).trim();
 
   const getSopSummaryText = () => `
@@ -86,7 +94,7 @@ MODUL 2: ONBOARDING KLIEN BARU, RESET DATA BERSIH & MIGRASI MASTER
 - Migrasi CSV/Excel POS lama via AI Smart Column Mapper di tab Data Master & Migrasi, plus Quick Barcode SKU (INT-XXXX) & Label Rak Thermal/A4.
 
 MODUL 3: KEAMANAN GERBANG PUBLIK & MODE DEMO MULTI-BISNIS
-- Sakelar "Kunci Akses PIN Produksi (Mode Showcase Demo Publik)" di tab Status Sistem menyembunyikan form PIN divisi & SuperAdmin di layar depan (tersinkronisasi lokal & cloud Supabase).
+- Sakelar "Kunci Akses PIN Produksi" di tab Status Sistem menyembunyikan form PIN divisi & SuperAdmin di layar depan saat mode showcase publik diaktifkan (tersinkronisasi lokal & cloud Supabase).
 - Cara membuka kembali gerbang login produksi saat terkunci: ketuk logo "JacS Enterprise" 5 kali berturut-turut di layar depan, atau tekan pintasan keyboard Ctrl + Shift + L.
 - Mode Demo Tanpa PIN (Retail, F&B, Apotek, Bengkel, Fashion, Laundry, Material, Salon, dll.) berjalan di sandbox terisolasi sehingga pengunjung/prospek tidak pernah menyentuh data produksi.
 
@@ -144,7 +152,7 @@ MODUL 11: SOP KONFIGURASI MULTI-PROVIDER AI ENGINE (BYOK) & AUTO-FAILOVER
 MODUL 12: SOP OPERASIONAL SETIAP FITUR (SUPERADMIN, POS, THERMAL, RBAC, WHATSAPP & CLOUD)
 - Profil Toko Aktif: ${storeName} (alamat, kontak, NPWP), ukuran kertas 58mm/80mm, toggle Auto-Print, toggle Struk WA Otomatis di Layar Sukses POS, Nomor WhatsApp Owner (Penerima Z-Report), & Live Preview Kop Struk POS.
 - Cloud Dual-Backend (Supabase + Google Apps Script): Uji Koneksi & Sync Sekarang / Pull Sync -> jacs_erp_snapshots & 5 tab spreadsheet (SNAPSHOT_SYSTEM, MASTER_PRODUK, TRANSAKSI_POS, ARUS_KEUANGAN, JURNAL_AKUNTANSI), Salin Magic Link Auto-Connect Toko (?jacs_autoconnect=...), lalu klik Kunci Kembali Akses Kunci.
-- RBAC 4 Tingkat & PIN Supervisor: default 123456, wajib PIN untuk Void Nota, Hapus Item Keranjang, Diskon Manual, Buka Laci Kas via SupervisorPinModal (tanpa membagikan PIN ke kasir); peran CASHIER terkunci dari SuperAdmin, Keuangan, Pembelian, Executive AI, HPP/Margin, & nilai aset gudang; semua tercatat di Audit Trail Log.
+- RBAC 4 Tingkat & PIN Supervisor: wajib PIN terkonfigurasi (dikelola via Owner / SUPERADMIN_PIN) untuk Void Nota, Hapus Item Keranjang, Diskon Manual, Buka Laci Kas via SupervisorPinModal (tanpa membagikan PIN ke kasir); peran CASHIER terkunci dari SuperAdmin, Keuangan, Pembelian, Executive AI, HPP/Margin, & nilai aset gudang; semua tercatat di Audit Trail Log.
 - Kasir POS, Thermal & Label Rak: Cetak Struk 58mm/80mm & Auto-Print di ReceiptModal atau cetak ulang dari Riwayat Transaksi; cetak label rak/barcode (60x35mm, 70x40mm, 40x25mm) dengan jumlah copy sesuai kebutuhan.
 - WhatsApp Pelanggan & Z-Report Owner: Normalisasi 0812... -> 62812..., Kirim Struk ke WA Pelanggan / Salin Teks Struk WA; Tutup Shift dengan Saldo Kas Fisik Aktual -> Simpan Tutup Shift & Kirim Z-Report ke WA Owner.
 - Rilis Produksi: tsc --noEmit lulus, status build Built, uji di tab/perangkat terpisah.
@@ -406,8 +414,19 @@ ${storeName.toUpperCase()} — STANDAR OPERASIONAL PROSEDUR V4.1
             <span>Manual Teknis &amp; Arsitektur (11 Modul)</span>
           </button>
         </div>
-        <div className="px-2 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-          Jacs Enterprise · Owner, Supervisor &amp; Kasir
+        <div className="px-2 flex items-center gap-2 whitespace-nowrap">
+          <span
+            title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+              isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+            }`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+            <span>{domainPresentation.badgeLabel}</span>
+          </span>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            {storeName} · Jacs Enterprise
+          </span>
         </div>
       </div>
 
@@ -435,6 +454,15 @@ ${storeName.toUpperCase()} — STANDAR OPERASIONAL PROSEDUR V4.1
               <BookOpen className="w-5 h-5 text-cyan-500 shrink-0" />
               <span>SOP &amp; Petunjuk Teknis SuperAdmin</span>
             </h2>
+            <span
+              title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+              }`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+              <span>{domainPresentation.badgeLabel}</span>
+            </span>
             <span
               className={`px-2.5 py-0.5 rounded-full text-[11px] uppercase tracking-widest font-mono font-bold border ${
                 isLight
@@ -696,7 +724,7 @@ ${storeName.toUpperCase()} — STANDAR OPERASIONAL PROSEDUR V4.1
                 </span>
               </div>
               <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                Aktifkan sakelar <strong>ON (TERKUNCI — MODE DEMO PUBLIK)</strong> di bagian atas tab <strong>Status Sistem</strong> untuk menyembunyikan form login PIN divisi &amp; tombol SuperAdmin di layar depan. Status kunci tersimpan permanen di <span className="font-mono text-[11px]">localStorage</span> &amp; Cloud Supabase sehingga tidak tertimpa sinkronisasi.
+                Aktifkan sakelar <strong>ON (AKSES PUBLIK TERKUNCI)</strong> di bagian atas tab <strong>Status Sistem</strong> untuk menyembunyikan form login PIN divisi &amp; tombol SuperAdmin di layar depan. Status kunci tersimpan permanen di <span className="font-mono text-[11px]">localStorage</span> &amp; Cloud Supabase sehingga tidak tertimpa sinkronisasi.
               </p>
             </div>
 

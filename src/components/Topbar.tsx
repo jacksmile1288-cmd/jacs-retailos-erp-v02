@@ -69,15 +69,16 @@ export const Topbar: React.FC<TopbarProps> = ({
     businessProfile?.name ||
     businessProfile?.businessName ||
     businessProfile?.companyName ||
-    'PT Mitra Niaga Utama'
+    ''
   ).trim();
   const activeStoreName =
     !rawStoreName ||
     /grosir\s*&\s*distributor\s*demo/i.test(rawStoreName) ||
     /^jacs\s+.*\s+demo$/i.test(rawStoreName) ||
     /^jacs\s+enterprise$/i.test(rawStoreName) ||
-    /indonesia\s+midi/i.test(rawStoreName)
-      ? 'PT Mitra Niaga Utama'
+    /indonesia\s+midi/i.test(rawStoreName) ||
+    /mitra\s+niaga\s+utama/i.test(rawStoreName)
+      ? 'Unit Bisnis Aktif'
       : rawStoreName;
 
   const divisionShortName =

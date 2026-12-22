@@ -25,6 +25,8 @@ import {
   ShieldAlert,
   ChevronDown,
   FileSpreadsheet,
+  Play,
+  ArrowLeft,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
@@ -56,7 +58,7 @@ const ACCOUNTING_PERIODS: Array<{ id: B2bAccountingPeriod; label: string }> = [
 ];
 
 export interface B2bFinanceGlTabProps {
-  forcedSubTab?: 'journals' | 'coa' | 'statements';
+  forcedSubTab?: 'journals' | 'coa' | 'statements' | 'rerun_gl';
   hideSubTabSwitcher?: boolean;
 }
 
@@ -78,16 +80,58 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
     reversePostedJournal,
     deleteDraftJournal,
     toggleClosingPeriod,
+    glQueueItems,
+    reRunBlockedGlItem,
   } = usePureB2b();
 
   // Sub-tabs & filters
-  const [internalSubTab, setInternalSubTab] = useState<'journals' | 'coa' | 'statements'>(
+  const [internalSubTab, setInternalSubTab] = useState<'journals' | 'coa' | 'statements' | 'rerun_gl'>(
     forcedSubTab ?? 'journals'
   );
-  const activeSubTab = forcedSubTab ?? internalSubTab;
-  const setActiveSubTab = (tab: 'journals' | 'coa' | 'statements') => {
+  const [overrideToRerun, setOverrideToRerun] = useState<boolean>(() => {
+    try {
+      if (sessionStorage.getItem('jacs_b2b_gl_focus_tab') === 'rerun_gl') {
+        sessionStorage.removeItem('jacs_b2b_gl_focus_tab');
+        return true;
+      }
+    } catch {}
+    return false;
+  });
+
+  React.useEffect(() => {
+    const onOpenRerun = () => {
+      try {
+        sessionStorage.removeItem('jacs_b2b_gl_focus_tab');
+      } catch {}
+      setOverrideToRerun(true);
+    };
+    window.addEventListener('jacs_open_b2b_rerun_gl', onOpenRerun);
+    return () => window.removeEventListener('jacs_open_b2b_rerun_gl', onOpenRerun);
+  }, []);
+
+  const [coaOverridesByDraft, setCoaOverridesByDraft] = useState<
+    Record<string, { debitAccountCode: string; creditAccountCode: string }>
+  >({});
+
+  const activeSubTab = overrideToRerun ? 'rerun_gl' : (forcedSubTab ?? internalSubTab);
+  const setActiveSubTab = (tab: 'journals' | 'coa' | 'statements' | 'rerun_gl') => {
+    if (tab === 'rerun_gl') {
+      setOverrideToRerun(true);
+    } else {
+      setOverrideToRerun(false);
+    }
     setInternalSubTab(tab);
   };
+
+  const blockedGlCount = useMemo(
+    () => (glQueueItems || []).filter((q) => q.status === 'BLOCKED_COA_MAPPING').length,
+    [glQueueItems]
+  );
+  const pendingReviewGlCount = useMemo(
+    () => (glQueueItems || []).filter((q) => q.status === 'PENDING_GL_REVIEW').length,
+    [glQueueItems]
+  );
+  const totalGlActionRequired = blockedGlCount + pendingReviewGlCount;
   const [periodFilter, setPeriodFilter] = useState<'ALL' | B2bAccountingPeriod>('ALL');
   const [sourceFilter, setSourceFilter] = useState<'ALL' | JournalSourceType>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -241,6 +285,30 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setOverrideToRerun((prev) => !prev)}
+            className={`px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 border transition cursor-pointer ${
+              activeSubTab === 'rerun_gl'
+                ? 'bg-amber-500 text-slate-950 border-amber-400 shadow'
+                : totalGlActionRequired > 0
+                ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            {activeSubTab === 'rerun_gl' ? (
+              <>
+                <ArrowLeft className="w-4 h-4" />
+                <span>Kembali ke Buku Besar</span>
+              </>
+            ) : (
+              <>
+                <RotateCcw className="w-4 h-4" />
+                <span>Re-Run GL ({totalGlActionRequired})</span>
+              </>
+            )}
+          </button>
+
           {/* Ekspor Laporan GL Dropdown (CSV + Cetak/PDF Resmi P&L + Neraca + COA + WA) */}
           <div className="relative">
             <button
@@ -491,6 +559,18 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
               }`}
             >
               Laba Rugi (P&amp;L) &amp; Neraca
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('rerun_gl')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer shrink-0 flex items-center gap-1.5 ${
+                activeSubTab === 'rerun_gl'
+                  ? 'bg-amber-500 text-slate-950 shadow'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Re-Run GL &amp; COA ({totalGlActionRequired})</span>
             </button>
           </div>
         )}
@@ -942,6 +1022,166 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
             </div>
           </div>
         </div>
+        </div>
+      )}
+
+      {/* TAB 4: RE-RUN GL & VALIDASI MAPPING COA B2B (ZERO DUMMY DATA) */}
+      {activeSubTab === 'rerun_gl' && (
+        <div className="space-y-4">
+          <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div>
+                <h4 className="font-bold text-sm flex items-center gap-2 text-slate-900 dark:text-white">
+                  <RotateCcw className="w-4 h-4 text-amber-500" />
+                  Antrean Validasi COA &amp; Re-Run GL B2B
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Menampilkan jurnal e-POD / faktur B2B berstatus <code>BLOCKED_COA_MAPPING</code> atau <code>PENDING_GL_REVIEW</code> dari transaksi riil tanpa data dummy.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 text-xs font-mono">
+                <span className="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/30 font-bold">
+                  BLOCKED_COA_MAPPING: {blockedGlCount}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold">
+                  PENDING_GL_REVIEW: {pendingReviewGlCount}
+                </span>
+              </div>
+            </div>
+
+            {glQueueItems.filter((q) => q.status !== 'POSTED').length === 0 ? (
+              <div className="p-8 text-center rounded-xl border border-dashed border-emerald-500/40 bg-emerald-500/5 space-y-1.5">
+                <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
+                <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  Antrean Re-Run GL Bersih (0 Masalah COA)
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Saat ini terdapat 0 transaksi B2B dengan status BLOCKED_COA_MAPPING maupun PENDING_GL_REVIEW.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {glQueueItems
+                  .filter((q) => q.status !== 'POSTED')
+                  .map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-4 rounded-xl border border-amber-500/35 bg-amber-500/5 space-y-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-mono font-bold text-slate-900 dark:text-white">
+                            {item.doNumber} • {item.invoiceNo}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {item.outletName || 'Outlet B2B'} • Nilai: {formatIDR(item.amount)}
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-md text-[10px] font-mono font-bold border ${
+                            item.status === 'BLOCKED_COA_MAPPING'
+                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/35'
+                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35'
+                          }`}
+                        >
+                          {item.status}
+                        </span>
+                      </div>
+
+                      {item.issues.length > 0 && (
+                        <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-rose-300 space-y-1">
+                          {item.issues.map((iss, idx) => (
+                            <div key={idx} className="font-mono text-[11px]">
+                              [{iss.code}] {iss.message}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {Array.isArray(item.draftJournals) && item.draftJournals.length > 0 && (
+                        <div className="space-y-2">
+                          {item.draftJournals.map((d) => {
+                            const currentMap = coaOverridesByDraft[d.id] || {
+                              debitAccountCode: d.debitAccountCode,
+                              creditAccountCode: d.creditAccountCode,
+                            };
+                            return (
+                              <div
+                                key={d.id}
+                                className="p-2.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-4 gap-2 items-center"
+                              >
+                                <div className="md:col-span-2">
+                                  <div className="font-mono font-bold text-cyan-600 dark:text-cyan-400">
+                                    {d.journalNo} ({formatIDR(d.amount)})
+                                  </div>
+                                  <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                                    {d.description}
+                                  </div>
+                                </div>
+                                <select
+                                  value={currentMap.debitAccountCode}
+                                  onChange={(e) =>
+                                    setCoaOverridesByDraft((prev) => ({
+                                      ...prev,
+                                      [d.id]: {
+                                        ...currentMap,
+                                        debitAccountCode: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-[11px]"
+                                >
+                                  {liveCoaAccounts.map((a) => (
+                                    <option key={a.code} value={a.code}>
+                                      Dr {a.code} — {a.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                <select
+                                  value={currentMap.creditAccountCode}
+                                  onChange={(e) =>
+                                    setCoaOverridesByDraft((prev) => ({
+                                      ...prev,
+                                      [d.id]: {
+                                        ...currentMap,
+                                        creditAccountCode: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-[11px]"
+                                >
+                                  {liveCoaAccounts.map((a) => (
+                                    <option key={a.code} value={a.code}>
+                                      Cr {a.code} — {a.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={isOwnerReadOnly}
+                          onClick={() => reRunBlockedGlItem(item.id, coaOverridesByDraft)}
+                          className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
+                            isOwnerReadOnly
+                              ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                              : 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer shadow'
+                          }`}
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          <span>Jalankan Re-Run GL &amp; Posting</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

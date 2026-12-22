@@ -508,13 +508,9 @@ export const SupervisorPinModal: React.FC<SupervisorPinModalProps> = ({
               <Clock className="w-3 h-3" />
               <span>
                 {isEn ? (
-                  <>
-                    Enter 4–6 digit PIN (Default Supervisor: <strong className="font-mono">123456</strong>)
-                  </>
+                  <>Enter 4–6 digit Supervisor authorization PIN</>
                 ) : (
-                  <>
-                    Masukkan 4–6 digit PIN (Default Supervisor: <strong className="font-mono">123456</strong>)
-                  </>
+                  <>Masukkan 4–6 digit PIN otorisasi Supervisor</>
                 )}
               </span>
             </div>

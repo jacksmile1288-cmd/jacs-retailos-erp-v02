@@ -252,6 +252,16 @@ export const ACTIVE_POS_TYPE_OPTIONS: ActivePosTypeOption[] = [
     emoji: '📦',
   },
   {
+    id: 'POS_DISTRIBUTOR_B2B',
+    label: 'Distributor B2B',
+    shortLabel: 'Distributor B2B',
+    description: 'Faktur B2B, aturan MOQ, termin/tempo, DO/surat jalan armada & harga tier.',
+    terminalId: 'T-09',
+    code: 'POS-B2B',
+    modelType: 'retail',
+    emoji: '🚚',
+  },
+  {
     id: 'POS_FNB',
     label: 'POS F&B (Resto & Cafe)',
     shortLabel: 'POS F&B',
@@ -544,6 +554,29 @@ export const BUSINESS_MODEL_DEFINITIONS: BusinessModelDefinition[] = [
     recommendedPosUnitCount: 2,
   },
   {
+    id: 'DISTRIBUTOR_B2B',
+    label: 'Distributor B2B',
+    shortLabel: 'Distributor B2B',
+    family: 'RETAIL_GENERAL',
+    defaultPosType: 'POS_DISTRIBUTOR_B2B',
+    categoryValue: 'Distributor B2B',
+    legacyCategoryMatches: [
+      'DISTRIBUTOR_B2B',
+      'Distributor B2B',
+      'Pure B2B Distribution',
+      'B2B Distribution',
+      'B2B',
+    ],
+    description: 'Distribusi B2B murni dengan faktur B2B, aturan MOQ, termin/tempo, DO/surat jalan armada & harga tier.',
+    defaultSubFeatures: {
+      ...EMPTY_SUB_FEATURES,
+      isWholesale: true,
+    },
+    recommendedHeaderNote: 'Faktur B2B, Pengiriman DO & Layanan Mitra Usaha',
+    recommendedFooterNote: 'Harap periksa kesesuaian faktur, segel & surat jalan (DO) saat serah terima armada.',
+    recommendedPosUnitCount: 2,
+  },
+  {
     id: 'RESTO_CAFE',
     label: 'Resto & Cafe',
     shortLabel: 'Resto & Cafe',
@@ -733,7 +766,7 @@ export const BUSINESS_MODEL_DEFINITIONS: BusinessModelDefinition[] = [
     label: 'Bengkel & Otomotif',
     shortLabel: 'Bengkel & Otomotif',
     family: 'RETAIL_GENERAL',
-    defaultPosType: 'POS_RETAIL',
+    defaultPosType: 'POS_JASA_LAYANAN',
     categoryValue: 'Bengkel & Otomotif',
     legacyCategoryMatches: [
       'BENGKEL_OTOMOTIF',
@@ -811,6 +844,9 @@ export const resolveBusinessModelId = (modelOrCategory?: string | null): Busines
   if (lower.includes('provision large')) return 'TOKO_PROVISION_LARGE';
   if (lower.includes('provision small') || lower.includes('provision')) return 'TOKO_PROVISION_SMALL';
   if (lower.includes('warung') || lower.includes('kelontong')) return 'WARUNG_KELONTONG';
+  if (lower.includes('distributor b2b') || lower.includes('pure b2b') || lower === 'b2b' || lower.includes('b2b distribution')) {
+    return 'DISTRIBUTOR_B2B';
+  }
   if (lower.includes('depo') || lower.includes('distributor')) return 'DEPO_DISTRIBUTOR';
   if (lower.includes('semi-grosir') || lower.includes('grosir kecil')) return 'GROSIR_KECIL';
   if (lower.includes('grosir') || lower.includes('sembako') || lower.includes('wholesale')) {
@@ -903,9 +939,10 @@ export const createBusinessDomainConfig = (
   const modelId = resolveBusinessModelId(modelOrCategory);
   const def = getBusinessModelDefinition(modelId);
 
-  const resolvedPosTypes =
-    overrides?.activePosTypes && overrides.activePosTypes.length > 0
-      ? Array.from(new Set(overrides.activePosTypes))
+  const isHybrid = overrides?.isHybridMultiUnit ?? false;
+  const resolvedPosTypes: ActivePosType[] =
+    isHybrid && overrides?.activePosTypes && overrides.activePosTypes.length > 0
+      ? Array.from(new Set([def.defaultPosType, ...overrides.activePosTypes]))
       : [def.defaultPosType];
   const storedQuota = getStoredActiveCashierQuota();
   const resolvedStationCount = Math.max(
@@ -1008,7 +1045,7 @@ export const normalizeBusinessProfileDomain = <T extends BusinessEntityProfile>(
       ? safeProfile.businessName
       : typeof (safeProfile as any).companyName === 'string' && (safeProfile as any).companyName.trim()
       ? (safeProfile as any).companyName
-      : 'PT Mitra Niaga Utama';
+      : '';
   const rawName = String(rawNameCandidate).trim();
   const isLegacyDemo =
     /grosir\s*&\s*distributor\s*demo/i.test(rawName) ||
@@ -1016,21 +1053,27 @@ export const normalizeBusinessProfileDomain = <T extends BusinessEntityProfile>(
     /^jacs\s+enterprise$/i.test(rawName) ||
     /^pt\s+jacs\s+enterprise(\s+distribusi)?$/i.test(rawName) ||
     /indonesia\s+midi/i.test(rawName) ||
+    /mitra\s+niaga(\s+utama)?/i.test(rawName) ||
+    /bumi\s*daya\s*indah/i.test(rawName) ||
+    /minimarket\s*sumber\s*rejeki/i.test(rawName) ||
     /demo\s+sandbox/i.test(rawName);
-  const effectiveName = isLegacyDemo || !rawName ? 'PT Mitra Niaga Utama' : rawName;
+  const effectiveName = isLegacyDemo || !rawName ? '' : rawName;
   const sanitizeNote = (val?: string) =>
     typeof val === 'string'
       ? val
           .replace(/JacS\s+Grosir\s*&\s*Distributor\s+Demo/gi, effectiveName)
           .replace(/JacS\s+[A-Za-z& ]+\s+Demo/gi, effectiveName)
-          .replace(/Jacs\s+Enterprise\s*[•|-]\s*JacS\s+RetailOS\s+ERP\s+Enterprise\s+V2/gi, 'Mitra Retail & Distribusi Terpercaya')
+          .replace(/Jacs\s+Enterprise\s*[•|-]\s*JacS\s+RetailOS\s+ERP\s+Enterprise\s+V2/gi, '')
           .replace(/INDONESIA\s+MIDI/gi, effectiveName)
-          .replace(/bersama\s+Jacs\s+Enterprise/gi, `bersama ${effectiveName}`)
+          .replace(/PT\s+Mitra\s+Niaga(\s+Utama)?/gi, effectiveName)
+          .replace(/Bumi\s+Daya\s+Indah(\s+Mart)?/gi, effectiveName)
+          .replace(/Minimarket\s+Sumber\s+Rejeki/gi, effectiveName)
+          .replace(/bersama\s+Jacs\s+Enterprise/gi, effectiveName ? `bersama ${effectiveName}` : '')
           .replace(/PT\s+Jacs\s+Enterprise(\s+Distribusi)?/gi, effectiveName)
           .replace(/Jacs\s+Enterprise/gi, effectiveName)
       : val;
-  const rawEmail = typeof safeProfile.email === 'string' && /jacs-retailos|indonesiamidi/i.test(safeProfile.email)
-    ? 'finance@mitraniaga.co.id'
+  const rawEmail = typeof safeProfile.email === 'string' && /jacs-retailos|indonesiamidi|mitraniaga|bumidayaindah/i.test(safeProfile.email)
+    ? ''
     : safeProfile.email;
   const rawLogo = typeof safeProfile.logoUrl === 'string' && safeProfile.logoUrl.includes('logo-jacs-enterprise.png')
     ? ''
@@ -1337,4 +1380,100 @@ export const getPettyCashReasonPresets = (
   const key = resolvePettyCashPresetProfileKey(activeSector, subProfileHint);
   return PETTY_CASH_REASON_PRESETS_BY_SECTOR[key];
 };
+
+export interface DomainPresentationInfo {
+  displayLabel: string;
+  shortLabel: string;
+  badgeLabel: string;
+  posLabel: string;
+  technicalMechanism: string;
+  isRetail: boolean;
+  badgeClassName: string;
+  darkBadgeClassName: string;
+  dotClassName: string;
+}
+
+const DOMAIN_BADGE_LABELS: Record<string, { id: string; en: string }> = {
+  MINIMARKET: { id: 'MINIMARKET & RITEL', en: 'MINIMARKET & RETAIL' },
+  SUPERMARKET: { id: 'SUPERMARKET', en: 'SUPERMARKET' },
+  WARUNG_KELONTONG: { id: 'WARUNG & KELONTONG', en: 'GROCERY & KIOSK' },
+  TOKO_PROVISION_LARGE: { id: 'PROVISION LARGE', en: 'PROVISION LARGE' },
+  TOKO_PROVISION_SMALL: { id: 'PROVISION SMALL', en: 'PROVISION SMALL' },
+  TOKO_OBAT_KESEHATAN: { id: 'TOKO OBAT & KESEHATAN', en: 'HEALTH & PHARMACY' },
+  PET_SHOP: { id: 'PET SHOP', en: 'PET SHOP' },
+  TOKO_KOSMETIK_KECANTIKAN: { id: 'KOSMETIK & KECANTIKAN', en: 'COSMETICS & BEAUTY' },
+  TOKO_ATK: { id: 'TOKO ALAT TULIS (ATK)', en: 'STATIONERY (ATK)' },
+  ELEKTRONIK_GADGET: { id: 'ELEKTRONIK & GADGET', en: 'ELECTRONICS & GADGET' },
+  FASHION_BUTIK: { id: 'FASHION & BUTIK', en: 'FASHION & BOUTIQUE' },
+  GROSIR_BESAR: { id: 'GROSIR BESAR', en: 'WHOLESALE ENTERPRISE' },
+  GROSIR_KECIL: { id: 'SEMI-GROSIR', en: 'SEMI-WHOLESALE' },
+  DEPO_DISTRIBUTOR: { id: 'DEPO & DISTRIBUTOR', en: 'DEPO & DISTRIBUTOR' },
+  DISTRIBUTOR_B2B: { id: 'DISTRIBUTOR B2B', en: 'DISTRIBUTOR B2B' },
+  RESTO_CAFE: { id: 'F&B (RESTO & KAFE)', en: 'F&B (RESTO & CAFE)' },
+  BAHAN_BANGUNAN_MATERIAL: { id: 'BAHAN BANGUNAN & MATERIAL', en: 'BUILDING & MATERIAL' },
+  BARBERSHOP_SALON: { id: 'BARBERSHOP & SALON', en: 'BARBERSHOP & SALON' },
+  LAUNDRY: { id: 'LAUNDRY SERVICE', en: 'LAUNDRY SERVICE' },
+  BENGKEL_OTOMOTIF: { id: 'BENGKEL & OTOMOTIF', en: 'WORKSHOP & AUTOMOTIVE' },
+};
+
+export const resolveDomainPresentation = (
+  config?: {
+    primaryBusinessModel?: string;
+    mechanismFamily?: string;
+    activePosTypes?: ActivePosType[];
+  } | null,
+  language: 'id' | 'en' | string = 'id'
+): DomainPresentationInfo => {
+  const lang = String(language || 'id').toLowerCase() === 'en' ? 'en' : 'id';
+  const resolvedModelId = resolveBusinessModelId(config?.primaryBusinessModel);
+  const model = getBusinessModelDefinition(resolvedModelId);
+  const posType = config?.activePosTypes?.[0] || model.defaultPosType;
+  const posOption = getActivePosTypeOption(posType);
+  const isRetail =
+    model.defaultPosType === 'POS_RETAIL' &&
+    model.id !== 'DISTRIBUTOR_B2B' &&
+    model.id !== 'DEPO_DISTRIBUTOR' &&
+    model.id !== 'GROSIR_BESAR' &&
+    model.id !== 'GROSIR_KECIL';
+
+  const badgePair = DOMAIN_BADGE_LABELS[model.id] || {
+    id: model.label.toUpperCase(),
+    en: model.label.toUpperCase(),
+  };
+
+  let badgeClassName = 'bg-cyan-50 text-cyan-800 border-cyan-200';
+  let darkBadgeClassName = 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30';
+  let dotClassName = 'bg-cyan-500';
+
+  if (model.id === 'DISTRIBUTOR_B2B' || model.id === 'DEPO_DISTRIBUTOR' || model.id === 'GROSIR_BESAR' || model.id === 'GROSIR_KECIL') {
+    badgeClassName = 'bg-indigo-50 text-indigo-800 border-indigo-200';
+    darkBadgeClassName = 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
+    dotClassName = 'bg-indigo-500';
+  } else if (model.family === 'FNB_CULINARY') {
+    badgeClassName = 'bg-amber-50 text-amber-800 border-amber-200';
+    darkBadgeClassName = 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+    dotClassName = 'bg-amber-500';
+  } else if (model.family === 'BUILDING_BULK') {
+    badgeClassName = 'bg-emerald-50 text-emerald-800 border-emerald-200';
+    darkBadgeClassName = 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+    dotClassName = 'bg-emerald-500';
+  } else if (model.family === 'SPECIALTY_SERVICE') {
+    badgeClassName = 'bg-purple-50 text-purple-800 border-purple-200';
+    darkBadgeClassName = 'bg-purple-500/15 text-purple-300 border-purple-500/30';
+    dotClassName = 'bg-purple-500';
+  }
+
+  return {
+    displayLabel: model.label,
+    shortLabel: model.shortLabel,
+    badgeLabel: badgePair[lang],
+    posLabel: posOption.label,
+    technicalMechanism: config?.mechanismFamily || model.family || 'RETAIL_GENERAL',
+    isRetail,
+    badgeClassName,
+    darkBadgeClassName,
+    dotClassName,
+  };
+};
+
 

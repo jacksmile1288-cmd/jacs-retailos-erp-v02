@@ -83,14 +83,15 @@ export function resolveActivePrintEntity(
     storedProfile?.name ||
       storedProfile?.businessName ||
       (storedProfile as any)?.companyName ||
-      'PT Mitra Niaga Utama'
+      ''
   ).trim();
   const cleanCompanyName =
     !rawName ||
     /jacs\s+enterprise/i.test(rawName) ||
     /pt\s+jacs/i.test(rawName) ||
-    /indonesia\s+midi/i.test(rawName)
-      ? 'PT Mitra Niaga Utama'
+    /indonesia\s+midi/i.test(rawName) ||
+    /mitra\s+niaga\s+utama/i.test(rawName)
+      ? 'Entitas Bisnis Aktif'
       : rawName;
 
   const rawSubtitle = String(storedProfile?.headerNote || '').trim();
@@ -101,16 +102,16 @@ export function resolveActivePrintEntity(
 
   const address =
     String(storedProfile?.address || '').trim() ||
-    'Jl. BERUA RAYA No. 1, Paccerakkang, Biringkanaya, Makassar 90245';
+    'Alamat Entitas Bisnis Aktif';
   const npwp =
     String(storedProfile?.npwp || storedProfile?.licenseNumber || '').trim() ||
-    '02.884.129.4-805.000';
-  const phone = String(storedProfile?.phone || '').trim() || '(0411) 510-8820';
+    '-';
+  const phone = String(storedProfile?.phone || '').trim() || '-';
   const rawEmail = String(storedProfile?.email || '').trim();
   const email =
-    rawEmail && !/jacs-retailos|indonesiamidi/i.test(rawEmail)
+    rawEmail && !/jacs-retailos|indonesiamidi|mitraniaga/i.test(rawEmail)
       ? rawEmail
-      : 'finance@mitraniaga.co.id';
+      : '';
 
   const rawLogo = String(storedProfile?.logoUrl || '').trim();
   const logoUrl =

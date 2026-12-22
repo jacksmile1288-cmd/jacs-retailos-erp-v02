@@ -3,6 +3,11 @@ import {
   BusinessEntityProfile,
   CanonicalBusinessSector,
 } from '../types';
+import {
+  DomainPresentationInfo,
+  getEffectiveBusinessDomainConfig,
+  resolveDomainPresentation,
+} from './businessDomainConfig';
 
 export type AppLanguage = 'id' | 'en';
 
@@ -64,6 +69,7 @@ export interface StandardModuleHeaderSpec {
   dotClassName: string;
   cockpitTitle: string;
   cockpitSubtitle: string;
+  domainPresentation: DomainPresentationInfo;
 }
 
 export interface ModuleHeaderResolveContext {
@@ -780,6 +786,7 @@ const matchExplicitBusinessLine = (rawValue?: string | null): StandardBusinessLi
     upper === 'GROSIR_BESAR' ||
     upper === 'GROSIR_KECIL' ||
     upper === 'DEPO_DISTRIBUTOR' ||
+    upper === 'DISTRIBUTOR_B2B' ||
     upper === 'WHOLESALE'
   ) {
     return 'WHOLESALE';
@@ -906,6 +913,11 @@ export const resolveModuleHeaderSpec = (
 ): StandardModuleHeaderSpec => {
   const lang = normalizeAppLanguage(context.language);
   const profile = resolveBusinessLineHeaderProfile(context);
+  const effectiveDomain =
+    context.businessDomainConfig ||
+    getEffectiveBusinessDomainConfig(context.businessProfile);
+  const domainPresentation = resolveDomainPresentation(effectiveDomain, lang);
+
   const title = STANDARD_MODULE_TITLES[moduleId][lang];
   const baseSubtitle = profile.moduleSubtitles[moduleId][lang];
   const cleanTab = String(context.activeSubTabLabel || '').trim();
@@ -915,13 +927,14 @@ export const resolveModuleHeaderSpec = (
     businessLineId: profile.id,
     language: lang,
     title,
-    lineBadge: profile.lineBadge[lang],
-    lineLabel: profile.lineLabel[lang],
+    lineBadge: domainPresentation.badgeLabel,
+    lineLabel: domainPresentation.displayLabel,
     subtitle,
-    badgeClassName: profile.badgeClassName,
-    darkBadgeClassName: profile.darkBadgeClassName,
-    dotClassName: profile.dotClassName,
+    badgeClassName: domainPresentation.badgeClassName,
+    darkBadgeClassName: domainPresentation.darkBadgeClassName,
+    dotClassName: domainPresentation.dotClassName,
     cockpitTitle: profile.cockpitTitle[lang],
     cockpitSubtitle: profile.cockpitSubtitle[lang],
+    domainPresentation,
   };
 };

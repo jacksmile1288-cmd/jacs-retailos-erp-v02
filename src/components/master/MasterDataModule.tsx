@@ -47,8 +47,10 @@ import {
   getBusinessModelDefinition,
   getEffectiveBusinessDomainConfig,
   resolveCanonicalSector,
+  resolveDomainPresentation,
 } from '../../utils/businessDomainConfig';
 import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
+import { B2bGlPrePostingValidatorPanel } from '../admin/B2bGlPrePostingValidatorPanel';
 
 export {
   toTitleCase,
@@ -191,6 +193,10 @@ export const MasterDataModule: React.FC = () => {
   const primaryModel = effectiveDomainConfig.primaryBusinessModel;
   const activeFamilyMeta = BUSINESS_MECHANISM_FAMILIES[mechanismFamily];
   const activeModelDef = getBusinessModelDefinition(primaryModel);
+  const domainPresentation = useMemo(
+    () => resolveDomainPresentation(effectiveDomainConfig, language),
+    [effectiveDomainConfig, language]
+  );
 
   const specialtySubKind: 'fashion' | 'electronics' | 'laundry' | 'service' = useMemo(() => {
     if (isFashion) {
@@ -1661,16 +1667,23 @@ export const MasterDataModule: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: AI SMART MIGRATION WIZARD */}
+      {/* TAB 2: AI SMART MIGRATION WIZARD & PRE-POSTING GL VALIDATOR */}
       {activeTab === 'migration' && (
-        <SmartMigrationPanel
-          products={products}
-          addProductsBulk={addProductsBulk}
-          addAuditLog={addAuditLog}
-          showToast={showToast}
-          isLight={isLight}
-          onGoToCatalog={() => setActiveTab('catalog')}
-        />
+        <div className="space-y-6">
+          <B2bGlPrePostingValidatorPanel
+            isLight={isLight}
+            domainPresentation={domainPresentation}
+            onNotify={showToast}
+          />
+          <SmartMigrationPanel
+            products={products}
+            addProductsBulk={addProductsBulk}
+            addAuditLog={addAuditLog}
+            showToast={showToast}
+            isLight={isLight}
+            onGoToCatalog={() => setActiveTab('catalog')}
+          />
+        </div>
       )}
 
       {/* TAB QUARANTINE DATA (N) */}

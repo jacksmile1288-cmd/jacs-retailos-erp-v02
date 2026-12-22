@@ -65,8 +65,10 @@ const PureDistributionWorkspace: React.FC<PureDistributionModuleProps> = ({
 }) => {
   const { showToast, addAuditLog, businessProfile, currentUser, isSuperAdminAuthenticated } = useApp();
   const activeEntityName = useMemo(() => {
-    const raw = String(businessProfile?.name || businessProfile?.businessName || 'PT Mitra Niaga Utama').trim();
-    return !raw || /indonesia\s+midi/i.test(raw) ? 'PT Mitra Niaga Utama' : raw;
+    const raw = String(businessProfile?.name || businessProfile?.businessName || '').trim();
+    return !raw || /indonesia\s+midi/i.test(raw) || /mitra\s+niaga\s+utama/i.test(raw)
+      ? 'Unit Bisnis Aktif'
+      : raw;
   }, [businessProfile]);
 
   const activeRbacRole = useMemo(

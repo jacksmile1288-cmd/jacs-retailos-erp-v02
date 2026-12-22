@@ -23,8 +23,8 @@ export const JACS_QUICK_QA_PRESETS: QuickQaItem[] = [
     id: 'qa-login-pin',
     category: 'AKSES & KEAMANAN',
     question: 'Bagaimana cara login divisi & PIN akun?',
-    shortAnswer: 'Pilih salah satu dari 6 kartu divisi di layar masuk, lalu ketik PIN 6-digit (Default: 123456, SuperAdmin: 999999).',
-    detailedAnswer: 'JacS RetailOS menerapkan Role-Based Access Control (RBAC) presisi:\n\n1. Pilih salah satu dari 6 kartu divisi (Kasir POS, Gudang & Logistik, Pembelian & PO, Keuangan & Akuntansi, Karyawan & HR, atau Konsol SuperAdmin).\n2. Masukkan PIN keamanan divisi Anda.\n   • PIN Standar Divisi: 123456\n   • PIN Master SuperAdmin: 999999\n3. Layar Kasir POS terikat langsung ke Terminal aktif untuk mencegah selisih kas fisik.\n4. PIN divisi dapat diubah kapan saja di Konsol SuperAdmin pada tab "Otorisasi & Keamanan".',
+    shortAnswer: 'Pilih salah satu kartu divisi di layar masuk, lalu masukkan PIN divisi terkonfigurasi atau otoritas SUPERADMIN_PIN untuk Konsol SuperAdmin.',
+    detailedAnswer: 'JacS RetailOS menerapkan Role-Based Access Control (RBAC) presisi:\n\n1. Pilih salah satu kartu divisi (Kasir POS, Gudang & Logistik, Pembelian & PO, Keuangan & Akuntansi, Karyawan & HR, atau Konsol SuperAdmin).\n2. Masukkan PIN keamanan divisi yang telah dikonfigurasi atau SUPERADMIN_PIN untuk akses Konsol SuperAdmin.\n3. Layar Kasir POS terikat langsung ke Terminal aktif untuk mencegah selisih kas fisik.\n4. PIN divisi dapat dikelola kapan saja di Konsol SuperAdmin pada tab "Kredensial & RBAC".',
     tags: ['login', 'pin', 'akses', 'superadmin', 'password'],
   },
   {

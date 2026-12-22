@@ -1,4 +1,4 @@
-import { InternalChatDivisionKey, User } from '../types';
+import { InternalChatDivisionKey, TerminalProfile, User } from '../types';
 
 export type RbacRole = 'OWNER' | 'MANAGER' | 'WAREHOUSE' | 'CASHIER' | 'FINANCE' | 'PURCHASING' | 'HR';
 
@@ -1041,4 +1041,213 @@ export function createRoleProfileUser(
   };
 
   return defaults[role];
+}
+
+// ==========================================
+// RBAC x TERMINAL PROFILE ACTION-LAYER GUARD
+// ==========================================
+
+export type TerminalActionId =
+  | 'CREATE_B2B_INVOICE'
+  | 'APPROVE_CREDIT_OVERRIDE'
+  | 'DISPATCH_DO'
+  | 'EDIT_PRICE_TIER'
+  | 'EDIT_DISCOUNT'
+  | 'ISSUE_CREDIT_TERMS';
+
+export const TERMINAL_ACTION_LIST: TerminalActionId[] = [
+  'CREATE_B2B_INVOICE',
+  'APPROVE_CREDIT_OVERRIDE',
+  'DISPATCH_DO',
+  'EDIT_PRICE_TIER',
+  'EDIT_DISCOUNT',
+  'ISSUE_CREDIT_TERMS',
+];
+
+export const TERMINAL_ACTION_LABELS: Record<TerminalActionId, string> = {
+  CREATE_B2B_INVOICE: 'Buat Faktur B2B',
+  APPROVE_CREDIT_OVERRIDE: 'Override Limit Kredit',
+  DISPATCH_DO: 'Dispatch DO / Armada',
+  EDIT_PRICE_TIER: 'Ubah Tier Harga',
+  EDIT_DISCOUNT: 'Diskon Manual',
+  ISSUE_CREDIT_TERMS: 'Terbitkan Termin Tempo',
+};
+
+export interface TerminalActionEvaluation {
+  allowed: boolean;
+  code?:
+    | 'ALLOWED'
+    | 'LANE_RESTRICTED'
+    | 'ROLE_DENIED'
+    | 'TERMINAL_PERMISSION_DENIED'
+    | 'SUPERVISOR_PIN_REQUIRED';
+  requiresPin?: boolean;
+  pendingStatus?: 'PENDING_SYNC' | 'PENDING_CREDIT_CHECK';
+  reason?: string;
+}
+
+export function evaluateTerminalActionPermission(
+  role: RbacRole,
+  terminal: TerminalProfile | null | undefined,
+  action: TerminalActionId,
+  options?: { hasSupervisorPinApproval?: boolean; isOffline?: boolean }
+): TerminalActionEvaluation {
+  const lane = terminal?.lane_profile;
+  const perms = terminal?.permissions;
+  const hasPin = Boolean(options?.hasSupervisorPinApproval);
+  const isOffline = Boolean(options?.isOffline);
+
+  // 1. Hard lane restrictions (enforced at service & action layer regardless of UI visibility or role)
+  if (lane === 'DO_DISPATCH') {
+    if (action === 'EDIT_PRICE_TIER' || action === 'EDIT_DISCOUNT') {
+      return {
+        allowed: false,
+        code: 'LANE_RESTRICTED',
+        reason: 'Loket DO_DISPATCH dilarang mengubah harga, tier harga, atau diskon.',
+      };
+    }
+    if (action === 'ISSUE_CREDIT_TERMS') {
+      return {
+        allowed: false,
+        code: 'LANE_RESTRICTED',
+        reason: 'Loket DO_DISPATCH dilarang mengubah atau menerbitkan termin tempo.',
+      };
+    }
+  }
+
+  if (lane === 'B2B_CASH' && action === 'ISSUE_CREDIT_TERMS') {
+    return {
+      allowed: false,
+      code: 'LANE_RESTRICTED',
+      reason: 'Loket B2B_CASH khusus transaksi tunai/QRIS dan tidak boleh menerbitkan faktur tempo baru.',
+    };
+  }
+
+  // 2. Role permission baseline (intersection with RBAC role matrix)
+  const roleAllowed: Record<TerminalActionId, boolean> = {
+    CREATE_B2B_INVOICE: role === 'OWNER' || role === 'MANAGER' || role === 'CASHIER' || role === 'FINANCE',
+    APPROVE_CREDIT_OVERRIDE: role === 'OWNER' || role === 'MANAGER',
+    DISPATCH_DO: role === 'OWNER' || role === 'MANAGER' || role === 'WAREHOUSE' || role === 'CASHIER',
+    EDIT_PRICE_TIER: role === 'OWNER' || role === 'MANAGER' || role === 'CASHIER',
+    EDIT_DISCOUNT: role === 'OWNER' || role === 'MANAGER' || role === 'CASHIER',
+    ISSUE_CREDIT_TERMS: role === 'OWNER' || role === 'MANAGER' || role === 'FINANCE' || role === 'CASHIER',
+  };
+
+  // 3. B2B_INVOICE credit override always requires explicit approval/PIN
+  if (lane === 'B2B_INVOICE' && action === 'APPROVE_CREDIT_OVERRIDE') {
+    if (hasPin || role === 'MANAGER' || role === 'OWNER') {
+      return {
+        allowed: true,
+        code: 'ALLOWED',
+        pendingStatus: isOffline ? 'PENDING_CREDIT_CHECK' : undefined,
+      };
+    }
+    return {
+      allowed: false,
+      code: 'SUPERVISOR_PIN_REQUIRED',
+      requiresPin: true,
+      pendingStatus: 'PENDING_CREDIT_CHECK',
+      reason: 'Override limit kredit pada loket B2B_INVOICE wajib approval/PIN otorisasi Manager.',
+    };
+  }
+
+  if (!roleAllowed[action]) {
+    return {
+      allowed: false,
+      code: 'ROLE_DENIED',
+      reason: `Peran ${role} tidak memiliki hak aksi ${action}.`,
+    };
+  }
+
+  // 4. Intersection with terminal.permissions
+  if (perms) {
+    if (action === 'CREATE_B2B_INVOICE' && !perms.can_create_b2b_invoice) {
+      return {
+        allowed: false,
+        code: 'TERMINAL_PERMISSION_DENIED',
+        reason: `Loket ${terminal.terminal_code} (${lane}) tidak mengizinkan penerbitan faktur B2B.`,
+      };
+    }
+    if (action === 'APPROVE_CREDIT_OVERRIDE' && !perms.can_approve_credit_override && !hasPin) {
+      return {
+        allowed: false,
+        code: 'SUPERVISOR_PIN_REQUIRED',
+        requiresPin: true,
+        pendingStatus: 'PENDING_CREDIT_CHECK',
+        reason: `Loket ${terminal.terminal_code} (${lane}) wajib approval/PIN untuk override limit kredit.`,
+      };
+    }
+    if (action === 'DISPATCH_DO' && !perms.can_dispatch_do) {
+      return {
+        allowed: false,
+        code: 'TERMINAL_PERMISSION_DENIED',
+        reason: `Loket ${terminal.terminal_code} (${lane}) tidak memiliki izin dispatch DO / surat jalan.`,
+      };
+    }
+    if ((action === 'EDIT_PRICE_TIER' || action === 'EDIT_DISCOUNT') && !perms.can_edit_price_tier) {
+      return {
+        allowed: false,
+        code: 'TERMINAL_PERMISSION_DENIED',
+        reason: `Loket ${terminal.terminal_code} (${lane}) tidak mengizinkan ubah harga/tier/diskon.`,
+      };
+    }
+    if (action === 'ISSUE_CREDIT_TERMS' && !perms.can_issue_credit_terms) {
+      return {
+        allowed: false,
+        code: 'TERMINAL_PERMISSION_DENIED',
+        reason: `Loket ${terminal.terminal_code} (${lane}) tidak mengizinkan penerbitan termin tempo baru.`,
+      };
+    }
+  }
+
+  return {
+    allowed: true,
+    code: 'ALLOWED',
+    pendingStatus: isOffline ? 'PENDING_SYNC' : undefined,
+  };
+}
+
+export interface TerminalServiceGuardContext {
+  role: RbacRole;
+  terminal: TerminalProfile;
+  action: TerminalActionId;
+  deviceId: string;
+  hasSupervisorPinApproval?: boolean;
+  isOffline?: boolean;
+}
+
+export interface TerminalServiceGuardResult extends TerminalActionEvaluation {
+  code:
+    | 'ALLOWED'
+    | 'LANE_RESTRICTED'
+    | 'ROLE_DENIED'
+    | 'TERMINAL_PERMISSION_DENIED'
+    | 'SUPERVISOR_PIN_REQUIRED';
+  role: RbacRole;
+  terminalCode: string;
+  laneProfile: TerminalProfile['lane_profile'];
+  pinScope: 'TERMINAL_SESSION';
+  deviceId: string;
+  action: TerminalActionId;
+  timestamp: string;
+}
+
+export function assertTerminalServicePermission(
+  ctx: TerminalServiceGuardContext
+): TerminalServiceGuardResult {
+  const evalResult = evaluateTerminalActionPermission(ctx.role, ctx.terminal, ctx.action, {
+    hasSupervisorPinApproval: ctx.hasSupervisorPinApproval,
+    isOffline: ctx.isOffline,
+  });
+  return {
+    ...evalResult,
+    code: evalResult.code || (evalResult.allowed ? 'ALLOWED' : 'TERMINAL_PERMISSION_DENIED'),
+    role: ctx.role,
+    terminalCode: ctx.terminal.terminal_code,
+    laneProfile: ctx.terminal.lane_profile,
+    pinScope: ctx.terminal.pin_scope || 'TERMINAL_SESSION',
+    deviceId: ctx.deviceId,
+    action: ctx.action,
+    timestamp: new Date().toISOString(),
+  };
 }

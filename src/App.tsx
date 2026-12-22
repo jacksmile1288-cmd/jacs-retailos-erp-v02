@@ -279,15 +279,29 @@ const MainLayout: React.FC = () => {
       const saved = loadSavedB2bDivision();
       if (saved) setActiveB2bDivisionId(saved);
     };
+    const handleOpenB2bRerunGl = () => {
+      try {
+        sessionStorage.setItem('jacs_b2b_gl_focus_tab', 'rerun_gl');
+        sessionStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+        localStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+      } catch {}
+      setSelectedBusinessUnit('pure_distribution');
+      setActiveB2bDivisionId('finance_gl');
+      saveB2bDivision('finance_gl');
+      setIsCashierWorkspaceActive(false);
+      setActiveNav('pure_distribution');
+    };
     window.addEventListener('jacs_business_unit_changed', syncUnit);
     window.addEventListener(B2B_DIVISION_UPDATED_EVENT, syncDivision);
+    window.addEventListener('jacs_open_b2b_rerun_gl', handleOpenB2bRerunGl);
     window.addEventListener('storage', syncUnit);
     return () => {
       window.removeEventListener('jacs_business_unit_changed', syncUnit);
       window.removeEventListener(B2B_DIVISION_UPDATED_EVENT, syncDivision);
+      window.removeEventListener('jacs_open_b2b_rerun_gl', handleOpenB2bRerunGl);
       window.removeEventListener('storage', syncUnit);
     };
-  }, []);
+  }, [setActiveNav, setIsCashierWorkspaceActive]);
 
   useEffect(() => {
     try {
@@ -671,15 +685,16 @@ const MainLayout: React.FC = () => {
         {(() => {
           const isEn = language === 'en';
           const rawStoreName = String(
-            businessProfile?.name || businessProfile?.businessName || 'PT Mitra Niaga Utama'
+            businessProfile?.name || businessProfile?.businessName || ''
           ).trim();
           const storeName =
             !rawStoreName ||
             /grosir\s*&\s*distributor\s*demo/i.test(rawStoreName) ||
             /^jacs\s+.*\s+demo$/i.test(rawStoreName) ||
             /^jacs\s+enterprise$/i.test(rawStoreName) ||
-            /indonesia\s+midi/i.test(rawStoreName)
-              ? 'PT Mitra Niaga Utama'
+            /indonesia\s+midi/i.test(rawStoreName) ||
+            /mitra\s+niaga\s+utama/i.test(rawStoreName)
+              ? 'Unit Bisnis Belum Dikonfigurasi'
               : rawStoreName;
           const stationNumber = String(activeDeviceStationCode || 'POS-01').replace(/^POS-/i, '').padStart(2, '0');
           const subIdentityLabel =
@@ -1728,7 +1743,7 @@ const MainLayout: React.FC = () => {
                   Layar Terminal Kasir POS Terkunci Otomatis
                 </h3>
                 <p className="text-[11px] text-gray-400">
-                  {String(businessProfile?.name || 'PT Mitra Niaga Utama').replace(/INDONESIA\s+MIDI/gi, 'PT Mitra Niaga Utama')} • Modul KASIR POS
+                  {String(businessProfile?.name || 'Unit Bisnis Aktif').replace(/INDONESIA\s+MIDI|PT\s+Mitra\s+Niaga\s+Utama/gi, 'Unit Bisnis Aktif')} • Modul KASIR POS
                 </p>
               </div>
             </div>
@@ -1776,7 +1791,7 @@ const MainLayout: React.FC = () => {
                     setIdleUnlockPin(e.target.value);
                     setIdleUnlockError(null);
                   }}
-                  placeholder="•••• (Default: 1234 / 123456)"
+                  placeholder="•••••• (PIN Divisi / Manajemen)"
                   className="w-full px-4 py-3 rounded-xl border border-gray-700 bg-[#090d13] text-amber-300 font-mono font-bold text-center text-lg tracking-[0.35em] focus:outline-none focus:border-amber-400"
                 />
               </div>
@@ -2067,13 +2082,25 @@ const MainLayout: React.FC = () => {
             Powered by <strong className={isLight ? 'text-slate-700' : 'text-slate-200'}>Jacs Enterprise</strong>
           </span>
         </div>
-        <span className="opacity-40 hidden sm:inline">•</span>
-        <span className="truncate">
-          Entitas Aktif:{' '}
-          <strong className={isLight ? 'text-slate-700' : 'text-slate-300'}>
-            {String(businessProfile?.name || 'PT Mitra Niaga Utama').replace(/INDONESIA\s+MIDI/gi, 'PT Mitra Niaga Utama')}
-          </strong>
-        </span>
+        {(() => {
+          const footerEntity = String(businessProfile?.name || '').trim();
+          const isValidFooterEntity =
+            footerEntity &&
+            !/indonesia\s+midi/i.test(footerEntity) &&
+            !/mitra\s+niaga\s+utama/i.test(footerEntity);
+          if (!isValidFooterEntity) return null;
+          return (
+            <>
+              <span className="opacity-40 hidden sm:inline">•</span>
+              <span className="truncate">
+                Entitas Aktif:{' '}
+                <strong className={isLight ? 'text-slate-700' : 'text-slate-300'}>
+                  {footerEntity}
+                </strong>
+              </span>
+            </>
+          );
+        })()}
       </footer>
     </div>
   );

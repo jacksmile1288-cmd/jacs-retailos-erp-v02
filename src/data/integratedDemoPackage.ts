@@ -457,7 +457,7 @@ export const generateIntegratedDemoForBusiness = (
 ): IntegratedDemoPackageResult => {
   const now = params.now ? new Date(params.now.getTime()) : new Date();
   const bKey = String(businessType || params.activeSector || 'RETAIL').toUpperCase();
-  const activeBiz = params.businessName || 'PT Mitra Niaga Utama';
+  const activeBiz = params.businessName || 'Unit Bisnis Aktif';
 
   const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const yesterdayDate = addDays(todayDate, -1);
@@ -489,7 +489,7 @@ export const generateIntegratedDemoForBusiness = (
       total_spending_current_period: 28500000,
       status: 'Active',
       has_store: true,
-      store_name: 'Toko Sumber Rejeki Grosir',
+      store_name: 'Toko Grosir Harmoni',
       store_address: 'Jl. Ahmad Yani No. 45, Surabaya',
       allowed_tiers: ['RETAIL', 'MEMBER', 'WHOLESALE'],
     },

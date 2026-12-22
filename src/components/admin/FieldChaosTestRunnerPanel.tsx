@@ -25,8 +25,12 @@ import {
   runFieldChaosTestSuite,
 } from '../../utils/fieldChaosEngine';
 
+import { DomainPresentationInfo } from '../../utils/businessDomainConfig';
+
 interface FieldChaosTestRunnerPanelProps {
   isLight: boolean;
+  domainPresentation?: DomainPresentationInfo;
+  businessName?: string;
   onNotify?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
@@ -43,6 +47,8 @@ const formatAssertionValue = (val: number | boolean | string): string => {
 
 export const FieldChaosTestRunnerPanel: React.FC<FieldChaosTestRunnerPanelProps> = ({
   isLight,
+  domainPresentation,
+  businessName,
   onNotify,
 }) => {
   const [jsonText, setJsonText] = useState<string>(() =>
@@ -146,6 +152,24 @@ export const FieldChaosTestRunnerPanel: React.FC<FieldChaosTestRunnerPanelProps>
               <FileJson className="w-3.5 h-3.5" />
               AUTOMATED JSON CHAOS &amp; LOGIC TEST RUNNER
             </span>
+            {businessName && (
+              <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${
+                isLight ? 'bg-cyan-50 text-cyan-800 border-cyan-300' : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+              }`}>
+                {businessName}
+              </span>
+            )}
+            {domainPresentation && (
+              <span
+                title={`Mekanisme teknis: ${domainPresentation.technicalMechanism}`}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${
+                  isLight ? domainPresentation.badgeClassName : domainPresentation.darkBadgeClassName
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${domainPresentation.dotClassName}`} />
+                <span>{domainPresentation.badgeLabel}</span>
+              </span>
+            )}
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/35">
               <ShieldCheck className="w-3.5 h-3.5" />
               ISOLATED IN-MEMORY SANDBOX • ZERO IMPACT PRODUKSI &amp; DEMO

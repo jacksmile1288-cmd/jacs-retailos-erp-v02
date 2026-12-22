@@ -113,7 +113,7 @@ export const OfficialPoPrintModal: React.FC<OfficialPoPrintModalProps> = ({
                   )}
                   <div>
                     <h1 className="text-lg font-black tracking-tight text-slate-900 uppercase">
-                      {businessProfile?.name || 'PT Mitra Niaga Utama'}
+                      {businessProfile?.name || 'Entitas Bisnis Aktif'}
                     </h1>
                     {hasValidProfileValue(businessProfile?.headerNote) && (
                       <p className="text-[11px] text-slate-600 font-medium">
@@ -189,7 +189,7 @@ export const OfficialPoPrintModal: React.FC<OfficialPoPrintModalProps> = ({
                 </div>
                 <div>
                   <span className="font-bold text-slate-800">Tujuan Gudang:</span>{' '}
-                  <span className="text-slate-700">Gudang Utama {businessProfile?.name || 'PT Mitra Niaga Utama'}</span>
+                  <span className="text-slate-700">Gudang Utama {businessProfile?.name || 'Entitas Bisnis Aktif'}</span>
                 </div>
                 <div className="text-[10px] text-slate-500">
                   {businessProfile?.address || 'Alamat Gudang Entitas Aktif'}
@@ -363,7 +363,7 @@ export const OfficialPoPrintModal: React.FC<OfficialPoPrintModalProps> = ({
 
             {/* Footer Watermark */}
             <div className="text-center text-[9px] text-slate-400 mt-6 pt-2 border-t border-slate-100">
-              Dokumen Purchase Order Resmi {businessProfile?.name || 'PT Mitra Niaga Utama'} • Dicetak pada: {new Date().toLocaleString('id-ID')}
+              Dokumen Purchase Order Resmi {businessProfile?.name || 'Entitas Bisnis Aktif'} • Dicetak pada: {new Date().toLocaleString('id-ID')}
             </div>
           </div>
         </div>

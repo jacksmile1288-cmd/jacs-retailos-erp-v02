@@ -492,7 +492,7 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
   const storeName = (
     businessProfile?.name ||
     businessProfile?.businessName ||
-    'PT Mitra Niaga Utama'
+    'Unit Bisnis Aktif'
   ).trim();
 
   const filteredDivisions = useMemo(() => {

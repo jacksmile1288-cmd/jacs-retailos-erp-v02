@@ -39,11 +39,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   } = useApp();
 
   const rawSidebarStore = String(
-    businessProfile?.name || businessProfile?.businessName || 'PT Mitra Niaga Utama'
+    businessProfile?.name || businessProfile?.businessName || ''
   ).trim();
   const activeSidebarStoreName =
-    !rawSidebarStore || /indonesia\s+midi/i.test(rawSidebarStore)
-      ? 'PT Mitra Niaga Utama'
+    !rawSidebarStore ||
+    /indonesia\s+midi/i.test(rawSidebarStore) ||
+    /mitra\s+niaga\s+utama/i.test(rawSidebarStore)
+      ? 'Unit Bisnis Aktif'
       : rawSidebarStore;
 
   const role = contextualProfile?.exactRole || 'staff';

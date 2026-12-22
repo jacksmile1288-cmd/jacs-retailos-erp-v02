@@ -394,7 +394,7 @@ const HomeModule: React.FC<HomeModuleProps> = ({ onLoginSuccess }) => {
             />
           ) : (
             <div className="w-8 h-8 rounded-lg bg-cyan-600/15 border border-cyan-500/30 text-cyan-600 dark:text-cyan-400 flex items-center justify-center font-mono font-bold text-xs shrink-0">
-              {String(businessProfile?.name || businessProfile?.businessName || 'MN').replace(/INDONESIA\s+MIDI/gi, 'MN').slice(0, 2).toUpperCase()}
+              {String(businessProfile?.name || businessProfile?.businessName || 'JE').replace(/INDONESIA\s+MIDI|PT\s+Mitra\s+Niaga\s+Utama/gi, 'JE').slice(0, 2).toUpperCase()}
             </div>
           )}
           <div className="flex flex-col min-w-0">
@@ -403,7 +403,7 @@ const HomeModule: React.FC<HomeModuleProps> = ({ onLoginSuccess }) => {
                 isLight ? 'text-slate-900' : 'text-white'
               }`}
             >
-              {String(businessProfile?.name || businessProfile?.businessName || 'PT Mitra Niaga Utama').replace(/INDONESIA\s+MIDI/gi, 'PT Mitra Niaga Utama')}
+              {String(businessProfile?.name || businessProfile?.businessName || 'Unit Bisnis Aktif').replace(/INDONESIA\s+MIDI|PT\s+Mitra\s+Niaga\s+Utama/gi, 'Unit Bisnis Aktif')}
             </h1>
             <p className="text-[9px] text-slate-600 dark:text-slate-400">
               {businessProfile?.headerNote || businessProfile?.address || 'Sistem Manajemen Operasional & Distribusi Terpadu'}

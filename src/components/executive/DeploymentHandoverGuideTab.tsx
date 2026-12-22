@@ -41,7 +41,7 @@ export const DeploymentHandoverGuideTab: React.FC<DeploymentHandoverGuideTabProp
   const storeName = (
     businessProfile?.name ||
     businessProfile?.businessName ||
-    'PT Mitra Niaga Utama'
+    'Unit Bisnis Aktif'
   ).trim();
 
   const toggleCheck = (id: number) => {
