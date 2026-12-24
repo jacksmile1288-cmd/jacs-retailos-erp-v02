@@ -121,6 +121,22 @@ function renderDivisionIcon(id: WorkspaceHubCardDef['id']) {
   }
 }
 
+function renderTwoColorEntityName(name: string, isLight: boolean) {
+  const words = name.trim().split(/\s+/);
+  if (words.length <= 1) {
+    return <span className={isLight ? 'text-slate-900 font-black' : 'bg-gradient-to-r from-white via-cyan-300 to-cyan-500 bg-clip-text text-transparent'}>{name}</span>;
+  }
+  const mid = Math.ceil(words.length / 2);
+  const firstPart = words.slice(0, mid).join(' ');
+  const secondPart = words.slice(mid).join(' ');
+  return (
+    <>
+      <span className={isLight ? 'text-slate-900 font-black' : 'text-white'}>{firstPart} </span>
+      <span className="bg-gradient-to-r from-cyan-400 via-cyan-300 to-blue-500 bg-clip-text text-transparent">{secondPart}</span>
+    </>
+  );
+}
+
 export const WorkspaceHub: React.FC<WorkspaceHubProps> = ({
   config,
   entityName,
@@ -128,7 +144,8 @@ export const WorkspaceHub: React.FC<WorkspaceHubProps> = ({
   onSelectCard,
   canAccessPos = true,
 }) => {
-  const { language } = useApp();
+  const { language, businessProfile } = useApp();
+  const entityAddress = businessProfile?.address || (businessProfile as any)?.store_address || 'Jl. Raya Industri Utama No. 88, Kawasan Niaga Terpadu, Jakarta';
   const [isPrivacyMode, setIsPrivacyMode] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem(HUB_PRIVACY_STORAGE_KEY) === 'true';
@@ -156,33 +173,20 @@ export const WorkspaceHub: React.FC<WorkspaceHubProps> = ({
         data-entry-route={config.entryRoute}
         data-layout="six_division_grid_3x2"
         data-pos-enabled={String(config.hasPos && !config.posLocked)}
-        data-privacy-mode={String(isPrivacyMode)}
         data-language={language || 'id'}
         className="max-w-6xl mx-auto w-full min-h-[calc(100vh-140px)] flex flex-col justify-center py-6 sm:py-10 px-2 sm:px-4 space-y-4"
       >
-        {/* Minimal utility row: no Portal 6 Divisi heading, Privacy Mode control only */}
-        <div className="flex items-center justify-end gap-2">
-          <button
-            type="button"
-            id="btn-hub-privacy-mode-toggle"
-            onClick={togglePrivacyMode}
-            className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
-              isPrivacyMode
-                ? isLight
-                  ? 'bg-amber-50 border-amber-300 text-amber-800'
-                  : 'bg-amber-500/15 border-amber-500/35 text-amber-300'
-                : isLight
-                ? 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
-                : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300'
-            }`}
+        {/* Judul Besar 2 Warna & Subjudul Alamat */}
+        <div className="text-center pb-3 space-y-2">
+          <h2
+            style={{ fontSize: 'clamp(2.25rem, 5vw, 4.25rem)' }}
+            className="font-['Plus_Jakarta_Sans'] font-black leading-[0.95] tracking-tight drop-shadow-[0_0_25px_rgba(6,182,212,0.4)]"
           >
-            {isPrivacyMode ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-            <span>
-              {isPrivacyMode
-                ? `${getTranslatedText(language, 'action.privacyMode', undefined, 'Privacy Mode')} • ON`
-                : getTranslatedText(language, 'action.privacyMode', undefined, 'Privacy Mode')}
-            </span>
-          </button>
+            {renderTwoColorEntityName(entityName, isLight)}
+          </h2>
+          <p className={`font-['Plus_Jakarta_Sans'] text-xs sm:text-sm font-medium tracking-wide max-w-2xl mx-auto px-4 ${isLight ? 'text-slate-600' : 'text-slate-300/90'}`}>
+            {entityAddress}
+          </p>
         </div>
 
         {/* 6-Division Precision Compact 3 x 2 Grid with 3D Neon Bevel Borders */}
@@ -254,7 +258,7 @@ export const WorkspaceHub: React.FC<WorkspaceHubProps> = ({
                       {renderDivisionIcon(bar.id)}
                     </div>
                     <div
-                      className={`font-['Plus_Jakarta_Sans'] text-[15px] font-extrabold tracking-tight truncate ${
+                      className={`font-['Plus_Jakarta_Sans'] text-[15px] font-extrabold tracking-tight ${
                         isLight ? 'text-slate-900' : 'text-white'
                       }`}
                     >
@@ -333,39 +337,6 @@ export const WorkspaceHub: React.FC<WorkspaceHubProps> = ({
               </button>
             );
           })}
-        </div>
-
-        {/* Subtle footer utility for Audit Log access without adding a 7th bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] font-mono">
-          <span className={isLight ? 'text-slate-500' : 'text-slate-500'}>
-            {config.presetId} • {config.entryRoute} • hasPos={String(config.hasPos)} • quotaLoket={isPrivacyMode ? '••' : config.quotaLoket}
-          </span>
-          <button
-            type="button"
-            id="hub-card-audit_log"
-            onClick={() =>
-              onSelectCard({
-                id: 'audit_log',
-                title: getTranslatedText(language, 'action.auditLog', undefined, 'Audit Log'),
-                subtitle: getTranslatedText(
-                  language,
-                  'hub_audit_desc',
-                  undefined,
-                  'Riwayat preflight, aktivasi preset & jejak keamanan'
-                ),
-                targetNav: 'audit_log',
-                accent: 'amber',
-              })
-            }
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
-              isLight
-                ? 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
-                : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300'
-            }`}
-          >
-            <FileSearch className="w-3.5 h-3.5 text-amber-500" />
-            <span>{getTranslatedText(language, 'action.auditLog', undefined, 'Audit Log')}</span>
-          </button>
         </div>
       </section>
     );
