@@ -261,35 +261,29 @@ export const getDemoSandboxBusinessType = (): string => {
   }
 };
 
-export const isDemoSandboxActive = (): boolean => {
-  try {
-    if (typeof window !== 'undefined') {
-      if (localStorage.getItem(DEMO_SANDBOX_ACTIVE_FLAG)) {
-        localStorage.removeItem(DEMO_SANDBOX_ACTIVE_FLAG);
-      }
-      if (sessionStorage.getItem(DEMO_SANDBOX_ACTIVE_FLAG)) {
-        sessionStorage.removeItem(DEMO_SANDBOX_ACTIVE_FLAG);
-      }
-    }
-  } catch {}
-  return false;
-};
+let demoSandboxEnabledInMemory = false;
 
-export const isDemoSandboxMode = (): boolean => false;
+export const isDemoSandboxActive = (): boolean => demoSandboxEnabledInMemory;
+
+export const isDemoSandboxMode = (): boolean => demoSandboxEnabledInMemory;
 
 export const activateDemoSandbox = (): void => {
+  demoSandboxEnabledInMemory = true;
   try {
     if (typeof window === 'undefined') return;
     localStorage.removeItem(DEMO_SANDBOX_ACTIVE_FLAG);
-    sessionStorage.removeItem(DEMO_SANDBOX_ACTIVE_FLAG);
+    sessionStorage.setItem(DEMO_SANDBOX_ACTIVE_FLAG, 'true');
   } catch {}
 };
 
 export const deactivateDemoSandbox = (): void => {
+  demoSandboxEnabledInMemory = false;
   try {
     if (typeof window === 'undefined') return;
     localStorage.removeItem(DEMO_SANDBOX_ACTIVE_FLAG);
     sessionStorage.removeItem(DEMO_SANDBOX_ACTIVE_FLAG);
+    localStorage.removeItem(DEMO_SANDBOX_INIT_FLAG);
+    sessionStorage.removeItem(DEMO_SANDBOX_INIT_FLAG);
     localStorage.removeItem('jacs_demo_sandbox_business_type');
     localStorage.removeItem('jacs_active_business_type');
     localStorage.removeItem('jacs_active_demo_business_type');

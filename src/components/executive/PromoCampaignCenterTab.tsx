@@ -65,7 +65,6 @@ export const PromoCampaignCenterTab: React.FC<PromoCampaignCenterTabProps> = ({ 
   const domainProducts = useMemo(() => {
     if (isBuildingBulk) {
       const map = new Map<string, any>();
-      BUILDING_HARDWARE_PRODUCTS.forEach((p) => map.set(p.id, p));
       (products || []).forEach((p: any) => {
         const idStr = String(p?.id || '');
         const catLower = String(p?.category || '').toLowerCase();
@@ -85,17 +84,7 @@ export const PromoCampaignCenterTab: React.FC<PromoCampaignCenterTabProps> = ({ 
 
     if (isFnbCulinary) {
       const map = new Map<string, any>();
-      // Muat katalog standar 18 Menu F&B lengkap dengan foto, harga jual, dan HPP
-      FNB_PRODUCTS.forEach((p: any) => {
-        map.set(p.id, {
-          ...p,
-          image: p.image || p.imageUrl,
-          imageUrl: p.imageUrl || p.image,
-          sell_price: Number(p.sell_price ?? p.price_retail ?? p.price ?? 0),
-          cost_price: Number(p.cost_price ?? p.costPrice ?? p.cost ?? 0),
-        });
-      });
-      // Gabungkan menu F&B kustom dari state products, sembunyikan bahan baku (RM-FNB/ING) & produk minimarket/elektronik
+      // Murni dari state products riil tanpa seed diam-diam
       (products || []).forEach((p: any) => {
         const idUpper = String(p?.id || '').toUpperCase();
         const itemTypeUpper = String(p?.item_type || '').toUpperCase();
@@ -132,7 +121,6 @@ export const PromoCampaignCenterTab: React.FC<PromoCampaignCenterTabProps> = ({ 
     const isFashionActive = effectiveDomainConfig.primaryBusinessModel === 'FASHION_BUTIK';
     if (isFashionActive) {
       const map = new Map<string, any>();
-      FASHION_APPAREL_PRODUCTS.forEach((p) => map.set(p.id, p));
       (products || []).forEach((p: any) => {
         const idUpper = String(p?.id || '').toUpperCase();
         const catLower = String(p?.category || '').toLowerCase();

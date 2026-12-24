@@ -447,7 +447,6 @@ export const ExecutiveModule: React.FC = () => {
     };
 
     const mergedMap = new Map<string, any>();
-    BUILDING_HARDWARE_PRODUCTS.forEach((p) => mergedMap.set(p.id, p));
     filteredProducts.forEach((p: any) => {
       if (isBuildingProduct(p)) {
         mergedMap.set(p.id, p);
@@ -1092,14 +1091,12 @@ export const ExecutiveModule: React.FC = () => {
     const dineInPct = totalFnbTx > 0 ? Math.round((dineInCount / totalFnbTx) * 100) : 0;
     const takeawayPct = totalFnbTx > 0 ? 100 - dineInPct : 0;
 
-    // Bahan baku dapur kritis (RM-FNB-*)
+    // Bahan baku dapur kritis (RM-FNB-*) — murni dari state riil tanpa seed diam-diam
     const rawMap = new Map<string, any>();
-    RAW_INGREDIENTS_AS_PRODUCTS.forEach((rm) => rawMap.set(rm.id, rm));
     filteredProducts.forEach((p: any) => {
       const idUp = String(p.id || '').toUpperCase();
       if (idUp.startsWith('RM-FNB-') || idUp.startsWith('ING-') || p.itemType === 'RAW_MATERIAL') {
-        const base = rawMap.get(p.id);
-        rawMap.set(p.id, base ? { ...base, ...p } : p);
+        rawMap.set(p.id, p);
       }
     });
     const allRawMaterials = Array.from(rawMap.values());

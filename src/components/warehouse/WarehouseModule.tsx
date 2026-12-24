@@ -143,7 +143,6 @@ export const WarehouseModule: React.FC = () => {
 
   const buildingBulkMaterials = useMemo(() => {
     const map = new Map<string, any>();
-    BUILDING_HARDWARE_PRODUCTS.forEach((p) => map.set(p.id, p));
     (products || []).forEach((p) => {
       if (p.businessModel === 'building' || (p.id || '').startsWith('MAT-') || Boolean(p.materialNature)) {
         map.set(p.id, p);

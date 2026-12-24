@@ -95,14 +95,9 @@ export const FashionExchangeModal: React.FC<FashionExchangeModalProps> = ({
     [products]
   );
 
-  // Merge state products + FASHION_APPAREL_PRODUCTS baseline catalog with robust sizeUpcharges fallback
+  // Murni dari state products riil (tanpa seed baseline diam-diam)
   const fashionProducts = useMemo(() => {
     const map = new Map<string, Product>();
-    safeBaselineProducts.forEach((p) => {
-      if (!p?.id) return;
-      const baselineUpcharges = p.sizeUpcharges || { S: 0, M: 0, L: 0, XL: 10000, XXL: 15000 };
-      map.set(p.id, { ...p, sizeUpcharges: baselineUpcharges });
-    });
     safeProducts.forEach((p) => {
       if (
         p?.id &&

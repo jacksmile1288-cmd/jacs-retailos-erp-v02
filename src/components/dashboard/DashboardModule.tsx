@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   TrendingUp,
@@ -66,6 +66,20 @@ export const DashboardModule: React.FC<{ onNavigateToGovernance?: () => void }> 
     }
   });
   const [processingClearanceItem, setProcessingClearanceItem] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleCleanSlate = () => {
+      setActiveClearanceMap({});
+      setProcessingClearanceItem(null);
+      try {
+        localStorage.removeItem('jacs_active_clearance_promos');
+      } catch {}
+    };
+    window.addEventListener('jacs_clean_slate_executed', handleCleanSlate);
+    return () => {
+      window.removeEventListener('jacs_clean_slate_executed', handleCleanSlate);
+    };
+  }, []);
 
   const handleCreateClearancePromo = (itemName: string, daysLeft: string) => {
     if (activeClearanceMap[itemName] || processingClearanceItem === itemName) return;

@@ -29,6 +29,10 @@ import {
   resolveRbacRole,
 } from '../../utils/rbacPermissions';
 import { normalizeAppLanguage } from '../../utils/moduleHeaderConfig';
+import {
+  filterRealTeamChatMessages,
+  isUnreadRealTeamChatMessage,
+} from '../../utils/chatMessageFilters';
 
 type SimpleChatTab = 'UMUM' | 'PRIBADI' | 'BANTUAN';
 
@@ -354,7 +358,7 @@ export const InternalTeamChatModule: React.FC<InternalTeamChatModuleProps> = ({
   }, [activeTab, activeDivisionOption]);
 
   const authorizedMessages = useMemo(() => {
-    return internalChatMessages.filter((msg) => {
+    return filterRealTeamChatMessages(internalChatMessages).filter((msg) => {
       if (msg.mode === 'DIVISION' || msg.isPrivateDivision) {
         const divKey = msg.divisionKey || getDivisionKeyFromThreadId(msg.threadId);
         if (divKey && !canAccessPrivateChatDivision(divKey, activeRbacRole, currentUser)) {
@@ -375,14 +379,11 @@ export const InternalTeamChatModule: React.FC<InternalTeamChatModuleProps> = ({
   const unreadByThread = useMemo(() => {
     const map: Record<string, number> = {};
     for (const msg of authorizedMessages) {
-      if (msg.senderId === currentActorKey) continue;
-      const readBy = Array.isArray(msg.readBy) ? msg.readBy : [];
-      if (!readBy.includes(currentActorKey)) {
-        map[msg.threadId] = (map[msg.threadId] || 0) + 1;
-      }
+      if (!isUnreadRealTeamChatMessage(msg, currentActorKey, currentUser?.id)) continue;
+      map[msg.threadId] = (map[msg.threadId] || 0) + 1;
     }
     return map;
-  }, [authorizedMessages, currentActorKey]);
+  }, [authorizedMessages, currentActorKey, currentUser?.id]);
 
   const unreadUmum = unreadByThread[GENERAL_THREAD_ID] || 0;
   const unreadPribadi = useMemo(() => {

@@ -198,18 +198,11 @@ export const BuildingMaterialsMasterModule: React.FC<BuildingMaterialsMasterModu
     });
   }, [products]);
 
-  // Pastikan katalog otomatis memuat data bawaan BUILDING_HARDWARE_PRODUCTS saat daftar material kosong (kecuali setelah Reset Level 2 / Level 4)
+  // Zero-Seed Enforcement: tidak ada auto-seed katalog diam-diam saat daftar material kosong.
   const { isMasterCatalogWiped } = useApp();
-  const hasAutoSeededRef = useRef(false);
-  useEffect(() => {
-    if (!isMasterCatalogWiped && !hasAutoSeededRef.current && buildingMaterials.length === 0) {
-      hasAutoSeededRef.current = true;
-      addProductsBulk(
-        BUILDING_HARDWARE_PRODUCTS,
-        `Katalog bawaan Depo Bangunan (${BUILDING_HARDWARE_PRODUCTS.length} SKU) dimuat otomatis`
-      );
-    }
-  }, [buildingMaterials.length, addProductsBulk, isMasterCatalogWiped]);
+  const hasAutoSeededRef = useRef(true);
+  void isMasterCatalogWiped;
+  void hasAutoSeededRef;
 
   const handleLoadDefaultCatalog = () => {
     const existingIds = new Set(products.map((p) => p.id));

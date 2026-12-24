@@ -10,6 +10,7 @@ import { BarcodeLabelStudioModal } from './BarcodeLabelStudioModal';
 import { ShelfLabelPrintModal, ShelfLabelTemplateId } from '../inventory/ShelfLabelPrintModal';
 import { PromoPosterStudioModal } from '../executive/PromoPosterStudioModal';
 import { PromoCampaign } from '../../utils/promoEngine';
+import { SyncedDeletePinModal } from '../common/SyncedDeletePinModal';
 import { SmartMigrationPanel, EvaluatedMigrationRow } from './SmartMigrationPanel';
 import { upsertProductToSupabase } from '../../services/supabaseSyncService';
 import { ShieldAlert, CheckCircle2, AlertTriangle, Trash2, Printer, Tag } from 'lucide-react';
@@ -115,6 +116,8 @@ export const MasterDataModule: React.FC = () => {
     addProductsBulk,
     updateProduct,
     deleteProduct,
+    verifyManagementAuthPin,
+    verifySuperAdminAuthorityCode,
     addAuditLog,
     showToast,
     categoriesMaster,
@@ -294,6 +297,7 @@ export const MasterDataModule: React.FC = () => {
   const [fashionFilter, setFashionFilter] = useState<'ALL' | 'CLEARANCE' | 'BUNDLE' | 'LOW_STOCK'>('ALL');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<Product>>({});
+  const [pendingDeleteProduct, setPendingDeleteProduct] = useState<Product | null>(null);
 
   // Karantina Data State & Handler
   const [quarantineRows, setQuarantineRows] = useState<EvaluatedMigrationRow[]>(() => {
@@ -312,11 +316,19 @@ export const MasterDataModule: React.FC = () => {
         setQuarantineRows(raw ? JSON.parse(raw) : []);
       } catch {}
     };
+    const handleCleanSlate = () => {
+      setQuarantineRows([]);
+      try {
+        localStorage.removeItem('jacs_retailos_quarantine_rows_v1');
+      } catch {}
+    };
     window.addEventListener('storage', handleStorageChange);
     window.addEventListener('jacs_quarantine_updated', handleStorageChange);
+    window.addEventListener('jacs_clean_slate_executed', handleCleanSlate);
     return () => {
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('jacs_quarantine_updated', handleStorageChange);
+      window.removeEventListener('jacs_clean_slate_executed', handleCleanSlate);
     };
   }, []);
 
@@ -556,13 +568,8 @@ export const MasterDataModule: React.FC = () => {
     };
 
     const fromState = products.filter(matchesSpecialty);
-    const seen = new Set(fromState.map((p) => p.id));
+    void fallbackList;
     const merged = [...fromState];
-    if (!isMasterCatalogWiped) {
-      fallbackList.forEach((fp) => {
-        if (!seen.has(fp.id)) merged.push(fp);
-      });
-    }
 
     const q = searchQuery.toLowerCase().trim();
     return merged.filter((p) => {
@@ -1115,7 +1122,7 @@ export const MasterDataModule: React.FC = () => {
                   : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
               }`}
             >
-              {isEn ? 'Category Dictionary' : 'Kamus Kategori'} ({allStandardCategories.length})
+              {isEn ? 'Category Dictionary (Ref.' : 'Kamus Kategori (Ref.'} {allStandardCategories.length})
             </button>
           )}
           {visibleTabs.includes('fnb_catalog') && (
@@ -1643,7 +1650,7 @@ export const MasterDataModule: React.FC = () => {
                                 {deleteProduct && (
                                   <button
                                     type="button"
-                                    onClick={() => deleteProduct(p.id)}
+                                    onClick={() => setPendingDeleteProduct(p)}
                                     className={`px-2 py-1 rounded text-[10px] font-medium cursor-pointer ${
                                       isLight
                                         ? 'bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white'
@@ -3146,10 +3153,7 @@ export const MasterDataModule: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    deleteProduct(sp.id);
-                                    showToast(`"${sp.name}" dihapus dari katalog`, 'warning');
-                                  }}
+                                  onClick={() => setPendingDeleteProduct(sp)}
                                   className={`px-2 py-1 font-medium rounded text-[10px] border cursor-pointer ${
                                     isLight
                                       ? 'bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border-rose-300'
@@ -3668,6 +3672,28 @@ export const MasterDataModule: React.FC = () => {
           showToast={showToast}
         />
       )}
+
+      <SyncedDeletePinModal
+        isOpen={Boolean(pendingDeleteProduct)}
+        title="Hapus Item / SKU (Tersinkronisasi)"
+        targetType="ITEM"
+        targetLabel={
+          pendingDeleteProduct
+            ? `${pendingDeleteProduct.name} (${pendingDeleteProduct.sku || pendingDeleteProduct.id})`
+            : ''
+        }
+        isLight={isLight}
+        onCancel={() => setPendingDeleteProduct(null)}
+        onVerifyPin={async (pin) =>
+          verifyManagementAuthPin(pin) || (await verifySuperAdminAuthorityCode(pin))
+        }
+        onConfirm={() => {
+          if (!pendingDeleteProduct) return;
+          deleteProduct(pendingDeleteProduct.id);
+          showToast(`"${pendingDeleteProduct.name}" dihapus & cache disinkronkan.`, 'warning');
+          setPendingDeleteProduct(null);
+        }}
+      />
     </div>
   );
 };

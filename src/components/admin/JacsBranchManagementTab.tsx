@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { BusinessBranch, BusinessModelId } from '../../types';
+import { SyncedDeletePinModal } from '../common/SyncedDeletePinModal';
 import {
   getEffectiveBusinessDomainConfig,
   resolveDomainPresentation,
@@ -58,7 +59,9 @@ export const JacsBranchManagementTab: React.FC = () => {
     businessProfile,
     activeCashierQuota,
     language,
-    theme 
+    theme,
+    verifyManagementAuthPin,
+    verifySuperAdminAuthorityCode,
   } = useApp();
 
   const activeEntityName = (() => {
@@ -115,6 +118,7 @@ export const JacsBranchManagementTab: React.FC = () => {
   const isLight = theme === 'light';
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBranch, setEditingBranch] = useState<BusinessBranch | null>(null);
+  const [pendingDeleteBranch, setPendingDeleteBranch] = useState<BusinessBranch | null>(null);
   
   const [form, setForm] = useState<Omit<BusinessBranch, 'id'>>({
     branchCode: '',
@@ -427,13 +431,9 @@ export const JacsBranchManagementTab: React.FC = () => {
                       <Edit3 className="w-4 h-4" />
                     </button>
                     <button 
-                      onClick={() => {
-                        if (confirm(`Hapus cabang ${branch.name}?`)) {
-                          deleteBranch(branch.id);
-                          showToast('Cabang berhasil dihapus');
-                        }
-                      }}
+                      onClick={() => setPendingDeleteBranch(branch)}
                       className="p-1.5 rounded-lg hover:bg-rose-500/10 text-gray-400 hover:text-rose-400 transition cursor-pointer"
+                      title="Hapus Cabang (PIN 6 Digit)"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -732,6 +732,33 @@ export const JacsBranchManagementTab: React.FC = () => {
           </div>
         </div>
       )}
+
+      <SyncedDeletePinModal
+        isOpen={Boolean(pendingDeleteBranch)}
+        title="Hapus Cabang (Tersinkronisasi)"
+        targetType="BRANCH"
+        targetLabel={
+          pendingDeleteBranch
+            ? `${pendingDeleteBranch.name} (${pendingDeleteBranch.branchCode || pendingDeleteBranch.id})`
+            : ''
+        }
+        warningText={
+          branches.length <= 1
+            ? 'Ini adalah cabang terakhir. Menghapus cabang akan menyimpan branches: [] secara permanen (BR-001 tidak akan muncul lagi saat reload), membersihkan binding loket/counter/namespace terkait, dan mencatat audit ITEM_DELETED_SYNCED.'
+            : 'Penghapusan cabang ikut membersihkan counter & cache sandbox terkait serta mencatat audit log ITEM_DELETED_SYNCED.'
+        }
+        isLight={isLight}
+        onCancel={() => setPendingDeleteBranch(null)}
+        onVerifyPin={async (pin) =>
+          verifyManagementAuthPin(pin) || (await verifySuperAdminAuthorityCode(pin))
+        }
+        onConfirm={() => {
+          if (!pendingDeleteBranch) return;
+          deleteBranch(pendingDeleteBranch.id);
+          showToast(`Cabang "${pendingDeleteBranch.name}" dihapus & disinkronkan.`);
+          setPendingDeleteBranch(null);
+        }}
+      />
     </div>
   );
 };

@@ -43,6 +43,7 @@ import POSModule from './components/pos/PosModule';
 import { PureDistributionModule } from './components/distribution/PureDistributionModule';
 import { ReceiptModal } from './components/pos/ReceiptModal';
 import { ModuleErrorBoundary } from './components/common/ModuleErrorBoundary';
+import { isUnreadRealTeamChatMessage } from './utils/chatMessageFilters';
 import { SupervisorPinModal } from './components/common/SupervisorPinModal';
 import { OperationalSopGuide, SopTargetRole } from './components/common/OperationalSopGuide';
 import { DivisionSopHandbookTab } from './components/executive/DivisionSopHandbookTab';
@@ -677,6 +678,7 @@ const MainLayout: React.FC = () => {
   const isManagerSession = isManagerAuthority(activeRbacRole);
   const isOwnerReadOnly = isOwnerReadOnlyOperational(activeRbacRole);
   const canSwitchDivisions = canSwitchB2bDivisions(activeRbacRole);
+  const canAccessOpsPortal = isManagerSession || isOwnerGovernanceSession || allowedModules.length > 1;
 
   const isB2bNoPosPreset =
     entryRoute === '/b2b/dashboard' || !workspaceHubConfig.hasPos || workspaceHubConfig.posLocked;
@@ -1707,7 +1709,7 @@ const MainLayout: React.FC = () => {
             aria-hidden="true"
           />
 
-          {!isWorkspaceHubOpen && (
+          {!isWorkspaceHubOpen && canAccessOpsPortal && (
             <button
               type="button"
               id="btn-app-topbar-workspace-hub"
@@ -2563,8 +2565,7 @@ const MainLayout: React.FC = () => {
       {canAccessInternalTeamChat(activeRbacRole) && (() => {
         const readerKey = currentUser?.id ? `user:${currentUser.id}` : `role:${activeRbacRole}`;
         const unreadAuthorizedCount = (internalChatMessages || []).filter((m) => {
-          if (m.senderId === readerKey) return false;
-          if (Array.isArray(m.readBy) && m.readBy.includes(readerKey)) return false;
+          if (!isUnreadRealTeamChatMessage(m, readerKey, currentUser?.id)) return false;
           if (m.mode === 'DIVISION' || m.isPrivateDivision) {
             const divKey = m.divisionKey || getDivisionKeyFromThreadId(m.threadId);
             if (divKey && !canAccessPrivateChatDivision(divKey, activeRbacRole, currentUser)) {

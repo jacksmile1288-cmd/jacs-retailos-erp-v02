@@ -1765,15 +1765,13 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
   ]);
 
   const fashionCatalogSource = useMemo(() => {
-    const fromActive = activeProducts.filter(
+    return activeProducts.filter(
       (p) =>
         p.businessModel === 'fashion' ||
         String(p.id || '').toUpperCase().startsWith('FASH-') ||
         Boolean(p.variantMatrix && p.variantMatrix.length > 0)
     );
-    if (fromActive.length > 0) return fromActive;
-    return isMasterCatalogWiped ? [] : FASHION_APPAREL_PRODUCTS;
-  }, [activeProducts, isMasterCatalogWiped]);
+  }, [activeProducts]);
 
   const fittingRoomHeldCount = useMemo(
     () => heldOrders.filter((o) => o.isFittingRoomHold).length,
@@ -1781,16 +1779,12 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
   );
 
   const salonServiceCatalogSource = useMemo(() => {
-    const fromState = products.filter((p) => isBarbershopSalonProduct(p) && isServiceProductActive(p));
-    if (fromState.length > 0) return fromState;
-    return isMasterCatalogWiped ? [] : BARBERSHOP_SERVICE_SEEDS;
-  }, [products, isMasterCatalogWiped]);
+    return products.filter((p) => isBarbershopSalonProduct(p) && isServiceProductActive(p));
+  }, [products]);
 
   const laundryCatalogSource = useMemo(() => {
-    const fromState = products.filter((p) => isLaundryCatalogProduct(p) && isServiceProductActive(p));
-    if (fromState.length > 0) return fromState;
-    return isMasterCatalogWiped ? [] : LAUNDRY_SERVICE_SEEDS;
-  }, [products, isMasterCatalogWiped]);
+    return products.filter((p) => isLaundryCatalogProduct(p) && isServiceProductActive(p));
+  }, [products]);
 
   // Satu sumber pencarian [F3]: menyatukan Master Data (products), katalog/paket terminal aktif,
   // serta item/varian yang sudah ada tanpa membuat set data dummy baru.
@@ -3734,15 +3728,9 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
     );
 
     const mergedMap = new Map<string, Product>();
-    // Prioritaskan katalog aktif F&B (termasuk paket demo FNB) agar tampil di urutan teratas
+    // Murni dari katalog aktif F&B riil tanpa seed diam-diam
     fnbFromActive.forEach((item) => {
       mergedMap.set(item.id, item);
-    });
-    FNB_MENU_ITEMS.forEach((item) => {
-      if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
-    });
-    FNB_RESTAURANT_PRODUCTS.forEach((item) => {
-      if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
     });
 
     const fullFnbCatalog = Array.from(mergedMap.values());
@@ -4868,10 +4856,7 @@ export const PosModule: React.FC<{ returnToRegisterSignal?: number }> = ({
 
                  const skuCount =
                     item.modelType === 'fnb'
-                      ? Math.max(
-                          FNB_MENU_ITEMS.length,
-                          filterProductsByTerminal(products, termObj, false).length
-                        )
+                      ? filterProductsByTerminal(products, termObj, false).length
                       : (() => {
                           const seenSku = new Set<string>();
                           const mergedCatalog = [

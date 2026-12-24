@@ -1,4 +1,5 @@
 import { BusinessDomainConfig, CartItem, Product, PromotionProgram } from '../types';
+import { DEMO_SANDBOX_PREFIX, isDemoSandboxMode } from './demoSandbox';
 
 export type PromoSourceType = 'SEASONAL' | 'FEFO_EXP' | 'SUPPLIER_TPR' | 'STORE_BND' | 'STORE_DISC';
 export type PromoMechanic = 'STANDARD' | 'PWP_TEBUS_MURAH' | 'BUY_X_GET_Y' | 'BUNDLE';
@@ -87,6 +88,9 @@ export interface PwpOfferStatus {
 }
 
 export const PROMO_STORAGE_KEY = 'jacs_promo_campaigns';
+
+const getScopedPromoStorageKey = (): string =>
+  isDemoSandboxMode() ? `${DEMO_SANDBOX_PREFIX}promo_campaigns` : PROMO_STORAGE_KEY;
 
 /**
  * Resolusi prioritas anti-tumpuk resmi:
@@ -764,15 +768,14 @@ const ALL_SEED_CAMPAIGNS: PromoCampaign[] = [
 
 export function loadPromoCampaigns(): PromoCampaign[] {
   try {
-    const raw = localStorage.getItem(PROMO_STORAGE_KEY);
+    const key = getScopedPromoStorageKey();
+    const raw = localStorage.getItem(key);
     if (!raw) {
-      localStorage.setItem(PROMO_STORAGE_KEY, JSON.stringify(ALL_SEED_CAMPAIGNS));
-      return ALL_SEED_CAMPAIGNS;
+      return [];
     }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) {
-      localStorage.setItem(PROMO_STORAGE_KEY, JSON.stringify(ALL_SEED_CAMPAIGNS));
-      return ALL_SEED_CAMPAIGNS;
+      return [];
     }
 
     let mutated = false;
@@ -808,38 +811,24 @@ export function loadPromoCampaigns(): PromoCampaign[] {
       };
     });
 
-    // Inject missing retail (promo-5/6), building material, or F&B seed campaigns from older localStorage seed
-    const existingIds = new Set(upgraded.map((u) => u.id));
-    for (const def of ALL_SEED_CAMPAIGNS) {
-      if (
-        (def.id === 'promo-5' ||
-          def.id === 'promo-6' ||
-          def.domainFamily === 'BUILDING_BULK' ||
-          def.domainFamily === 'FNB_CULINARY') &&
-        !existingIds.has(def.id)
-      ) {
-        upgraded.push(def);
-        mutated = true;
-      }
-    }
-
     if (mutated) {
-      localStorage.setItem(PROMO_STORAGE_KEY, JSON.stringify(upgraded));
+      localStorage.setItem(key, JSON.stringify(upgraded));
     }
     return upgraded;
   } catch {
-    return ALL_SEED_CAMPAIGNS;
+    return [];
   }
 }
 
 export function savePromoCampaigns(campaigns: PromoCampaign[]): void {
   try {
+    const key = getScopedPromoStorageKey();
     const normalized = campaigns.map((c) => ({
       ...c,
       mechanic: c.mechanic || 'STANDARD',
       maxQtyPerReceipt: normalizeMaxQtyPerReceipt(c.sourceType, c.maxQtyPerReceipt),
     }));
-    localStorage.setItem(PROMO_STORAGE_KEY, JSON.stringify(normalized));
+    localStorage.setItem(key, JSON.stringify(normalized));
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('jacs_promo_campaigns_updated'));
     }

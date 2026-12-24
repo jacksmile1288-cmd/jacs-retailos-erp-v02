@@ -845,6 +845,7 @@ export interface CloudSyncSnapshot {
   financeEntries: any[];
   journalEntries: any[];
   businessProfile: any;
+  cleanEpoch?: number;
   publicDemoLockEnabled?: boolean;
   customGeminiApiKey?: string;
   customAiProvider?: 'gemini' | 'openai' | 'anthropic' | 'deepseek' | 'groq' | 'openrouter';

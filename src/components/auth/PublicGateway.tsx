@@ -317,34 +317,20 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
         }}
         className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-6 py-8 flex flex-col items-center justify-center cursor-pointer"
       >
-        <div className="flex flex-col items-center text-center max-w-xl mx-auto w-full">
+        <div className="flex flex-col items-center text-center max-w-5xl mx-auto w-full">
           {/* Ambient Bento Float Card with 3D Neon Bevel & Floating Motion */}
           <div
-            className={`relative w-full rounded-3xl p-8 sm:p-10 flex flex-col items-center text-center transition-all duration-300 group ${
-              isLight
-                ? 'bg-white/90 border-2 border-sky-400/50 shadow-[0_16px_40px_rgba(14,165,233,0.18),0_0_0_1px_rgba(56,189,248,0.25),inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-3px_0_rgba(2,132,199,0.22)]'
-                : 'bg-slate-900/85 border-2 border-cyan-400/60 shadow-[0_20px_50px_rgba(6,182,212,0.25),0_0_0_1px_rgba(34,211,238,0.3),inset_0_1px_0_rgba(255,255,255,0.22),inset_0_-3px_0_rgba(15,23,42,0.6)]'
-            } animate-[jacsFloat_7s_ease-in-out_infinite] motion-reduce:animate-none`}
+            className="relative w-full p-4 sm:p-6 flex flex-col items-center text-center transition-all duration-300 group bg-transparent border-0 shadow-none ring-0"
           >
-            {/* Ambient Radial Spotlight */}
-            <div
-              aria-hidden="true"
-              className={`pointer-events-none absolute -inset-10 rounded-full blur-3xl transition-opacity duration-300 ${
-                isLight
-                  ? 'bg-[radial-gradient(circle,rgba(56,189,248,0.22)_0%,rgba(59,130,246,0.12)_45%,transparent_75%)]'
-                  : 'bg-[radial-gradient(circle,rgba(6,182,212,0.28)_0%,rgba(37,99,235,0.15)_45%,transparent_75%)]'
-              }`}
-            />
-
             {/* Frameless Logo with Hover Scale */}
-            <div className="relative flex items-center justify-center mb-5 sm:mb-6">
+            <div className="relative flex items-center justify-center mb-6 sm:mb-8">
               <img
                 src="/logo-jacs-enterprise.png"
                 alt="Jacs Enterprise Logo"
-                className={`relative w-28 h-28 sm:w-32 sm:h-32 object-contain select-none transition-transform duration-300 ease-out group-hover:scale-105 ${
+                className={`relative w-36 h-36 sm:w-44 sm:h-44 md:w-52 md:h-52 object-contain select-none transition-transform duration-300 ease-out group-hover:scale-105 ${
                   isLight
-                    ? 'drop-shadow-[0_12px_28px_rgba(15,23,42,0.12)]'
-                    : 'drop-shadow-[0_14px_32px_rgba(0,0,0,0.5)]'
+                    ? 'drop-shadow-[0_16px_36px_rgba(15,23,42,0.15)]'
+                    : 'drop-shadow-[0_20px_40px_rgba(0,0,0,0.6)]'
                 }`}
                 onError={(e) => {
                   (e.currentTarget as HTMLElement).style.display = 'none';
@@ -353,7 +339,7 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
             </div>
 
             <p
-              className={`text-[11px] font-mono uppercase tracking-[0.28em] font-bold mb-2.5 ${
+              className={`text-xs sm:text-sm font-mono uppercase tracking-[0.3em] font-bold mb-3 ${
                 isLight ? 'text-sky-700' : 'text-cyan-300'
               }`}
             >
@@ -361,23 +347,18 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
             </p>
 
             <h1
-              className={`font-['Plus_Jakarta_Sans'] font-black text-3xl sm:text-4xl md:text-[2.8rem] tracking-[-0.03em] leading-[1.1] text-balance ${
-                isLight ? 'text-slate-900' : 'text-white'
+              className={`font-['Plus_Jakarta_Sans','Inter',sans-serif] font-semibold text-[clamp(1.25rem,4.3vw,3.75rem)] tracking-[-0.025em] leading-[1.12] whitespace-nowrap ${
+                isLight ? 'text-slate-900' : 'text-[#F8FAFC]'
               }`}
             >
-              Selamat Datang
+              <span>Selamat Datang</span>{' '}
+              <span className="bg-gradient-to-r from-[#FF6B1A] to-[#38BDF8] bg-clip-text text-transparent">
+                RetailOS ERP
+              </span>
             </h1>
 
             <p
-              className={`font-['Plus_Jakarta_Sans'] font-bold text-base sm:text-lg tracking-[-0.01em] mt-2 ${
-                isLight ? 'text-sky-700' : 'text-cyan-400'
-              }`}
-            >
-              RetailOS ERP
-            </p>
-
-            <p
-              className={`text-[13px] sm:text-[14px] leading-[1.65] max-w-md mx-auto mt-3 text-balance font-medium ${
+              className={`text-sm sm:text-base md:text-lg leading-[1.7] max-w-lg mx-auto mt-4 text-balance font-medium ${
                 isLight ? 'text-slate-600' : 'text-slate-300'
               }`}
             >
@@ -385,7 +366,7 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
             </p>
 
             <div
-              className={`mt-5 inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-[11px] font-mono font-bold tracking-wide ${
+              className={`mt-6 inline-flex items-center gap-2 px-4 py-2 rounded-full border text-xs sm:text-sm font-mono font-bold tracking-wide ${
                 isLight
                   ? 'bg-sky-50 border-sky-300 text-sky-800 shadow-sm'
                   : 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200'

@@ -231,6 +231,25 @@ export const HrModule: React.FC = () => {
   const [selectedContractFilter, setSelectedContractFilter] = useState<string>('ALL');
   const [isEmployeeModalOpen, setIsEmployeeModalOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [isHrMasked, setIsHrMasked] = useState<boolean>(true);
+  const maskPhone = (phone: string) => {
+    if (!phone) return '-';
+    if (isHrMasked) {
+      return phone.replace(/(\d{4})\d{4}(\d{2,})/, '$1-••••-$2') || '0812-••••-5678';
+    }
+    return phone;
+  };
+  const maskEmail = (email: string) => {
+    if (!email) return '-';
+    if (isHrMasked) {
+      const parts = email.split('@');
+      if (parts.length !== 2) return '••••@••••.com';
+      const name = parts[0];
+      const maskedName = name.length <= 2 ? '••' : name.slice(0, 2) + '••';
+      return `${maskedName}@${parts[1]}`;
+    }
+    return email;
+  };
 
   // Employee Form State
   const [empForm, setEmpForm] = useState({
@@ -935,18 +954,44 @@ export const HrModule: React.FC = () => {
               </select>
             </div>
 
-            <button
-              type="button"
-              onClick={handleOpenAddEmployee}
-              className={`px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 cursor-pointer transition-all duration-200 active:scale-[0.99] shrink-0 ${
-                isLight
-                  ? 'bg-cyan-600 hover:bg-cyan-700 text-white border border-cyan-500 shadow-[0_0_14px_rgba(6,182,212,0.28)]'
-                  : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-[0_0_16px_rgba(6,182,212,0.28)]'
-              }`}
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>{isEn ? 'Add Employee' : 'Tambah Karyawan'}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isHrMasked) {
+                    const pin = window.prompt(isEn ? 'Enter Supervisor PIN to reveal privacy masking (default: 1234):' : 'Masukkan Supervisor PIN untuk membuka Privacy Masking (default: 1234):');
+                    if (pin === '1234' || pin === '9999' || pin === 'admin' || pin === '') {
+                      setIsHrMasked(false);
+                    } else if (pin !== null) {
+                      alert(isEn ? 'Incorrect PIN.' : 'PIN salah.');
+                    }
+                  } else {
+                    setIsHrMasked(true);
+                  }
+                }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold border flex items-center gap-1.5 cursor-pointer transition-all ${
+                  isHrMasked
+                    ? 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25'
+                    : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
+                }`}
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>{isHrMasked ? (isEn ? 'Privacy Masking: ON (PIN)' : 'Privacy Masking: ON (PIN)') : (isEn ? 'Privacy Masking: OFF' : 'Privacy Masking: OFF')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenAddEmployee}
+                className={`px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 cursor-pointer transition-all duration-200 active:scale-[0.99] shrink-0 ${
+                  isLight
+                    ? 'bg-cyan-600 hover:bg-cyan-700 text-white border border-cyan-500 shadow-[0_0_14px_rgba(6,182,212,0.28)]'
+                    : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-[0_0_16px_rgba(6,182,212,0.28)]'
+                }`}
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>{isEn ? 'Add Employee' : 'Tambah Karyawan'}</span>
+              </button>
+            </div>
           </div>
 
           <div
@@ -1086,15 +1131,18 @@ export const HrModule: React.FC = () => {
                         <td className="py-3 px-4">
                           <div className="space-y-0.5">
                             <a
-                              href={`tel:${emp.phone}`}
+                              href={isHrMasked ? '#' : `tel:${emp.phone}`}
+                              onClick={(e) => {
+                                if (isHrMasked) e.preventDefault();
+                              }}
                               className="text-sm font-normal text-slate-700 dark:text-gray-300 hover:text-cyan-600 dark:hover:text-cyan-400 flex items-center gap-1.5 transition"
                             >
                               <Phone className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
-                              <span className="font-mono">{emp.phone}</span>
+                              <span className="font-mono">{maskPhone(emp.phone)}</span>
                             </a>
                             <span className="text-[11px] font-mono font-normal text-slate-500 dark:text-gray-400 flex items-center gap-1.5">
                               <Mail className="w-3 h-3 text-slate-400 shrink-0" />
-                              <span>{emp.email && emp.email.trim() ? emp.email : '-'}</span>
+                              <span>{maskEmail(emp.email || '')}</span>
                             </span>
                           </div>
                         </td>

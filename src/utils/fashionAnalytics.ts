@@ -430,9 +430,8 @@ export const calculateFashionExecutiveAnalytics = (
   employees: Employee[] = [],
   period?: string
 ): FashionExecutiveAnalytics => {
-  // 1. Build Fashion product catalog (merge state products + FASHION_APPAREL_PRODUCTS baseline)
+  // 1. Build Fashion product catalog strictly from real state products (Zero-Seed)
   const productMap = new Map<string, Product>();
-  FASHION_APPAREL_PRODUCTS.forEach((p) => productMap.set(p.id, p));
   (products || []).forEach((p) => {
     if (isFashionProduct(p)) {
       productMap.set(p.id, p);

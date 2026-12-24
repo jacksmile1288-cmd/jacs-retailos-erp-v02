@@ -5,6 +5,13 @@ import {
   useApp,
 } from '../../context/AppContext';
 import { useAudit } from '../../audit';
+import { SyncedDeletePinModal } from '../common/SyncedDeletePinModal';
+import {
+  isValidLevel4ResetPhrase,
+  isValidSixDigitPin,
+  LEVEL_4_RESET_PHRASE,
+  sanitizeSixDigitPinInput,
+} from '../../utils/syncedDeleteCleanup';
 import {
   CloverEnvironment,
   dualBackendSync,
@@ -70,7 +77,9 @@ import {
 } from '../../utils/rbacPermissions';
 import { runHardeningUnitTests } from '../../utils/hardeningVerification';
 import { GoLiveSmokeChecklistPanel } from './GoLiveSmokeChecklistPanel';
+import { SandboxWorkflowSchemaViewer } from './SandboxWorkflowSchemaViewer';
 import {
+  FlaskConical,
   ShieldAlert,
   Lock,
   Unlock,
@@ -314,6 +323,9 @@ export const SuperAdminModule: React.FC = () => {
     toggleGlobalMaintenance,
     isProductionMode,
     isDemoSandbox,
+    setDummySandboxEnabled,
+    cleanEpoch,
+    autoPullEnabled,
     toggleProductionMode,
     cleanSlateTransactions,
     resetLedgerToActiveEntity,
@@ -446,6 +458,7 @@ export const SuperAdminModule: React.FC = () => {
   const [resetLevelError, setResetLevelError] = useState<string | null>(null);
   const [showRestoreDemoModal, setShowRestoreDemoModal] = useState(false);
   const [showClearDemoModal, setShowClearDemoModal] = useState(false);
+  const [pendingDeleteTerminal, setPendingDeleteTerminal] = useState<any | null>(null);
   const [showCleanClientInitModal, setShowCleanClientInitModal] = useState(false);
   const [cleanClientConfirmInput, setCleanClientConfirmInput] = useState('');
   const [cleanClientConfirmChecked, setCleanClientConfirmChecked] = useState(false);
@@ -458,6 +471,17 @@ export const SuperAdminModule: React.FC = () => {
   } | null>(null);
 
   const handleConfirmRestoreDemoData = () => {
+    if (!isDemoSandbox) {
+      setDummySandboxEnabled(true);
+      setLastResetResult({
+        level: 'RESTORE_DEMO',
+        title: 'Dummy Sandbox Diaktifkan',
+        message: 'Dummy Sandbox diaktifkan dalam namespace terisolasi (tidak menulis ke data produksi maupun cloud).',
+        timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      });
+      setShowRestoreDemoModal(false);
+      return;
+    }
     const res = restoreDemoSimulationData();
     if (res.success) {
       setLastResetResult({
@@ -514,8 +538,8 @@ export const SuperAdminModule: React.FC = () => {
     if (!selectedResetLevel) return;
 
     const cleanPin = resetLevelPinInput.trim();
-    if (cleanPin.length < 4) {
-      setResetLevelError('PIN Manajemen atau SUPERADMIN_PIN wajib diisi minimal 4 karakter.');
+    if (!isValidSixDigitPin(cleanPin)) {
+      setResetLevelError('PIN Manajemen / SUPERADMIN_PIN wajib tepat 6 digit angka.');
       return;
     }
 
@@ -524,12 +548,12 @@ export const SuperAdminModule: React.FC = () => {
       (await verifySuperAdminAuthorityCode(cleanPin)) ||
       (await verifyServerSuperAdminPin(cleanPin));
     if (!isValidPin) {
-      setResetLevelError('PIN Manajemen / SUPERADMIN_PIN tidak valid! Periksa tab Kredensial & RBAC.');
+      setResetLevelError('PIN 6 digit tidak valid! Periksa tab Kredensial & RBAC.');
       return;
     }
 
-    if (selectedResetLevel === 4 && resetLevelConfirmPhrase.trim() !== 'RESET TOTAL') {
-      setResetLevelError('Ketik frasa konfirmasi "RESET TOTAL" dengan huruf kapital.');
+    if (selectedResetLevel === 4 && !isValidLevel4ResetPhrase(resetLevelConfirmPhrase)) {
+      setResetLevelError(`Ketik frasa konfirmasi "${LEVEL_4_RESET_PHRASE}" dengan huruf kapital.`);
       return;
     }
 
@@ -1636,6 +1660,7 @@ export const SuperAdminModule: React.FC = () => {
     | 'ai-tools'
     | 'test-hub'
     | 'multi-agent-sim'
+    | 'sandbox-workflow'
     | 'diagnostics'
     | 'terminals'
     | 'remote'
@@ -3887,6 +3912,7 @@ export const SuperAdminModule: React.FC = () => {
             { id: 'ai-tools', label: isEn ? 'AI & Smart Tools' : 'AI & Smart Tools', icon: Sparkles, color: '#a855f7' },
             { id: 'test-hub', label: isEn ? 'System Test Hub' : 'Pusat Uji Sistem', icon: Activity, color: '#38bdf8' },
             { id: 'multi-agent-sim', label: isEn ? 'Multi-Agent Simulation' : 'Simulasi Multi-Agen', icon: Cpu, color: '#10b981' },
+            { id: 'sandbox-workflow', label: isEn ? 'Sandbox Workflow & Schema' : 'Sandbox Alur & Skema', icon: FlaskConical, color: '#f59e0b' },
             { id: 'sop', label: isEn ? 'SOP & User Guide' : 'SOP & Petunjuk', icon: BookOpen, color: '#6366f1' },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -7211,24 +7237,11 @@ export const SuperAdminModule: React.FC = () => {
                         </td>
                         <td className="px-3.5 py-3 text-right">
                           <button
-                            onClick={() => {
-                              deleteTerminal(t.id);
-                              recordAudit({
-                                traceId: `TERM-DEL-${t.id}`,
-                                userId: effectiveUser?.id || 'super-admin',
-                                userName: effectiveUser?.name || 'Super Admin',
-                                userRole: effectiveUser?.role || 'Super Admin',
-                                module: 'SUPER_ADMIN',
-                                action: 'CONFIG_CHANGE',
-                                severity: 'CRITICAL',
-                                entityId: t.id,
-                                payloadBefore: t,
-                              });
-                            }}
+                            onClick={() => setPendingDeleteTerminal(t)}
                             className={`p-1.5 rounded-lg cursor-pointer ${
                               isLight ? 'bg-slate-100 hover:bg-rose-100 text-rose-600' : 'bg-gray-800 hover:bg-rose-900/40 text-rose-400'
                             }`}
-                            title="Hapus Terminal"
+                            title="Hapus Terminal (PIN 6 Digit)"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -11112,6 +11125,15 @@ export const SuperAdminModule: React.FC = () => {
         </div>
       )}
 
+      {/* TAB SANDBOX WORKFLOW & SCHEMA VIEWER (DEMO/SANDBOX - NON-LEDGER - AUTO-CLEAN ON RESET) */}
+      {adminTab === 'sandbox-workflow' && (
+        <SandboxWorkflowSchemaViewer
+          isLight={isLight}
+          isEn={isEn}
+          onNotify={showToast}
+        />
+      )}
+
       {/* TAB REMOTE / SYSTEM STATUS */}
       {(adminTab === 'remote' || adminTab === 'system') && (
         <div className="space-y-6">
@@ -13266,33 +13288,44 @@ export const SuperAdminModule: React.FC = () => {
                   : 'bg-[#0d1117]/90 border-rose-500/40 hover:border-rose-400/80'
               }`}>
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-rose-500/20 text-rose-400 border border-rose-500/40">
-                      LEVEL 4 • WIPE 100% AWAL
+                      JALUR 1 • CLEAN TOTAL (L4)
                     </span>
-                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span className="px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold bg-slate-500/15 text-slate-300 border border-slate-500/30">
+                      EPOCH #{cleanEpoch}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold border ${
+                        autoPullEnabled
+                          ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                          : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                      }`}
+                    >
+                      AUTO-PULL: {autoPullEnabled ? 'ON' : 'OFF (TERKUNCI)'}
+                    </span>
                   </div>
                   <div>
                     <h4 className={`text-sm font-black leading-snug ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                      Factory Reset Total (Wipe 100% Awal)
+                      Clean Total (Hapus Semua + Kunci Epoch)
                     </h4>
                     <p className={`text-[11px] mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
-                      Kembalikan sistem ke kondisi kosong (blank state) siap onboarding klien baru dari nol.
+                      Hapus seluruh data aktif &amp; counter, naikkan <code className="font-mono">cleanEpoch</code>, kunci <code className="font-mono">autoPull=false</code>, dan abaikan data cloud/cache epoch lama.
                     </p>
                   </div>
 
                   <div className={`rounded-xl p-2.5 text-[11px] space-y-1.5 border ${
                     isLight ? 'bg-white border-rose-200' : 'bg-[#161b22] border-gray-800'
                   }`}>
-                    <div className="font-bold text-rose-400">Dihapus Total (100% Wipe):</div>
+                    <div className="font-bold text-rose-400">Dihapus &amp; Dikunci:</div>
                     <ul className={`list-disc list-inside space-y-0.5 text-[10px] ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
-                      <li>Seluruh Transaksi POS, Shift, PO, Piutang/Hutang & Jurnal</li>
-                      <li>Seluruh Master Produk, Layanan, Supplier, Pelanggan & Staf (0 item)</li>
-                      <li>Profil Entitas Bisnis, Logo & Ikatan Loket POS</li>
+                      <li>Semua store aktif, cabang, loket, counter &amp; namespace</li>
+                      <li><code className="font-mono">cleanEpoch</code> naik → payload cloud/cache lama ditolak</li>
+                      <li><code className="font-mono">autoPull</code> terkunci <code className="font-mono">false</code> pasca-reset</li>
                     </ul>
                     <div className="font-bold text-amber-400 pt-1">Keamanan Ganda:</div>
                     <p className={`text-[10px] ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
-                      Wajib PIN Manajemen 6 Digit + Ketik frasa <span className="font-black text-rose-400">RESET TOTAL</span>.
+                      Wajib PIN 6 Digit + Ketik frasa <span className="font-black text-rose-400">RESET TOTAL</span>.
                     </p>
                   </div>
                 </div>
@@ -13303,17 +13336,17 @@ export const SuperAdminModule: React.FC = () => {
                   className="mt-4 w-full py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs flex items-center justify-center gap-2 transition shadow-sm"
                 >
                   <AlertTriangle className="w-3.5 h-3.5" />
-                  Factory Reset Total (Level 4)
+                  Clean Total (Level 4 · PIN 6 Digit)
                 </button>
               </div>
             </div>
 
-            {/* Panel Kontrol Paket Demo Terintegrasi End-to-End (6 Pilar ERP) */}
+            {/* Jalur 2: Dummy Sandbox (ON/OFF Terisolasi, Default OFF) */}
             <div className={`mt-5 p-5 rounded-2xl border space-y-4 ${
-              isIntegratedDemoMode
+              isDemoSandbox
                 ? isLight
-                  ? 'bg-indigo-50/70 border-indigo-300 text-slate-800'
-                  : 'bg-[#0d1117]/95 border-indigo-500/45 text-gray-200'
+                  ? 'bg-amber-50/70 border-amber-300 text-slate-800'
+                  : 'bg-[#0d1117]/95 border-amber-500/45 text-gray-200'
                 : isLight
                   ? 'bg-slate-50/90 border-slate-200 text-slate-800'
                   : 'bg-[#0d1117]/90 border-emerald-500/30 text-gray-200'
@@ -13321,52 +13354,46 @@ export const SuperAdminModule: React.FC = () => {
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                 <div className="flex items-start gap-3.5">
                   <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
-                    isIntegratedDemoMode
-                      ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-400'
+                    isDemoSandbox
+                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
                       : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
                   }`}>
                     <Zap className="w-5 h-5" />
                   </div>
                   <div>
                     <div className="text-sm font-black flex flex-wrap items-center gap-2">
-                      <span>Paket Demo Terintegrasi End-to-End (Seluruh 6 Pilar ERP)</span>
+                      <span>Jalur 2 • Dummy Sandbox (Wadah Terpisah)</span>
                       <span
                         className={`px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${
-                          isIntegratedDemoMode
-                            ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40'
+                          isDemoSandbox
+                            ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
                             : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
                         }`}
                       >
-                        {isIntegratedDemoMode ? 'MODE DEMO TERINTEGRASI AKTIF' : 'MODE PRODUKSI BERSIH'}
+                        {isDemoSandbox ? 'DUMMY: ON (TERISOLASI)' : 'DUMMY: OFF (DEFAULT)'}
                       </span>
                     </div>
                     <p className={`text-[11px] mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
-                      Uji alur bisnis lengkap lintas modul dalam 1 klik — mulai dari 18 SKU (termasuk 2 menu rakitan BOM + multi-tier Retail +20% / Member +15% / Grosir +10%), 4 Supplier, 5 Member/VIP, 6 Karyawan + Presensi, 3 PO (2 Received &amp; 1 Pending Executive Approval), 12 Transaksi POS + 2 Shift Kasir, Kartu Stok sinkron, hingga Jurnal Double-Entry Balance (Debet = Kredit). Penghapusan data demo akan mengembalikan angka ke 0 sambil <strong className={isLight ? 'text-slate-900' : 'text-white'}>mempertahankan Profil Usaha, Logo, Loket POS, API Config, dan Kredensial/PIN</strong>.
+                      Default <strong className={isLight ? 'text-slate-900' : 'text-white'}>OFF</strong>. Data uji coba hanya berjalan di wadah terpisah (<code className="font-mono">jacs_demo_sandbox_*</code>) saat saklar dinyalakan, tanpa menyentuh data utama, <code className="font-mono">cleanEpoch</code>, maupun cloud produksi. Mematikan saklar langsung menghapus wadah sandbox dan mengembalikan tampilan data utama.
                     </p>
                   </div>
                 </div>
 
-                {/* 2 Tombol 1-Klik Berdampingan */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+                <div className="flex items-center shrink-0">
                   <button
                     type="button"
-                    onClick={handleConfirmRestoreDemoData}
-                    className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 hover:from-indigo-400 hover:to-cyan-400 text-slate-950 font-black text-xs flex items-center justify-center gap-2 transition shadow-md whitespace-nowrap"
-                  >
-                    <RotateCcw className="w-4 h-4 shrink-0" />
-                    Muat Paket Demo Terintegrasi (Semua Modul)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleOneClickClearDemo}
-                    className={`px-4 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-2 transition border whitespace-nowrap ${
-                      isLight
-                        ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-700'
-                        : 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/40 text-rose-300'
+                    data-testid="toggle-dummy-sandbox"
+                    onClick={() => setDummySandboxEnabled(!isDemoSandbox)}
+                    className={`px-5 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-2 transition border whitespace-nowrap ${
+                      isDemoSandbox
+                        ? 'bg-amber-500 hover:bg-amber-400 border-amber-400 text-slate-950 shadow-md shadow-amber-500/20'
+                        : isLight
+                        ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800'
+                        : 'bg-gray-800 hover:bg-gray-700 border-gray-600 text-gray-100'
                     }`}
                   >
-                    <Trash2 className="w-4 h-4 shrink-0" />
-                    Hapus Data Demo (Reset ke 0 Siap Pakai)
+                    <Zap className="w-4 h-4 shrink-0" />
+                    {isDemoSandbox ? 'Dummy: ON (Matikan)' : 'Dummy: OFF (Aktifkan)'}
                   </button>
                 </div>
               </div>
@@ -13891,18 +13918,19 @@ export const SuperAdminModule: React.FC = () => {
             <div className="space-y-3">
               <div>
                 <label className="block text-[11px] font-black uppercase tracking-wider mb-1.5 text-gray-400">
-                  Masukkan PIN Manajemen atau SUPERADMIN_PIN
+                  Masukkan PIN Otorisasi (6 Digit Angka)
                 </label>
                 <input
                   type="password"
-                  maxLength={32}
+                  inputMode="numeric"
+                  maxLength={6}
                   value={resetLevelPinInput}
                   onChange={(e) => {
-                    setResetLevelPinInput(e.target.value);
+                    setResetLevelPinInput(sanitizeSixDigitPinInput(e.target.value));
                     setResetLevelError(null);
                   }}
-                  placeholder="•••••• (PIN Manajemen / SUPERADMIN_PIN)"
-                  className={`w-full px-4 py-2.5 rounded-xl border font-mono text-center text-base tracking-[0.25em] focus:outline-none ${
+                  placeholder="••••••"
+                  className={`w-full px-4 py-2.5 rounded-xl border font-mono text-center text-base tracking-[0.35em] focus:outline-none ${
                     isLight
                       ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-amber-500'
                       : 'bg-[#0d1117] border-gray-700 text-white focus:border-amber-400'
@@ -13956,8 +13984,8 @@ export const SuperAdminModule: React.FC = () => {
                 type="button"
                 onClick={handleExecuteTieredReset}
                 disabled={
-                  resetLevelPinInput.trim().length < 4 ||
-                  (selectedResetLevel === 4 && resetLevelConfirmPhrase.trim() !== 'RESET TOTAL')
+                  !isValidSixDigitPin(resetLevelPinInput) ||
+                  (selectedResetLevel === 4 && !isValidLevel4ResetPhrase(resetLevelConfirmPhrase))
                 }
                 className={`px-5 py-2.5 rounded-xl text-xs font-black flex items-center gap-2 transition disabled:opacity-40 disabled:cursor-not-allowed ${
                   selectedResetLevel === 4
@@ -13981,6 +14009,41 @@ export const SuperAdminModule: React.FC = () => {
           </div>
         </div>
       )}
+
+      <SyncedDeletePinModal
+        isOpen={Boolean(pendingDeleteTerminal)}
+        title="Hapus Loket / Terminal (Tersinkronisasi)"
+        targetType="TERMINAL"
+        targetLabel={
+          pendingDeleteTerminal
+            ? `${pendingDeleteTerminal.name || pendingDeleteTerminal.id} (${pendingDeleteTerminal.id})`
+            : ''
+        }
+        isLight={isLight}
+        onCancel={() => setPendingDeleteTerminal(null)}
+        onVerifyPin={async (pin) =>
+          verifyManagementAuthPin(pin) ||
+          (await verifySuperAdminAuthorityCode(pin)) ||
+          (await verifyServerSuperAdminPin(pin))
+        }
+        onConfirm={() => {
+          if (!pendingDeleteTerminal) return;
+          deleteTerminal(pendingDeleteTerminal.id);
+          recordAudit({
+            traceId: `TERM-DEL-${pendingDeleteTerminal.id}`,
+            userId: effectiveUser?.id || 'super-admin',
+            userName: effectiveUser?.name || 'Super Admin',
+            userRole: effectiveUser?.role || 'Super Admin',
+            module: 'SUPER_ADMIN',
+            action: 'CONFIG_CHANGE',
+            severity: 'CRITICAL',
+            entityId: pendingDeleteTerminal.id,
+            payloadBefore: pendingDeleteTerminal,
+          });
+          showToast(`Terminal "${pendingDeleteTerminal.name || pendingDeleteTerminal.id}" dihapus & disinkronkan.`);
+          setPendingDeleteTerminal(null);
+        }}
+      />
 
       {/* Reset Buku Besar ke Entitas Aktif Modal (Bersihkan Data Demo Lintas-Sektor) */}
       {showResetLedgerModal && (

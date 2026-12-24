@@ -2182,71 +2182,59 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
     };
 
+    const EMPTY_PURE_B2B_STATE: PureB2bStoreState = {
+      outlets: [],
+      promoSchemes: [],
+      priceMatrix: [],
+      salesOrders: [],
+      batches: [],
+      manifests: [],
+      deliveryOrders: [],
+      distributorBanks: [],
+      invoices: [],
+      payments: [],
+      principalPos: [],
+      supplierPayables: [],
+      creditNotes: [],
+      journals: [],
+      closedPeriods: [],
+    };
+
     try {
+      const isCleanSlateActive =
+        localStorage.getItem('jacs_ledger_reset_active_entity_v1') === 'true' ||
+        localStorage.getItem('jacs_master_catalog_wiped_v1') === 'true';
+      if (isCleanSlateActive) {
+        return EMPTY_PURE_B2B_STATE;
+      }
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PureB2bStoreState>;
-        if (parsed && Array.isArray(parsed.outlets) && parsed.outlets.length > 0) {
-          const rawBanks = Array.isArray(parsed.distributorBanks)
-            ? parsed.distributorBanks
-            : INITIAL_STORE_STATE.distributorBanks;
-          const rawPays = Array.isArray(parsed.payments)
-            ? parsed.payments
-            : INITIAL_STORE_STATE.payments;
+        if (parsed && typeof parsed === 'object') {
+          const rawBanks = Array.isArray(parsed.distributorBanks) ? parsed.distributorBanks : [];
+          const rawPays = Array.isArray(parsed.payments) ? parsed.payments : [];
           const cleaned = sanitizeBanksAndPayments(rawBanks, rawPays, activeHolderName);
           return {
-            outlets: parsed.outlets,
-            promoSchemes: Array.isArray(parsed.promoSchemes) ? parsed.promoSchemes : INITIAL_STORE_STATE.promoSchemes,
-            priceMatrix: Array.isArray(parsed.priceMatrix) ? parsed.priceMatrix : INITIAL_STORE_STATE.priceMatrix,
-            salesOrders: Array.isArray(parsed.salesOrders) ? parsed.salesOrders : INITIAL_STORE_STATE.salesOrders,
-            batches: Array.isArray(parsed.batches) ? parsed.batches : INITIAL_STORE_STATE.batches,
-            manifests: Array.isArray(parsed.manifests) ? parsed.manifests : INITIAL_STORE_STATE.manifests,
-            deliveryOrders: Array.isArray(parsed.deliveryOrders) ? parsed.deliveryOrders : INITIAL_STORE_STATE.deliveryOrders,
+            outlets: Array.isArray(parsed.outlets) ? parsed.outlets : [],
+            promoSchemes: Array.isArray(parsed.promoSchemes) ? parsed.promoSchemes : [],
+            priceMatrix: Array.isArray(parsed.priceMatrix) ? parsed.priceMatrix : [],
+            salesOrders: Array.isArray(parsed.salesOrders) ? parsed.salesOrders : [],
+            batches: Array.isArray(parsed.batches) ? parsed.batches : [],
+            manifests: Array.isArray(parsed.manifests) ? parsed.manifests : [],
+            deliveryOrders: Array.isArray(parsed.deliveryOrders) ? parsed.deliveryOrders : [],
             distributorBanks: cleaned.banks,
-            invoices: Array.isArray(parsed.invoices) ? parsed.invoices : INITIAL_STORE_STATE.invoices,
+            invoices: Array.isArray(parsed.invoices) ? parsed.invoices : [],
             payments: cleaned.pays,
-            principalPos: Array.isArray(parsed.principalPos) ? parsed.principalPos : INITIAL_STORE_STATE.principalPos,
-            supplierPayables: Array.isArray(parsed.supplierPayables)
-              ? parsed.supplierPayables
-              : INITIAL_STORE_STATE.supplierPayables,
-            creditNotes: Array.isArray(parsed.creditNotes)
-              ? parsed.creditNotes
-              : INITIAL_STORE_STATE.creditNotes,
-            journals: Array.isArray(parsed.journals) ? parsed.journals : INITIAL_STORE_STATE.journals,
+            principalPos: Array.isArray(parsed.principalPos) ? parsed.principalPos : [],
+            supplierPayables: Array.isArray(parsed.supplierPayables) ? parsed.supplierPayables : [],
+            creditNotes: Array.isArray(parsed.creditNotes) ? parsed.creditNotes : [],
+            journals: Array.isArray(parsed.journals) ? parsed.journals : [],
             closedPeriods: Array.isArray(parsed.closedPeriods) ? parsed.closedPeriods : [],
           };
         }
       }
     } catch {}
-    const cleanedInit = sanitizeBanksAndPayments(
-      INITIAL_STORE_STATE.distributorBanks,
-      INITIAL_STORE_STATE.payments,
-      activeHolderName
-    );
-    let isCleanSlateActive = false;
-    try {
-      isCleanSlateActive = localStorage.getItem('jacs_ledger_reset_active_entity_v1') === 'true';
-    } catch {}
-    if (isCleanSlateActive) {
-      return {
-        ...INITIAL_STORE_STATE,
-        salesOrders: [],
-        manifests: [],
-        deliveryOrders: [],
-        invoices: [],
-        payments: [],
-        principalPos: [],
-        supplierPayables: [],
-        creditNotes: [],
-        journals: [],
-        distributorBanks: cleanedInit.banks,
-      };
-    }
-    return {
-      ...INITIAL_STORE_STATE,
-      distributorBanks: cleanedInit.banks,
-      payments: cleanedInit.pays,
-    };
+    return EMPTY_PURE_B2B_STATE;
   });
 
   const lastSyncedHolderRef = useRef<string>(activeHolderName);
@@ -2298,18 +2286,23 @@ export const PureB2bProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     const syncQueue = () => setGlQueueItems(loadB2bGlQueue());
     const handleCleanSlateReset = () => {
-      setState((prev) => ({
-        ...prev,
+      setState({
+        outlets: [],
+        promoSchemes: [],
+        priceMatrix: [],
         salesOrders: [],
+        batches: [],
         manifests: [],
         deliveryOrders: [],
+        distributorBanks: [],
         invoices: [],
         payments: [],
         principalPos: [],
         supplierPayables: [],
         creditNotes: [],
         journals: [],
-      }));
+        closedPeriods: [],
+      });
       clearB2bGlQueue();
       setGlQueueItems([]);
     };

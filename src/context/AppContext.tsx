@@ -4,13 +4,23 @@ import { createSignedBackupEnvelope, sanitizeTextValue } from '../utils/security
 import { getTranslatedText } from '../utils/translations';
 import { saveThermalPrintSettings } from '../utils/printSettingsUtils';
 import { saveWhatsAppSettings } from '../utils/whatsappFormatter';
+import { filterRealTeamChatMessages } from '../utils/chatMessageFilters';
 import { redactSensitiveLogText, verifySuperAdminPinWithServer } from '../utils/envConfig';
+import { cleanupRelatedCachesOnDelete } from '../utils/syncedDeleteCleanup';
+import {
+  bumpCleanEpoch,
+  getCleanEpoch,
+  isAutoPullEnabled,
+  persistAutoPullEnabled,
+  shouldIgnorePayloadByEpoch,
+} from '../utils/cleanEpoch';
 import {
   buildScopedIdempotencyKey,
   evaluateActivationPreflight,
   getPresetNamespaceKey,
   isValidEntryRoute,
   loadPresetNamespaceConfig,
+  PRESET_NAMESPACE_STORAGE_PREFIX,
   resolveAutoBootModeFromStorage,
   resolveBootPresetNamespace,
   resolvePresetNamespaceLanguage,
@@ -132,10 +142,11 @@ import {
   resolveActiveTerminalProfile,
   resolveSynchronizedTerminalDisplayName,
   saveTerminalProfilesToStorage,
+  SCOPED_DOC_SEQ_STORAGE_KEY,
   setBoundPosStation,
   syncTerminalProfiles,
 } from '../utils/terminalConfigUtils';
-import { buildSalePromoAccountingBreakdown } from '../utils/promoEngine';
+import { buildSalePromoAccountingBreakdown, PROMO_STORAGE_KEY } from '../utils/promoEngine';
 import {
   assertTerminalServicePermission,
   canConfigureEntityProfile,
@@ -1034,6 +1045,10 @@ export interface AppContextType {
   isMasterCatalogWiped: boolean;
   isIntegratedDemoMode: boolean;
   isDemoSandbox: boolean;
+  setDummySandboxEnabled: (enabled: boolean) => void;
+  cleanEpoch: number;
+  autoPullEnabled: boolean;
+  setAutoPullEnabled: (enabled: boolean) => void;
   businessType: string;
   setBusinessType: (bType: string) => void;
   activeDemoBusinessType: string;
@@ -1987,7 +2002,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const saved = localStorage.getItem(`${STORAGE_PREFIX}branches`);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
+          if (parsed.length === 0) return [];
           return parsed.map((br: BusinessBranch, idx: number) => {
             if ((br.id === 'BR-001' || idx === 0) && isLegacyDemoBranchName(br.name)) {
               return {
@@ -1999,6 +2015,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             return br;
           });
         }
+      }
+      if (
+        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true' ||
+        localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true'
+      ) {
+        return [];
       }
     } catch {}
     return [
@@ -2046,6 +2068,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   isMasterCatalogWipedRef.current = isMasterCatalogWiped;
 
   const [isIntegratedDemoMode, setIsIntegratedDemoMode] = useState<boolean>(() => {
+    if (!isDemoSandboxMode()) {
+      try {
+        localStorage.removeItem(INTEGRATED_DEMO_MODE_KEY);
+      } catch {}
+      return false;
+    }
     try {
       return localStorage.getItem(INTEGRATED_DEMO_MODE_KEY) === 'true';
     } catch {
@@ -2082,6 +2110,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       localStorage.setItem(SKIP_AUTO_SYNC_ON_RESET_KEY, enabled ? 'true' : 'false');
     } catch {}
+  }, []);
+
+  const [cleanEpoch, setCleanEpoch] = useState<number>(() => getCleanEpoch());
+  const [autoPullEnabled, setAutoPullEnabledState] = useState<boolean>(() => isAutoPullEnabled());
+  const autoPullEnabledRef = useRef<boolean>(autoPullEnabled);
+  autoPullEnabledRef.current = autoPullEnabled;
+
+  const setAutoPullEnabled = useCallback((enabled: boolean) => {
+    autoPullEnabledRef.current = enabled;
+    setAutoPullEnabledState(enabled);
+    persistAutoPullEnabled(enabled);
   }, []);
 
   const [operationalPresetConfig, setOperationalPresetConfigState] =
@@ -2378,9 +2417,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setBuildingDeliveryOrders([]);
     setBuildingAuthRequests([]);
 
-    const effectivePrefix = isDemoSandboxMode() ? DEMO_SANDBOX_PREFIX : STORAGE_PREFIX;
+    if (!isDemoSandboxMode()) {
+      activateDemoSandbox();
+      setIsDemoSandboxState(true);
+    }
+
+    const effectivePrefix = DEMO_SANDBOX_PREFIX;
     try {
-      localStorage.setItem(INTEGRATED_DEMO_MODE_KEY, 'true');
+      localStorage.setItem(`${effectivePrefix}integrated_demo_mode_v1`, 'true');
       localStorage.setItem(`${effectivePrefix}products`, JSON.stringify(normalizedDemoProducts));
       localStorage.setItem(`${effectivePrefix}suppliers`, JSON.stringify(pkg.suppliers));
       localStorage.setItem(`${effectivePrefix}customers`, JSON.stringify(pkg.customers));
@@ -2398,23 +2442,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem(`${effectivePrefix}journals`, JSON.stringify(pkg.journalEntries));
     } catch {}
 
-    showToast(`Unit Bisnis Demo aktif: ${demoMeta.unitName} (${normalizedType} • ${pkg.summary.productCount} SKU)`, 'success');
+    showToast(`Dummy Sandbox aktif: ${demoMeta.unitName} (${normalizedType} • ${pkg.summary.productCount} SKU)`, 'success');
   }, [showToast]);
 
   const [products, setProducts] = useState<Product[]>(() => {
-    const hydrateWithServiceSeeds = (baseList: Product[]): Product[] => {
-      const upgradedBase = baseList.map((p, idx) => {
-        const nextP = upgradeLegacyBarbershopSeed(p);
-        return nextP !== p ? normalizeProductPricing(nextP, idx) : p;
-      });
-      const existingIds = new Set(upgradedBase.map((p) => String(p.id || '').toUpperCase()));
-      const missingSeeds = ALL_SERVICE_SECTOR_SEEDS.filter(
-        (seed) => !existingIds.has(String(seed.id).toUpperCase())
-      ).map((seed, idx) => normalizeProductPricing(seed, upgradedBase.length + idx));
-      return missingSeeds.length > 0 ? [...upgradedBase, ...missingSeeds] : upgradedBase;
-    };
     try {
-      const isWiped = localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true';
       const saved = localStorage.getItem(`${STORAGE_PREFIX}products`);
       if (saved) {
         const parsed = JSON.parse(saved);
@@ -2497,142 +2529,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const cashierShiftsRef = useRef<CashierShift[]>(cashierShifts);
   cashierShiftsRef.current = cashierShifts;
 
-  const DEFAULT_INTERNAL_CHAT_SEED = useMemo<InternalChatMessage[]>(() => {
-    const baseTime = new Date(Date.now() - 1000 * 60 * 50).toISOString();
-    const midTime = new Date(Date.now() - 1000 * 60 * 26).toISOString();
-    const recentTime = new Date(Date.now() - 1000 * 60 * 9).toISOString();
-    return [
-      {
-        id: 'chat-seed-umum-1',
-        mode: 'PUBLIC',
-        threadId: '#umum-operasional',
-        senderId: 'owner-01',
-        senderName: 'Owner / SuperAdmin',
-        senderRole: 'OWNER',
-        senderDivision: 'Manajemen Pusat',
-        content:
-          'Selamat datang di Chat Umum Tim JacS RetailOS ERP (Jacs Enterprise). Ruang koordinasi bersama untuk Owner, Supervisor, Gudang, Pembelian/PO, Keuangan, dan Back-Office.',
-        createdAt: baseTime,
-        reactions: { '👍': ['manager-01', 'warehouse-01'], '✅': ['finance-01'] },
-        readBy: ['owner-01', 'manager-01'],
-      },
-      {
-        id: 'chat-seed-div-warehouse-1',
-        mode: 'DIVISION',
-        threadId: 'div:warehouse',
-        divisionKey: 'WAREHOUSE',
-        isPrivateDivision: true,
-        senderId: 'warehouse-01',
-        senderName: 'Admin Gudang',
-        senderRole: 'WAREHOUSE',
-        senderDivision: 'Divisi Gudang & Logistik',
-        content:
-          '[Privat Divisi Gudang] Pengiriman batch barang sore dijadwalkan masuk pukul 14.00 WIB. Mohon cek tanggal kedaluwarsa, fisik kemasan, dan siapkan cetak label rak 60x35mm setelah barang diterima.',
-        createdAt: midTime,
-        reactions: { '👍': ['owner-01'], '✅': ['manager-01'] },
-        readBy: ['warehouse-01'],
-      },
-      {
-        id: 'chat-seed-div-purchasing-1',
-        mode: 'DIVISION',
-        threadId: 'div:purchasing',
-        divisionKey: 'PURCHASING',
-        isPrivateDivision: true,
-        senderId: 'purchasing-01',
-        senderName: 'Staf Purchasing',
-        senderRole: 'WAREHOUSE',
-        senderDivision: 'Divisi Pembelian / PO',
-        content:
-          '[Privat Divisi Pembelian] Daftar restock SKU fast-moving minggu ini sudah dirangkum ke draf PO. Menunggu konfirmasi harga beli terbaru dari supplier utama sebelum penerbitan final.',
-        createdAt: midTime,
-        reactions: { '🔥': ['owner-01'] },
-        readBy: ['purchasing-01'],
-      },
-      {
-        id: 'chat-seed-div-finance-1',
-        mode: 'DIVISION',
-        threadId: 'div:finance',
-        divisionKey: 'FINANCE',
-        isPrivateDivision: true,
-        senderId: 'finance-01',
-        senderName: 'Staf Finance',
-        senderRole: 'MANAGER',
-        senderDivision: 'Divisi Keuangan & Akuntansi',
-        content:
-          '[Privat Divisi Keuangan] Pengingat rekonsiliasi: cocokkan Z-Report tutup shift kasir dengan arus kas masuk, verifikasi jurnal akuntansi, dan pastikan Cloud Sync ke 5 tab Google Sheets & Supabase berstatus SYNCED.',
-        createdAt: recentTime,
-        reactions: { '✅': ['owner-01', 'manager-01'] },
-        readBy: ['finance-01'],
-      },
-      {
-        id: 'chat-seed-div-management-1',
-        mode: 'DIVISION',
-        threadId: 'div:management',
-        divisionKey: 'MANAGEMENT',
-        isPrivateDivision: true,
-        senderId: 'owner-01',
-        senderName: 'Owner / SuperAdmin',
-        senderRole: 'OWNER',
-        senderDivision: 'Divisi Supervisor & Manajemen',
-        content:
-          '[Privat Manajemen] Ruang evaluasi khusus Owner & Supervisor untuk audit void/diskon manual, target margin bulanan, serta pengawasan kebijakan PIN Otorisasi.',
-        createdAt: recentTime,
-        reactions: { '👍': ['manager-01'] },
-        readBy: ['owner-01'],
-      },
-      {
-        id: 'chat-seed-dm-warehouse-1',
-        mode: 'DIRECT',
-        threadId: 'dm:warehouse-01',
-        senderId: 'warehouse-01',
-        senderName: 'Admin Gudang',
-        senderRole: 'WAREHOUSE',
-        senderDivision: 'Divisi Gudang & Logistik',
-        content:
-          'Halo Pak/Bu, label rak 60x35mm untuk batch barang baru sudah siap dicetak. Jika ada penyesuaian harga jual di Master Data, mohon kabari di chat ini.',
-        createdAt: recentTime,
-        reactions: { '👍': ['owner-01'] },
-        readBy: ['warehouse-01'],
-      },
-      {
-        id: 'chat-seed-info-1',
-        mode: 'INFO',
-        threadId: 'info-assistant',
-        senderId: 'jacs-info-bot',
-        senderName: 'Asisten Info Internal JacS',
-        senderRole: 'SYSTEM',
-        senderDivision: 'Pusat Bantuan Jacs Enterprise',
-        isInfoBot: true,
-        content:
-          'Halo Tim Back-Office! Pilih salah satu chip informasi cepat di atas atau ketik pertanyaan tentang:\n• Format kolom Master Data (Barcode/ID/CAT/NOCAT/SATUAN/HARGA/SUPLIER)\n• 5 Tab Google Sheets & Supabase Cloud Sync\n• Aturan PIN Supervisor, Privasi Divisi & RBAC 4 Tingkat\n• SOP Kerja per Divisi & Alur Publish GitHub/Vercel',
-        createdAt: baseTime,
-        reactions: { '👍': ['owner-01'] },
-        readBy: ['owner-01', 'manager-01', 'warehouse-01'],
-      },
-    ];
-  }, []);
-
   const [internalChatMessages, setInternalChatMessages] = useState<InternalChatMessage[]>(() => {
     try {
       const saved = localStorage.getItem(`${STORAGE_PREFIX}internal_team_chat`);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const hasDivisionSeeds = parsed.some((m: InternalChatMessage) => m?.mode === 'DIVISION');
-          if (!hasDivisionSeeds) {
-            const divisionSeeds = DEFAULT_INTERNAL_CHAT_SEED.filter((m) => m.mode === 'DIVISION');
-            return [...parsed, ...divisionSeeds];
-          }
-          return parsed;
-        }
+        if (Array.isArray(parsed)) return filterRealTeamChatMessages(parsed);
       }
-      return DEFAULT_INTERNAL_CHAT_SEED;
-    } catch {
-      return DEFAULT_INTERNAL_CHAT_SEED;
-    }
+    } catch {}
+    return [];
   });
   const internalChatMessagesRef = useRef<InternalChatMessage[]>(internalChatMessages);
   internalChatMessagesRef.current = internalChatMessages;
+
+  useEffect(() => {
+    const handleCleanSlateChat = () => {
+      setInternalChatMessages([]);
+      internalChatMessagesRef.current = [];
+      try {
+        localStorage.setItem(`${STORAGE_PREFIX}internal_team_chat`, '[]');
+      } catch {}
+    };
+    window.addEventListener('jacs_clean_slate_executed', handleCleanSlateChat);
+    return () => {
+      window.removeEventListener('jacs_clean_slate_executed', handleCleanSlateChat);
+    };
+  }, []);
 
   const [activeInternalChatRoom, setActiveInternalChatRoom] =
     useState<ActiveInternalChatRoomInfo | null>(null);
@@ -2740,11 +2662,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, []);
 
-  const [brands, setBrands] = useState<BrandMaster[]>(INITIAL_BRANDS);
-  const [categoriesMaster, setCategoriesMaster] = useState<CategoryMaster[]>(INITIAL_CATEGORIES);
+  const [brands, setBrands] = useState<BrandMaster[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${STORAGE_PREFIX}brands`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const [categoriesMaster, setCategoriesMaster] = useState<CategoryMaster[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${STORAGE_PREFIX}categories_master`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
   const [terminals, setTerminals] = useState<Terminal[]>(() =>
     INITIAL_TERMINALS.slice(0, Math.max(1, Math.min(10, getStoredActiveCashierQuota() || 2)))
   );
+  const terminalsRef = useRef<Terminal[]>(terminals);
+  useEffect(() => {
+    terminalsRef.current = terminals;
+  }, [terminals]);
   useEffect(() => {
     const quota = Math.max(1, Math.min(10, Number(activeCashierQuota) || 2));
     setTerminals((prev) => {
@@ -3156,8 +3100,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem(SYSTEM_ERROR_LOGS_KEY, JSON.stringify(errorLogs.slice(0, 50)));
     } catch {}
   }, [errorLogs]);
-  const [approvals, setApprovals] = useState<ApprovalItem[]>(INITIAL_APPROVALS);
-  const [promotions, setPromotions] = useState<PromotionProgram[]>(INITIAL_PROMOTIONS);
+  const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
+  const [promotions, setPromotions] = useState<PromotionProgram[]>([]);
   const [stockPolicies, setStockPolicies] = useState<StockAlertPolicy[]>([]);
   const [invoicesDue, setInvoicesDue] = useState<InvoiceDue[]>(() => {
     try {
@@ -3166,9 +3110,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
-      if (localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true') return [];
     } catch {}
-    return INITIAL_INVOICES_DUE;
+    return [];
   });
   const [buildingDeliveryOrders, setBuildingDeliveryOrders] = useState<BuildingDeliveryOrder[]>(() => {
     try {
@@ -3177,54 +3120,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
-      if (
-        localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true' ||
-        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true'
-      ) {
-        return [];
-      }
     } catch {}
-    const nowIso = new Date().toISOString();
-    return [
-      {
-        id: 'DO-SEED-001',
-        doNumber: 'DO-2026-8801',
-        date: nowIso,
-        customerName: 'CV Bangun Jaya Konstruksi',
-        destination: 'Proyek Ruko Jl. Boulevard Panakkukang No. 14',
-        deliveryPolicy: 'FRANGKO',
-        fleetType: 'DUMP_TRUCK',
-        fleetVehicleName: 'Dump Truck (±6.5 m³)',
-        estimatedVolumeM3: 6.5,
-        itemsSummary: 'Pasir Pasang Sungai Progo 1 Ret Dump Truck, Batu Pecah Split 2/3 1 Ret',
-        shippingFee: 0,
-        totalOrderValue: 3850000,
-        status: 'DALAM_PENGIRIMAN',
-        driverName: 'Pak Hendra',
-        vehiclePlate: 'DD 8912 KL',
-        notes: 'Frangko area kota bebas ongkir proyek',
-        updatedAt: nowIso,
-      },
-      {
-        id: 'DO-SEED-002',
-        doNumber: 'DO-2026-8802',
-        date: nowIso,
-        customerName: 'Kontraktor Pak Ridwan',
-        destination: 'Cluster Griya Asri Blok C-09',
-        deliveryPolicy: 'FRANGKO',
-        fleetType: 'TRUCK_ENGKEL',
-        fleetVehicleName: 'Truk Engkel (±3.0 m³)',
-        estimatedVolumeM3: 3.0,
-        itemsSummary: 'Semen Tiga Roda 50 Kg x40 Sak, Besi Beton 10mm Full SNI x35 Batang',
-        shippingFee: 150000,
-        totalOrderValue: 5750000,
-        status: 'MENUNGGU_MUAT',
-        driverName: 'Pak Darwis',
-        vehiclePlate: 'DD 8441 AB',
-        notes: 'Antre muat di gudang semen & rak besi',
-        updatedAt: nowIso,
-      },
-    ];
+    return [];
   });
   const [bulkShrinkageLogs, setBulkShrinkageLogs] = useState<BulkShrinkageLog[]>(() => {
     try {
@@ -3233,105 +3130,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
-      if (
-        localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true' ||
-        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true'
-      ) {
-        return [];
-      }
     } catch {}
-    const nowIso = new Date().toISOString();
-    return [
-      {
-        id: 'SHK-SEED-001',
-        date: nowIso,
-        productId: 'MAT-PASIR-01',
-        productName: 'Pasir Cor / Pasang Sungai Curah',
-        sku: 'MAT-PASIR-01',
-        unit: 'm³',
-        systemQty: 48,
-        physicalQty: 46.5,
-        shrinkageQty: 1.5,
-        costValueLoss: 420000,
-        reason: 'Susut penguapan air & tercecer saat pemuatan bak dump truck',
-        recordedBy: 'Kepala Gudang Material',
-        warehouse: 'Yard Material Curah Utama',
-      },
-    ];
+    return [];
   });
   const [fnbToppings, setFnbToppings] = useState<FnbToppingMaster[]>(() => {
     try {
-      const isWiped = localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true';
       const saved = localStorage.getItem(`${STORAGE_PREFIX}fnb_toppings`);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          if (parsed.length === 0 && isWiped) return [];
-          if (parsed.length > 0) {
-            const hydrated: FnbToppingMaster[] = [];
-            parsed.forEach((item: any) => {
-              const existingSku =
-                typeof item?.sku === 'string' && /^TOP-FNB-\d+$/i.test(item.sku.trim())
-                  ? item.sku.trim().toUpperCase()
-                  : typeof item?.id === 'string' && /^TOP-FNB-\d+$/i.test(item.id.trim())
-                  ? item.id.trim().toUpperCase()
-                  : generateNextToppingSku(hydrated);
-              const hasBom = Boolean(item?.rawMaterialId && (Number(item?.rawMaterialQty) || 0) > 0);
-              hydrated.push({
-                ...item,
-                id: item?.id || existingSku,
-                sku: existingSku,
-                hppCost: hasBom ? Math.max(0, Math.round(Number(item?.hppCost) || 0)) : 0,
-              });
+          const hydrated: FnbToppingMaster[] = [];
+          parsed.forEach((item: any) => {
+            const existingSku =
+              typeof item?.sku === 'string' && /^TOP-FNB-\d+$/i.test(item.sku.trim())
+                ? item.sku.trim().toUpperCase()
+                : typeof item?.id === 'string' && /^TOP-FNB-\d+$/i.test(item.id.trim())
+                ? item.id.trim().toUpperCase()
+                : generateNextToppingSku(hydrated);
+            const hasBom = Boolean(item?.rawMaterialId && (Number(item?.rawMaterialQty) || 0) > 0);
+            hydrated.push({
+              ...item,
+              id: item?.id || existingSku,
+              sku: existingSku,
+              hppCost: hasBom ? Math.max(0, Math.round(Number(item?.hppCost) || 0)) : 0,
             });
-            return hydrated;
-          }
+          });
+          return hydrated;
         }
       }
-      if (isWiped) return [];
     } catch {}
-    return DEFAULT_FNB_TOPPING_MASTERS;
+    return [];
   });
   const fnbToppingsRef = useRef<FnbToppingMaster[]>(fnbToppings);
   useEffect(() => {
     fnbToppingsRef.current = fnbToppings;
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}fnb_toppings`, JSON.stringify(fnbToppings));
+      const targetPrefix = isDemoSandboxMode() ? DEMO_SANDBOX_PREFIX : STORAGE_PREFIX;
+      localStorage.setItem(`${targetPrefix}fnb_toppings`, JSON.stringify(fnbToppings));
     } catch {}
   }, [fnbToppings]);
 
   const [serviceStylists, setServiceStylists] = useState<ServiceStylistMaster[]>(() => {
     try {
-      const isWiped = localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true';
       const saved = localStorage.getItem(`${STORAGE_PREFIX}service_stylists`);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          if (parsed.length === 0 && isWiped) return [];
-          if (parsed.length > 0) {
-            return parsed.map((item: any, idx: number) => ({
-              id: item?.id || `STL-${String(idx + 1).padStart(3, '0')}`,
-              name: String(item?.name || 'Stylist').trim(),
-              role: String(item?.role || 'Stylist').trim(),
-              specialty: item?.specialty || '',
-              commissionRate: Math.max(0, Math.min(100, Number(item?.commissionRate) || 0)),
-              retailCommissionRate: Math.max(0, Math.min(100, Number(item?.retailCommissionRate) || 0)),
-              isActive: item?.isActive !== false,
-              phone: item?.phone || '',
-              notes: item?.notes || '',
-            }));
-          }
+          return parsed.map((item: any, idx: number) => ({
+            id: item?.id || `STL-${String(idx + 1).padStart(3, '0')}`,
+            name: String(item?.name || 'Stylist').trim(),
+            role: String(item?.role || 'Stylist').trim(),
+            specialty: item?.specialty || '',
+            commissionRate: Math.max(0, Math.min(100, Number(item?.commissionRate) || 0)),
+            retailCommissionRate: Math.max(0, Math.min(100, Number(item?.retailCommissionRate) || 0)),
+            isActive: item?.isActive !== false,
+            phone: item?.phone || '',
+            notes: item?.notes || '',
+          }));
         }
       }
-      if (isWiped) return [];
     } catch {}
-    return DEFAULT_SERVICE_STYLISTS;
+    return [];
   });
   const serviceStylistsRef = useRef<ServiceStylistMaster[]>(serviceStylists);
   useEffect(() => {
     serviceStylistsRef.current = serviceStylists;
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}service_stylists`, JSON.stringify(serviceStylists));
+      const targetPrefix = isDemoSandboxMode() ? DEMO_SANDBOX_PREFIX : STORAGE_PREFIX;
+      localStorage.setItem(`${targetPrefix}service_stylists`, JSON.stringify(serviceStylists));
     } catch {}
   }, [serviceStylists]);
 
@@ -3342,46 +3208,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
-      if (
-        localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true' ||
-        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true'
-      ) {
-        return [];
-      }
     } catch {}
-    const nowIso = new Date().toISOString();
-    return [
-      {
-        id: 'BAUTH-SEED-001',
-        requestNumber: 'CR-PROJ-2026-01',
-        type: 'PLAFON_KREDIT_KONTRAKTOR',
-        createdAt: nowIso,
-        customerId: 'MBR-001',
-        contractorName: 'CV Bangun Jaya Konstruksi (Ir. Bambang)',
-        projectTitle: 'Proyek Renovasi Gudang Kawasan Industri',
-        requestedBy: 'Kasir Depo & Sales Proyek',
-        currentCreditLimit: 35000000,
-        requestedCreditLimit: 75000000,
-        outstandingBalance: 22400000,
-        reason: 'Penambahan termin order Semen 200 Sak & Besi Beton 12mm untuk pengecoran tahap 2 (Tempo 30 Hari).',
-        status: 'PENDING',
-      },
-      {
-        id: 'BAUTH-SEED-002',
-        requestNumber: 'BRG-FRK-2026-04',
-        type: 'DISKON_BORONGAN_FRANGKO',
-        createdAt: nowIso,
-        contractorName: 'PT Karya Mandiri Infrastruktur',
-        projectTitle: 'Pengecoran Jalan Lingkungan & Drainase',
-        requestedBy: 'Kasir Depo Material',
-        orderSubtotal: 28500000,
-        requestedDiscountPercent: 6,
-        requestedDiscountAmount: 1710000,
-        frangkoFeeWaived: 450000,
-        reason: 'Order borongan 3 Ret Dump Truck Batu Split + 120 Sak Semen (jarak proyek 18 km, ajukan gratis ongkir Frangko).',
-        status: 'PENDING',
-      },
-    ];
+    return [];
   });
 
   const [laundryOrders, setLaundryOrders] = useState<LaundryOrderRecord[]>(() => {
@@ -3391,497 +3219,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
-      if (
-        localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true' ||
-        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true'
-      ) {
-        return [];
-      }
     } catch {}
-    const now = Date.now();
-    return [
-      {
-        id: 'LND-ORD-SEED-01',
-        orderNumber: 'INV-POS01-LND01',
-        tagCode: 'TAG-0101',
-        createdAt: new Date(now - 3600000 * 3).toISOString(),
-        customerName: 'Ibu Ratna Dewi',
-        customerPhone: '081288994411',
-        totalPieces: 18,
-        conditionNotes: 'Pisah baju putih, noda kopi di kemeja kerja',
-        slaLabel: 'Express 6 Jam',
-        slaHours: 6,
-        estimatedDoneAt: new Date(now + 3600000 * 3).toISOString(),
-        itemsSummary: 'Cuci Komplit Express 6 Jam x3.5 kg',
-        items: [
-          {
-            product: LAUNDRY_SERVICE_PRODUCTS[2],
-            quantity: 3.5,
-            subtotal: 52500,
-            selectedUnit: 'kg',
-            grossWeightKg: 3.9,
-            tareWeightKg: 0.4,
-            actualNetWeightKg: 3.5,
-          },
-        ],
-        totalAmount: 52500,
-        paidAmount: 52500,
-        remainingAmount: 0,
-        paymentStatus: 'LUNAS_AWAL',
-        paymentMethod: 'QRIS',
-        productionStatus: 'CUCI',
-        handledBy: 'Kasir Laundry',
-        stationCode: 'POS-01',
-        washerEmployeeId: 'emp-lnd-01',
-        washerEmployeeName: 'Bagus Santoso',
-        updatedAt: new Date(now - 3600000 * 1.5).toISOString(),
-      },
-      {
-        id: 'LND-ORD-SEED-02',
-        orderNumber: 'INV-POS01-LND02',
-        tagCode: 'TAG-0102',
-        createdAt: new Date(now - 3600000 * 18).toISOString(),
-        customerName: 'Pak Hendra Wijaya',
-        customerPhone: '081355667788',
-        totalPieces: 6,
-        conditionNotes: '2 pasang sepatu putih + 2 jas kantor, cek kancing',
-        slaLabel: 'Kilat 24 Jam',
-        slaHours: 24,
-        estimatedDoneAt: new Date(now + 3600000 * 6).toISOString(),
-        itemsSummary: 'Dry Clean Jas / Blazer Formal x2 pcs, Cuci Sepatu Deep Clean x2 pasang',
-        items: [
-          {
-            product: LAUNDRY_SERVICE_PRODUCTS[4],
-            quantity: 2,
-            subtotal: 70000,
-            selectedUnit: 'pcs',
-          },
-          {
-            product: LAUNDRY_SERVICE_PRODUCTS[7],
-            quantity: 2,
-            subtotal: 90000,
-            selectedUnit: 'pasang',
-          },
-        ],
-        totalAmount: 160000,
-        paidAmount: 80000,
-        remainingAmount: 80000,
-        paymentStatus: 'DP',
-        paymentMethod: 'Tunai',
-        productionStatus: 'SETRIKA',
-        handledBy: 'Kasir Laundry',
-        stationCode: 'POS-01',
-        washerEmployeeId: 'emp-lnd-01',
-        washerEmployeeName: 'Bagus Santoso',
-        ironerEmployeeId: 'emp-lnd-02',
-        ironerEmployeeName: 'Nadia Putri',
-        specialistEmployeeId: 'emp-lnd-03',
-        specialistEmployeeName: 'Rama Wijaya',
-        updatedAt: new Date(now - 3600000 * 2).toISOString(),
-      },
-      {
-        id: 'LND-ORD-SEED-03',
-        orderNumber: 'INV-POS01-LND03',
-        tagCode: 'TAG-0103',
-        createdAt: new Date(now - 3600000 * 30).toISOString(),
-        customerName: 'Mbak Sinta Amelia',
-        customerPhone: '085211223344',
-        totalPieces: 24,
-        conditionNotes: 'Karpet ruang tamu 3x2m + 1 bedcover jumbo',
-        slaLabel: 'Reguler 48 Jam',
-        slaHours: 48,
-        estimatedDoneAt: new Date(now + 3600000 * 18).toISOString(),
-        itemsSummary: 'Cuci Karpet Tebal (6 m2) x6 m2, Cuci Bedcover Tebal x1 pcs',
-        items: [
-          {
-            product: LAUNDRY_SERVICE_PRODUCTS[9],
-            quantity: 6,
-            subtotal: 150000,
-            selectedUnit: 'm2',
-            laundryLengthM: 3,
-            laundryWidthM: 2,
-          },
-          {
-            product: LAUNDRY_SERVICE_PRODUCTS[6],
-            quantity: 1,
-            subtotal: 38000,
-            selectedUnit: 'pcs',
-          },
-        ],
-        totalAmount: 188000,
-        paidAmount: 0,
-        remainingAmount: 188000,
-        paymentStatus: 'BAYAR_AMBIL',
-        paymentMethod: 'BAYAR_SAAT_AMBIL',
-        productionStatus: 'SIAP_AMBIL',
-        rackNumber: 'RAK-B2',
-        handledBy: 'Kasir Laundry',
-        stationCode: 'POS-01',
-        washerEmployeeId: 'emp-lnd-01',
-        washerEmployeeName: 'Bagus Santoso',
-        ironerEmployeeId: 'emp-lnd-02',
-        ironerEmployeeName: 'Nadia Putri',
-        specialistEmployeeId: 'emp-lnd-03',
-        specialistEmployeeName: 'Rama Wijaya',
-        updatedAt: new Date(now - 3600000).toISOString(),
-      },
-    ];
+    return [];
   });
 
   useEffect(() => {
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}laundry_orders`, JSON.stringify(laundryOrders));
+      const targetPrefix = isDemoSandboxMode() ? DEMO_SANDBOX_PREFIX : STORAGE_PREFIX;
+      localStorage.setItem(`${targetPrefix}laundry_orders`, JSON.stringify(laundryOrders));
     } catch {}
   }, [laundryOrders]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}building_do`, JSON.stringify(buildingDeliveryOrders));
+      const targetPrefix = isDemoSandboxMode() ? DEMO_SANDBOX_PREFIX : STORAGE_PREFIX;
+      localStorage.setItem(`${targetPrefix}building_do`, JSON.stringify(buildingDeliveryOrders));
     } catch {}
   }, [buildingDeliveryOrders]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}bulk_shrinkage`, JSON.stringify(bulkShrinkageLogs));
+      const targetPrefix = isDemoSandboxMode() ? DEMO_SANDBOX_PREFIX : STORAGE_PREFIX;
+      localStorage.setItem(`${targetPrefix}bulk_shrinkage`, JSON.stringify(bulkShrinkageLogs));
     } catch {}
   }, [bulkShrinkageLogs]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}building_auth`, JSON.stringify(buildingAuthRequests));
+      const targetPrefix = isDemoSandboxMode() ? DEMO_SANDBOX_PREFIX : STORAGE_PREFIX;
+      localStorage.setItem(`${targetPrefix}building_auth`, JSON.stringify(buildingAuthRequests));
     } catch {}
   }, [buildingAuthRequests]);
 
+  // ZERO-SEED ENFORCEMENT: silent domain auto-seeding disabled intentionally.
+  // Real empty/reset states must remain 0 / empty until explicit user input or explicit demo load.
   useEffect(() => {
-    try {
-      if (
-        isMasterCatalogWipedRef.current ||
-        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true' ||
-        isResetOrPullActiveRef.current ||
-        (skipAutoSyncOnResetRef.current && Date.now() < suppressAutoSyncUntilRef.current)
-      ) {
-        return;
-      }
-    } catch {}
-    const domainCfg = getEffectiveBusinessDomainConfig(businessProfile);
-
-    const isLaundryDomain =
-      domainCfg.primaryBusinessModel === 'LAUNDRY' ||
-      Boolean(domainCfg.isHybridMultiUnit && domainCfg.enabledHybridModels?.includes('LAUNDRY')) ||
-      String(businessProfile?.category || '').toLowerCase().includes('laundry');
-
-    if (isLaundryDomain) {
-      setProducts((prev) => {
-        const existingById = new Map(prev.map((p) => [p.id, p]));
-        let changed = false;
-        const normalizedLaundry = LAUNDRY_SERVICE_PRODUCTS.map((p, idx) =>
-          normalizeProductPricing(p, idx)
-        );
-        const additions: Product[] = [];
-        for (const seed of normalizedLaundry) {
-          if (!existingById.has(seed.id)) {
-            additions.push(seed);
-            changed = true;
-          }
-        }
-        return changed ? [...additions, ...prev] : prev;
-      });
-
-      setCategoriesMaster((prev) => {
-        const existingIds = new Set(prev.map((c) => c.id));
-        const additions: CategoryMaster[] = LAUNDRY_SERVICE_CATEGORIES
-          .filter((cat) => !existingIds.has(cat.id))
-          .map((cat) => ({
-            id: cat.id,
-            code: cat.code,
-            name: cat.name,
-            department: cat.department,
-            taxRate: 11,
-            marginTarget: 45,
-            productCount: LAUNDRY_SERVICE_PRODUCTS.filter((p) => p.category === cat.name).length,
-            status: 'Active',
-          }));
-        return additions.length > 0 ? [...additions, ...prev] : prev;
-      });
-    }
-
-    const isFashionDomain =
-      domainCfg.primaryBusinessModel === 'FASHION_BUTIK' ||
-      Boolean(domainCfg.isHybridMultiUnit && domainCfg.enabledHybridModels?.includes('FASHION_BUTIK')) ||
-      Boolean(String(businessProfile?.category || '').toLowerCase().match(/fashion|butik|baju|busana|pakaian/));
-
-    if (isFashionDomain) {
-      const normalizedFashion = FASHION_APPAREL_PRODUCTS.map((p, idx) =>
-        normalizeProductPricing(p, idx)
-      );
-      setProducts((prev) => {
-        const existingById = new Map(prev.map((p) => [p.id, p]));
-        let changed = false;
-        const additions: Product[] = [];
-        for (const seed of normalizedFashion) {
-          if (!existingById.has(seed.id)) {
-            additions.push(seed);
-            changed = true;
-          }
-        }
-        const patched = prev.map((p) => {
-          const seed = normalizedFashion.find((s) => s.id === p.id);
-          if (!seed) return p;
-          if (!p.variantMatrix || p.variantMatrix.length === 0 || (!p.fashionPromo && seed.fashionPromo)) {
-            changed = true;
-            return {
-              ...seed,
-              ...p,
-              variantSize: p.variantSize || seed.variantSize,
-              variantColor: p.variantColor || seed.variantColor,
-              variantMatrix: p.variantMatrix && p.variantMatrix.length > 0 ? p.variantMatrix : seed.variantMatrix,
-              fashionPromo: p.fashionPromo || seed.fashionPromo,
-              stock: p.variantMatrix && p.variantMatrix.length > 0 ? p.stock : seed.stock,
-            };
-          }
-          return p;
-        });
-        return changed ? [...additions, ...patched] : prev;
-      });
-
-      setCategoriesMaster((prev) => {
-        const existingIds = new Set(prev.map((c) => c.id));
-        const additions: CategoryMaster[] = FASHION_CATEGORY_SEEDS
-          .filter((cat) => !existingIds.has(cat.id))
-          .map((cat) => ({
-            id: cat.id,
-            code: cat.code,
-            name: cat.name,
-            department: cat.department,
-            taxRate: 11,
-            marginTarget: 42,
-            productCount: FASHION_APPAREL_PRODUCTS.filter((p) => p.category === cat.name).length,
-            status: 'Active',
-          }));
-        return additions.length > 0 ? [...additions, ...prev] : prev;
-      });
-
-      setInventory((prev) => {
-        const existingIds = new Set(prev.map((inv) => inv.product_id));
-        const todayStr = new Date().toISOString().slice(0, 10);
-        const missingInv: InventoryRecord[] = normalizedFashion
-          .filter((p) => !existingIds.has(p.id))
-          .map((p) => ({
-            product_id: p.id,
-            product_name: p.name,
-            initial_stock: Number(p.stock) || 0,
-            in_qty: 0,
-            out_qty: 0,
-            final_stock: Number(p.stock) || 0,
-            last_update: todayStr,
-            last_updated: todayStr,
-          }));
-        return missingInv.length > 0 ? [...missingInv, ...prev] : prev;
-      });
-    }
-
-    if (domainCfg.mechanismFamily !== 'BUILDING_BULK') return;
-
-    setProducts((prev) => {
-      const existingById = new Map(prev.map((p) => [p.id, p]));
-      let changed = false;
-      const normalizedSeed = BUILDING_HARDWARE_PRODUCTS.map((p, idx) =>
-        normalizeProductPricing(p, idx)
-      );
-      const additions: Product[] = [];
-      for (const seed of normalizedSeed) {
-        if (!existingById.has(seed.id)) {
-          additions.push(seed);
-          changed = true;
-        }
-      }
-      const patchedPrev = prev.map((p) => {
-        const match = normalizedSeed.find((s) => s.id === p.id);
-        if (!match) return p;
-        if (!p.supplier || !p.supplierId || p.minStock === undefined) {
-          changed = true;
-          return {
-            ...match,
-            ...p,
-            supplier: p.supplier || match.supplier,
-            supplierId: p.supplierId || match.supplierId,
-            minStock: p.minStock ?? match.minStock,
-            min_stock: p.min_stock ?? match.min_stock,
-          };
-        }
-        return p;
-      });
-      return changed ? [...additions, ...patchedPrev] : prev;
-    });
-
-    // Pastikan 20 SKU Bahan Baku Dapur F&B (RM-FNB-001..020) dan 18 Menu F&B terdaftar di state products
-    setProducts((prev) => {
-      const existingIds = new Set(prev.map((p) => p.id));
-      const missingRaw = RAW_INGREDIENTS_AS_PRODUCTS.filter((r) => !existingIds.has(r.id));
-      const missingMenu = FNB_RESTAURANT_PRODUCTS.filter((m) => !existingIds.has(m.id));
-      if (missingRaw.length === 0 && missingMenu.length === 0) return prev;
-      return [...prev, ...missingMenu, ...missingRaw];
-    });
-
-    setSuppliers((prev) => {
-      const existingIds = new Set(prev.map((s) => s.id));
-      const missing = [...BUILDING_BULK_SUPPLIERS, ...FNB_CULINARY_SUPPLIERS].filter((s) => !existingIds.has(s.id));
-      return missing.length > 0 ? [...missing, ...prev] : prev;
-    });
-
-    let ledgerHasReset = false;
-    try {
-      ledgerHasReset = localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true';
-    } catch {}
-    if (ledgerHasReset) return;
-
-    setPurchaseOrders((prev) => {
-      const existingNos = new Set(prev.map((po) => po.po_number));
-      const missing = [...BUILDING_BULK_PURCHASE_ORDERS, ...FNB_CULINARY_PURCHASE_ORDERS].filter((po) => !existingNos.has(po.po_number));
-      return missing.length > 0 ? [...missing, ...prev] : prev;
-    });
-
-    setPurchaseRequests((prev) => {
-      const existingNos = new Set(prev.map((pr) => pr.pr_number));
-      const missing = [...BUILDING_BULK_PURCHASE_REQUESTS, ...FNB_CULINARY_PURCHASE_REQUESTS].filter((pr) => !existingNos.has(pr.pr_number));
-      return missing.length > 0 ? [...missing, ...prev] : prev;
-    });
-
-    setStockMutations((prev) => {
-      const existingIds = new Set(prev.map((m) => m.id));
-      const missing = [...BUILDING_BULK_STOCK_MUTATIONS, ...FNB_CULINARY_STOCK_MUTATIONS].filter((m) => !existingIds.has(m.id));
-      return missing.length > 0 ? [...missing, ...prev] : prev;
-    });
-
-    setGoodsReceipts((prev) => {
-      const existingIds = new Set(prev.map((gr) => gr.id));
-      const missing = [...BUILDING_BULK_GOODS_RECEIPTS, ...FNB_CULINARY_GOODS_RECEIPTS].filter(
-        (gr) => !existingIds.has(gr.id)
-      );
-      return missing.length > 0 ? [...missing, ...prev] : prev;
-    });
+    void businessProfile;
   }, [businessProfile]);
+
   const [employees, setEmployees] = useState<Employee[]>(() => {
     try {
-      const isWiped = localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true';
       const saved = localStorage.getItem(`${STORAGE_PREFIX}employees`);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          if (isWiped) return parsed;
-          const existingIds = new Set(parsed.map((e: any) => e.id));
-          const missingDomainStaff = INITIAL_EMPLOYEES.filter(
-            (e) =>
-              (e.id.startsWith('emp-lnd-') || e.id.startsWith('emp-fash-')) &&
-              !existingIds.has(e.id)
-          );
-          return missingDomainStaff.length > 0 ? [...parsed, ...missingDomainStaff] : parsed;
-        }
+        if (Array.isArray(parsed)) return parsed;
       }
-      if (isWiped) return [];
     } catch {}
-    return INITIAL_EMPLOYEES;
+    return [];
   });
 
-  const hasSyncedLaundrySeedRef = useRef(false);
-  useEffect(() => {
-    if (hasSyncedLaundrySeedRef.current) return;
-    try {
-      if (
-        isMasterCatalogWipedRef.current ||
-        localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true' ||
-        localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true' ||
-        isResetOrPullActiveRef.current ||
-        (skipAutoSyncOnResetRef.current && Date.now() < suppressAutoSyncUntilRef.current)
-      ) {
-        return;
-      }
-    } catch {}
-    const domainCfg = getEffectiveBusinessDomainConfig(businessProfile);
-    const isLaundryActive =
-      domainCfg.primaryBusinessModel === 'LAUNDRY' ||
-      Boolean(domainCfg.isHybridMultiUnit && domainCfg.enabledHybridModels?.includes('LAUNDRY')) ||
-      String(businessProfile?.category || '').toLowerCase().includes('laundry');
-    if (!isLaundryActive) return;
-    hasSyncedLaundrySeedRef.current = true;
+  const hasSyncedLaundrySeedRef = useRef(true);
+  void hasSyncedLaundrySeedRef;
 
-    const seedOrdersWithAr = laundryOrders.filter(
-      (o) =>
-        (o.id === 'LND-ORD-SEED-02' || o.id === 'LND-ORD-SEED-03') &&
-        (o.remainingAmount || 0) > 0
-    );
-    if (seedOrdersWithAr.length > 0) {
-      setInvoicesDue((prev) => {
-        const additions: InvoiceDue[] = [];
-        for (const o of seedOrdersWithAr) {
-          const arId = o.id.replace('LND-ORD-', 'AR-LND-');
-          if (!prev.some((inv) => inv.id === arId || inv.invoice_number === o.orderNumber)) {
-            additions.push({
-              id: arId,
-              type: 'RECEIVABLE',
-              party_name: o.customerName,
-              invoice_number: o.orderNumber,
-              due_date: (o.estimatedDoneAt || new Date().toISOString()).slice(0, 10),
-              amount: o.remainingAmount,
-              status: 'Unpaid',
-              terms:
-                o.paymentStatus === 'BAYAR_AMBIL'
-                  ? `Laundry Bayar Saat Ambil • Tag ${o.tagCode}`
-                  : `Laundry DP Rp ${o.paidAmount.toLocaleString('id-ID')} • Sisa Tagihan`,
-              created_at: o.createdAt,
-            });
-          }
-        }
-        return additions.length > 0 ? [...additions, ...prev] : prev;
-      });
-    }
-
-    const seedOrders = laundryOrders.filter((o) => o.id.startsWith('LND-ORD-SEED-'));
-    if (seedOrders.length > 0) {
-      setJournalEntries((prev) => {
-        const jAdditions: JournalEntry[] = [];
-        for (const o of seedOrders) {
-          const jvId = `JV-${o.id}`;
-          if (prev.some((j) => j.id === jvId || j.reference === o.orderNumber)) continue;
-          const lines: { accountCode: string; accountName: string; debit: number; credit: number }[] = [];
-          if (o.paidAmount > 0) {
-            const isQris = String(o.paymentMethod || '').toUpperCase().includes('QRIS');
-            lines.push({
-              accountCode: isQris ? '1-10003' : '1-10001',
-              accountName: isQris ? 'Bank QRIS' : 'Kas Kasir',
-              debit: o.paidAmount,
-              credit: 0,
-            });
-          }
-          if (o.remainingAmount > 0) {
-            lines.push({
-              accountCode: '1-10301',
-              accountName: 'Piutang Usaha',
-              debit: o.remainingAmount,
-              credit: 0,
-            });
-          }
-          lines.push({
-            accountCode: '4-10105',
-            accountName: 'Pendapatan Jasa Laundry',
-            debit: 0,
-            credit: o.totalAmount,
-          });
-          jAdditions.push({
-            id: jvId,
-            date: (o.createdAt || new Date().toISOString()).slice(0, 10),
-            created_at: o.createdAt,
-            reference: o.orderNumber,
-            description: `Pendapatan Jasa Laundry ${o.orderNumber} (${o.customerName} • ${o.paymentStatus})`,
-            type: 'POS_LAUNDRY',
-            amount: o.totalAmount,
-            lines,
-          });
-        }
-        return jAdditions.length > 0 ? [...jAdditions, ...prev] : prev;
-      });
-    }
-  }, [businessProfile, laundryOrders]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>(() => {
     try {
       const saved = localStorage.getItem(`${STORAGE_PREFIX}attendance`);
@@ -3889,9 +3278,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
-      if (localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true') return [];
     } catch {}
-    return INITIAL_ATTENDANCE;
+    return [];
   });
   const [leaves, setLeaves] = useState<LeaveRequest[]>(() => {
     try {
@@ -3900,9 +3288,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
-      if (localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true') return [];
     } catch {}
-    return INITIAL_LEAVE_REQUESTS;
+    return [];
   });
   const [migrationBatches, setMigrationBatches] = useState<MigrationBatchRecord[]>([]);
   const [badStocks, setBadStocks] = useState<BadStockItem[]>([]);
@@ -4605,6 +3992,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setLaundryOrders([]);
       setBuildingDeliveryOrders([]);
       setBuildingAuthRequests([]);
+      setApprovals([]);
+      setInternalChatMessages([]);
       setIsLedgerReset(true);
       setIsIntegratedDemoMode(false);
       setBranches((prev) =>
@@ -4633,6 +4022,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         localStorage.setItem(`${STORAGE_PREFIX}building_do`, '[]');
         localStorage.setItem(`${STORAGE_PREFIX}building_delivery_orders`, '[]');
         localStorage.setItem(`${STORAGE_PREFIX}building_auth`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}internal_team_chat`, '[]');
         localStorage.removeItem(`${STORAGE_PREFIX}shifts`);
         localStorage.removeItem('jacs_dual_backend_queue');
         localStorage.removeItem('jacs_dual_backend_failed_queue_v1');
@@ -4645,6 +4035,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         localStorage.removeItem('jacs_remote_ack_bus');
         localStorage.removeItem('jacs_remote_telemetry_bus');
         localStorage.removeItem('jacs_pure_b2b_enterprise_store_v2');
+        localStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
+        sessionStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
       } catch {}
       clearB2bGlQueue();
       dualBackendSync.clearQueue();
@@ -4720,6 +4112,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setLaundryOrders([]);
       setBuildingDeliveryOrders([]);
       setBuildingAuthRequests([]);
+      setApprovals([]);
+      setInternalChatMessages([]);
       setIsLedgerReset(true);
       setIsIntegratedDemoMode(false);
       setBranches((prev) =>
@@ -4751,6 +4145,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         localStorage.setItem(`${STORAGE_PREFIX}building_do`, '[]');
         localStorage.setItem(`${STORAGE_PREFIX}building_delivery_orders`, '[]');
         localStorage.setItem(`${STORAGE_PREFIX}building_auth`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}internal_team_chat`, '[]');
         localStorage.removeItem('jacs_dual_backend_queue');
         localStorage.removeItem('jacs_dual_backend_failed_queue_v1');
         localStorage.removeItem('jacs_supabase_offline_queue_v1');
@@ -4758,6 +4153,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         localStorage.removeItem('jacs_gas_offline_queue_v1');
         localStorage.removeItem('jacs_gas_failed_queue_v1');
         localStorage.removeItem('jacs_pure_b2b_enterprise_store_v2');
+        localStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
+        sessionStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
       } catch {}
       clearB2bGlQueue();
       dualBackendSync.clearQueue();
@@ -4854,6 +4251,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setFnbToppings([]);
       serviceStylistsRef.current = [];
       setServiceStylists([]);
+      setBrands([]);
+      setCategoriesMaster([]);
+      setInventory([]);
+      setSuppliers([]);
+      setCustomers([]);
+      setEmployees([]);
+      setAttendance([]);
+      setLeaves([]);
+      setApprovals([]);
+      setPromotions([]);
+      setInternalChatMessages([]);
 
       try {
         localStorage.removeItem(INTEGRATED_DEMO_MODE_KEY);
@@ -4862,6 +4270,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         localStorage.setItem(`${STORAGE_PREFIX}products`, '[]');
         localStorage.setItem(`${STORAGE_PREFIX}fnb_toppings`, '[]');
         localStorage.setItem(`${STORAGE_PREFIX}service_stylists`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}brands`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}categories_master`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}inventory`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}suppliers`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}customers`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}employees`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}attendance`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}leaves`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}internal_team_chat`, '[]');
         localStorage.setItem(`${STORAGE_PREFIX}sales`, '[]');
         localStorage.setItem(`${STORAGE_PREFIX}shifts`, '[]');
         localStorage.setItem(`${STORAGE_PREFIX}finance`, '[]');
@@ -4894,6 +4311,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         localStorage.removeItem('jacs_gas_offline_queue_v1');
         localStorage.removeItem('jacs_gas_failed_queue_v1');
         localStorage.removeItem('jacs_pure_b2b_enterprise_store_v2');
+        localStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
+        sessionStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
         window.dispatchEvent(new Event('jacs_tenant_rent_updated'));
       } catch {}
 
@@ -5028,13 +4447,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           localStorage.removeItem('jacs_gas_offline_queue_v1');
           localStorage.removeItem('jacs_gas_failed_queue_v1');
           localStorage.setItem(`${STORAGE_PREFIX}doc_seq_counter`, JSON.stringify({ pos: 1, po: 1, pr: 1, grn: 1, jv: 1, do: 1 }));
+          localStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
+          sessionStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
+          localStorage.removeItem('jacs_pure_b2b_enterprise_store_v2');
         } catch {}
 
+        clearB2bGlQueue();
         dualBackendSync.clearQueue();
         clearSupabaseOfflineQueue();
         clearGasOfflineQueue();
         setGasOfflineQueueCount(0);
         setSupabaseOfflineQueueCount(0);
+        try {
+          window.dispatchEvent(new CustomEvent('jacs_clean_slate_executed'));
+        } catch {}
 
         const auditEntry: AuditLog = {
           id: `AUD-${Date.now()}-RESET-L1`,
@@ -5070,17 +4496,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setEmployees([]);
         setAttendance([]);
         setLeaves([]);
+        setBrands([]);
+        setCategoriesMaster([]);
+        setInventory([]);
+        setPromotions([]);
 
         try {
           localStorage.setItem(MASTER_CATALOG_WIPED_KEY, 'true');
           localStorage.setItem(`${STORAGE_PREFIX}products`, '[]');
           localStorage.setItem(`${STORAGE_PREFIX}fnb_toppings`, '[]');
           localStorage.setItem(`${STORAGE_PREFIX}service_stylists`, '[]');
+          localStorage.setItem(`${STORAGE_PREFIX}brands`, '[]');
+          localStorage.setItem(`${STORAGE_PREFIX}categories_master`, '[]');
+          localStorage.setItem(`${STORAGE_PREFIX}inventory`, '[]');
           localStorage.setItem(`${STORAGE_PREFIX}suppliers`, '[]');
           localStorage.setItem(`${STORAGE_PREFIX}customers`, '[]');
           localStorage.setItem(`${STORAGE_PREFIX}employees`, '[]');
           localStorage.setItem(`${STORAGE_PREFIX}attendance`, '[]');
           localStorage.setItem(`${STORAGE_PREFIX}leaves`, '[]');
+          localStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
+          sessionStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
+          window.dispatchEvent(new CustomEvent('jacs_clean_slate_executed'));
         } catch {}
 
         const auditEntry: AuditLog = {
@@ -5119,6 +4555,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           localStorage.setItem(`${STORAGE_PREFIX}vendor_invoices`, '[]');
           localStorage.setItem(`${STORAGE_PREFIX}ap_invoices`, '[]');
           localStorage.setItem(`${STORAGE_PREFIX}supplier_payables`, '[]');
+          localStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
+          sessionStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
+          window.dispatchEvent(new CustomEvent('jacs_clean_slate_executed'));
         } catch {}
 
         const auditEntry: AuditLog = {
@@ -5139,11 +4578,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       // Level 4: Factory Reset Total (Wipe 100% Awal Siap Onboarding Ulang)
+      deactivateDemoSandbox();
+      setIsDemoSandboxState(false);
       isMasterCatalogWipedRef.current = true;
       setIsMasterCatalogWiped(true);
       setIsLedgerReset(true);
       setIsIntegratedDemoMode(false);
-      try { localStorage.removeItem(INTEGRATED_DEMO_MODE_KEY); } catch {}
+      setPinFailedAttempts(0);
+      setPinLockoutUntil(0);
+      try {
+        localStorage.removeItem(INTEGRATED_DEMO_MODE_KEY);
+        localStorage.removeItem(`${DEMO_SANDBOX_PREFIX}integrated_demo_mode_v1`);
+        if (skipAutoSyncOnResetRef.current) {
+          localStorage.setItem(SKIP_AUTO_SYNC_ON_RESET_KEY, 'true');
+        }
+      } catch {}
       setIsFirstRunSetup(true);
 
       setSales([]);
@@ -5177,6 +4626,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setEmployees([]);
       setAttendance([]);
       setLeaves([]);
+      setBrands([]);
+      setCategoriesMaster([]);
+      setInventory([]);
+      setApprovals([]);
+      setPromotions([]);
+      setStockPolicies([]);
+      setBranches([]);
+      setErrorLogs([]);
+      setCashierQuotaLogs([]);
+      setInternalChatMessages([]);
 
       clearBoundPosStation();
       setBoundStationState(null);
@@ -5245,6 +4704,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         localStorage.setItem(`${STORAGE_PREFIX}employees`, '[]');
         localStorage.setItem(`${STORAGE_PREFIX}attendance`, '[]');
         localStorage.setItem(`${STORAGE_PREFIX}leaves`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}brands`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}categories_master`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}inventory`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}branches`, '[]');
+        localStorage.setItem(`${STORAGE_PREFIX}internal_team_chat`, '[]');
+        localStorage.setItem(PROMO_STORAGE_KEY, '[]');
+        localStorage.removeItem(SYSTEM_ERROR_LOGS_KEY);
+        localStorage.removeItem(OFFLINE_TX_QUEUE_KEY);
+        localStorage.removeItem(SCOPED_DOC_SEQ_STORAGE_KEY);
+        localStorage.removeItem(OPERATIONAL_PRESET_CONFIG_KEY);
+        localStorage.removeItem('jacs_ai_cashier_audit_resolutions_v1');
         localStorage.removeItem('jacs_pos_receipt_seq_v1');
         localStorage.removeItem('jacs_pos_held_orders_by_station_v1');
         localStorage.removeItem('jacs_pos_station_carts_v1');
@@ -5254,13 +4724,65 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         localStorage.removeItem('jacs_supabase_failed_queue_v1');
         localStorage.removeItem('jacs_gas_offline_queue_v1');
         localStorage.removeItem('jacs_gas_failed_queue_v1');
-        localStorage.setItem(`${STORAGE_PREFIX}doc_seq_counter`, JSON.stringify({ pos: 1, po: 1, pr: 1, grn: 1, jv: 1, do: 1 }));
+        localStorage.removeItem('jacs_remote_command_bus');
+        localStorage.removeItem('jacs_remote_ack_bus');
+        localStorage.removeItem('jacs_remote_telemetry_bus');
+        localStorage.removeItem('jacs_retailos_quarantine_rows_v1');
+        localStorage.removeItem('jacs_active_clearance_promos');
+        localStorage.removeItem('jacs_cashier_quota_logs_v1');
+        localStorage.removeItem('jacs_managerial_decision_logs');
+        localStorage.removeItem('jacs_tenant_rent_contracts_v1');
+        localStorage.removeItem('jacs_demo_sandbox_tenant_rent_contracts_v1');
+        localStorage.removeItem('jacs_erp_products');
+        localStorage.removeItem('jacs_erp_inventory');
+        localStorage.removeItem('jacs_erp_sales');
+        localStorage.removeItem('jacs_erp_finance');
+        localStorage.removeItem('jacs_erp_suppliers');
+        localStorage.removeItem('jacs_erp_customers');
+        localStorage.removeItem('jacs_erp_stock_mutations');
+        localStorage.removeItem('jacs_erp_terminals');
+        localStorage.removeItem('jacs_erp_users');
+        localStorage.removeItem('jacs_pure_b2b_enterprise_store_v2');
+        localStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
+        sessionStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
+        localStorage.setItem(`${STORAGE_PREFIX}doc_seq_counter`, JSON.stringify({ pos: 0, po: 0, pr: 0, grn: 0, jv: 0, do: 0 }));
+
+        // Wipe seluruh namespace preset (jacs_preset_ns_v1_*) & sisa sandbox di localStorage / sessionStorage
+        [localStorage, sessionStorage].forEach((store) => {
+          const nsKeys: string[] = [];
+          for (let i = 0; i < store.length; i++) {
+            const k = store.key(i);
+            if (k && (k.startsWith(PRESET_NAMESPACE_STORAGE_PREFIX) || k.startsWith(DEMO_SANDBOX_PREFIX))) {
+              nsKeys.push(k);
+            }
+          }
+          nsKeys.forEach((k) => {
+            try {
+              store.removeItem(k);
+            } catch {}
+          });
+        });
       } catch {}
+      clearAllDemoSandboxStorage();
+      clearB2bGlQueue();
       dualBackendSync.clearQueue();
       clearSupabaseOfflineQueue();
       clearGasOfflineQueue();
       setGasOfflineQueueCount(0);
       setSupabaseOfflineQueueCount(0);
+      try {
+        window.dispatchEvent(new CustomEvent('jacs_clean_slate_executed'));
+        window.dispatchEvent(new Event('jacs_tenant_rent_updated'));
+        window.dispatchEvent(new Event('jacs_quarantine_updated'));
+        window.dispatchEvent(new Event('managerial_logs_updated'));
+        window.dispatchEvent(new Event('jacs_promo_campaigns_updated'));
+      } catch {}
+
+      const nextCleanEpoch = bumpCleanEpoch();
+      setCleanEpoch(nextCleanEpoch);
+      autoPullEnabledRef.current = false;
+      setAutoPullEnabledState(false);
+      persistAutoPullEnabled(false);
 
       const auditEntry: AuditLog = {
         id: `AUD-${Date.now()}-RESET-L4-FACTORY`,
@@ -5269,7 +4791,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         action: 'SYSTEM_RESET_LEVEL_4_FACTORY_WIPE',
         module: 'SUPER_ADMIN',
         level: 'WARN',
-        details: 'Level 4 Factory Reset Total (Wipe 100% Awal) dieksekusi: seluruh transaksi, jurnal, master data (0 item), profil entitas bisnis, dan logo telah dihapus. Sistem siap onboarding ulang dari awal.',
+        details: `Clean Total (Level 4) dieksekusi: seluruh store aktif, cabang, counter, namespace jacs_preset_ns_v1_*, sandbox demo, profil entitas bisnis, dan logo telah dihapus. cleanEpoch dinaikkan ke #${nextCleanEpoch}, autoPull dikunci=false, payload cloud/cache epoch lama diabaikan.`,
       };
       setAuditLogs([auditEntry]);
       try {
@@ -5283,8 +4805,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         archiveAndPurgeLegacyTestLogs({ silent: true, sourceAuditLogs: [auditEntry] });
       }
 
-      const title = 'Level 4 — Factory Reset Total (Wipe 100%) Selesai';
-      const message = 'Sistem telah dikembalikan 100% ke kondisi kosong awal (0 transaksi, 0 jurnal, 0 master data, profil & logo direset). Siap onboarding ulang dari awal.';
+      const title = `Clean Total (Level 4 · Epoch #${nextCleanEpoch}) Selesai`;
+      const message = `Semua data aktif & counter dikosongkan, cleanEpoch=#${nextCleanEpoch}, autoPull dikunci OFF, dan data cloud/cache epoch lama akan diabaikan.`;
       showToast(message, 'warning');
       return { success: true, level: 4, title, message, timestamp: nowIso };
     },
@@ -5401,46 +4923,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setGasOfflineQueueCount(0);
     setSupabaseOfflineQueueCount(0);
 
-    // 4. Simpan persisten ke storage terisolasi (jacs_demo_sandbox_* di ?demo=1, produksi di mode normal)
+    // 4. Isolasi penuh ke namespace DEMO_SANDBOX_PREFIX (tidak pernah menulis ke key produksi)
+    if (!isDemoSandboxMode()) {
+      activateDemoSandbox();
+      setIsDemoSandboxState(true);
+    }
+    const sandboxPrefix = DEMO_SANDBOX_PREFIX;
     try {
-      localStorage.removeItem(MASTER_CATALOG_WIPED_KEY);
-      localStorage.removeItem(LEDGER_RESET_ACTIVE_ENTITY_KEY);
-      localStorage.setItem(INTEGRATED_DEMO_MODE_KEY, 'true');
-      if (!IS_DEMO_SANDBOX) {
-        localStorage.removeItem('jacs_pos_receipt_seq_v1');
-        localStorage.removeItem('jacs_pos_held_orders_by_station_v1');
-        localStorage.removeItem('jacs_pos_station_carts_v1');
-        localStorage.removeItem('jacs_dual_backend_queue');
-        localStorage.removeItem('jacs_dual_backend_failed_queue_v1');
-        localStorage.removeItem('jacs_supabase_offline_queue_v1');
-        localStorage.removeItem('jacs_supabase_failed_queue_v1');
-        localStorage.removeItem('jacs_gas_offline_queue_v1');
-        localStorage.removeItem('jacs_gas_failed_queue_v1');
-      }
-
-      localStorage.setItem(`${STORAGE_PREFIX}products`, JSON.stringify(normalizedDemoProducts));
-      localStorage.setItem(`${STORAGE_PREFIX}fnb_toppings`, JSON.stringify(DEFAULT_FNB_TOPPING_MASTERS));
-      localStorage.setItem(`${STORAGE_PREFIX}service_stylists`, JSON.stringify(DEFAULT_SERVICE_STYLISTS));
-      localStorage.setItem(`${STORAGE_PREFIX}suppliers`, JSON.stringify(pkg.suppliers));
-      localStorage.setItem(`${STORAGE_PREFIX}customers`, JSON.stringify(pkg.customers));
-      localStorage.setItem(`${STORAGE_PREFIX}employees`, JSON.stringify(pkg.employees));
-      localStorage.setItem(`${STORAGE_PREFIX}attendance`, JSON.stringify(pkg.attendance));
-      localStorage.setItem(`${STORAGE_PREFIX}leaves`, JSON.stringify(pkg.leaves));
-      localStorage.setItem(`${STORAGE_PREFIX}purchasing`, JSON.stringify(pkg.purchaseOrders));
-      localStorage.setItem(`${STORAGE_PREFIX}purchase_requests`, JSON.stringify(pkg.purchaseRequests));
-      localStorage.setItem(`${STORAGE_PREFIX}goods_receipts`, JSON.stringify(pkg.goodsReceipts));
-      localStorage.setItem(`${STORAGE_PREFIX}stock_mutations`, JSON.stringify(pkg.stockMutations));
-      localStorage.setItem(`${STORAGE_PREFIX}invoices_due`, JSON.stringify(pkg.invoicesDue));
-      localStorage.setItem(`${STORAGE_PREFIX}sales`, JSON.stringify(pkg.sales));
-      localStorage.setItem(`${STORAGE_PREFIX}shifts`, JSON.stringify(pkg.cashierShifts));
-      localStorage.setItem(`${STORAGE_PREFIX}finance`, JSON.stringify(pkg.financeEntries));
-      localStorage.setItem(`${STORAGE_PREFIX}journals`, JSON.stringify(pkg.journalEntries));
+      localStorage.setItem(`${sandboxPrefix}integrated_demo_mode_v1`, 'true');
+      localStorage.setItem(`${sandboxPrefix}products`, JSON.stringify(normalizedDemoProducts));
+      localStorage.setItem(`${sandboxPrefix}fnb_toppings`, JSON.stringify(DEFAULT_FNB_TOPPING_MASTERS));
+      localStorage.setItem(`${sandboxPrefix}service_stylists`, JSON.stringify(DEFAULT_SERVICE_STYLISTS));
+      localStorage.setItem(`${sandboxPrefix}suppliers`, JSON.stringify(pkg.suppliers));
+      localStorage.setItem(`${sandboxPrefix}customers`, JSON.stringify(pkg.customers));
+      localStorage.setItem(`${sandboxPrefix}employees`, JSON.stringify(pkg.employees));
+      localStorage.setItem(`${sandboxPrefix}attendance`, JSON.stringify(pkg.attendance));
+      localStorage.setItem(`${sandboxPrefix}leaves`, JSON.stringify(pkg.leaves));
+      localStorage.setItem(`${sandboxPrefix}purchasing`, JSON.stringify(pkg.purchaseOrders));
+      localStorage.setItem(`${sandboxPrefix}purchase_requests`, JSON.stringify(pkg.purchaseRequests));
+      localStorage.setItem(`${sandboxPrefix}goods_receipts`, JSON.stringify(pkg.goodsReceipts));
+      localStorage.setItem(`${sandboxPrefix}stock_mutations`, JSON.stringify(pkg.stockMutations));
+      localStorage.setItem(`${sandboxPrefix}invoices_due`, JSON.stringify(pkg.invoicesDue));
+      localStorage.setItem(`${sandboxPrefix}sales`, JSON.stringify(pkg.sales));
+      localStorage.setItem(`${sandboxPrefix}shifts`, JSON.stringify(pkg.cashierShifts));
+      localStorage.setItem(`${sandboxPrefix}finance`, JSON.stringify(pkg.financeEntries));
+      localStorage.setItem(`${sandboxPrefix}journals`, JSON.stringify(pkg.journalEntries));
+      window.dispatchEvent(new Event('jacs_promo_campaigns_updated'));
     } catch {}
 
     const auditEntry: AuditLog = {
       id: `AUD-${Date.now()}-INTEGRATED-DEMO`,
       timestamp: nowIso,
-      user: currentUser?.name || (IS_DEMO_SANDBOX ? 'Demo Sandbox' : 'Super Admin'),
+      user: currentUser?.name || 'Demo Sandbox',
       action: 'LOAD_INTEGRATED_DEMO_PACKAGE',
       module: 'SUPER_ADMIN',
       level: 'INFO',
@@ -5517,25 +5031,85 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     window.location.reload();
   }, []);
 
-  // Auto-bootstrap Mode Demo Instan ketika URL mengandung ?demo=1
-  const demoSandboxBootstrappedRef = useRef(false);
-  useEffect(() => {
-    if (!IS_DEMO_SANDBOX || demoSandboxBootstrappedRef.current) return;
-    demoSandboxBootstrappedRef.current = true;
-    try {
-      const alreadyInitialized = sessionStorage.getItem(DEMO_SANDBOX_INIT_FLAG) === 'true';
-      if (!alreadyInitialized) {
-        clearAllDemoSandboxStorage();
-        restoreDemoSimulationData({ silent: true });
-        sessionStorage.setItem(DEMO_SANDBOX_INIT_FLAG, 'true');
-      } else {
-        setIsIntegratedDemoMode(true);
-        setIsFirstRunSetup(false);
-      }
-    } catch {
+  // Saklar eksplisit Dummy Sandbox ON/OFF (default OFF; tidak auto-load saat boot/reload)
+  const setDummySandboxEnabled = useCallback((enabled: boolean) => {
+    if (enabled) {
+      activateDemoSandbox();
+      setIsDemoSandboxState(true);
       restoreDemoSimulationData({ silent: true });
+      try {
+        sessionStorage.setItem(DEMO_SANDBOX_INIT_FLAG, 'true');
+      } catch {}
+      showToast('Dummy Sandbox AKTIF (terisolasi dari data produksi & sinkronisasi cloud).', 'info');
+      return;
     }
-  }, [restoreDemoSimulationData]);
+
+    deactivateDemoSandbox();
+    setIsDemoSandboxState(false);
+    setIsIntegratedDemoMode(false);
+    clearAllDemoSandboxStorage();
+
+    const readRealArray = <T,>(key: string): T[] => {
+      try {
+        const raw = localStorage.getItem(`${STORAGE_PREFIX}${key}`);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    };
+
+    const wiped = (() => {
+      try {
+        return (
+          localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true' ||
+          localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true'
+        );
+      } catch {
+        return false;
+      }
+    })();
+
+    const realProducts = wiped ? [] : readRealArray<Product>('products');
+    productsRef.current = realProducts;
+    setProducts(realProducts);
+    const realToppings = wiped ? [] : readRealArray<FnbToppingMaster>('fnb_toppings');
+    fnbToppingsRef.current = realToppings;
+    setFnbToppings(realToppings);
+    const realStylists = wiped ? [] : readRealArray<ServiceStylistMaster>('service_stylists');
+    serviceStylistsRef.current = realStylists;
+    setServiceStylists(realStylists);
+    setSuppliers(wiped ? [] : readRealArray<SupplierMaster>('suppliers'));
+    setCustomers(wiped ? [] : readRealArray<CustomerMaster>('customers'));
+    setEmployees(wiped ? [] : readRealArray<Employee>('employees'));
+    setAttendance(wiped ? [] : readRealArray<AttendanceRecord>('attendance'));
+    setLeaves(wiped ? [] : readRealArray<LeaveRequest>('leaves'));
+    setBrands(wiped ? [] : readRealArray<BrandMaster>('brands'));
+    setCategoriesMaster(wiped ? [] : readRealArray<CategoryMaster>('categories_master'));
+    setPurchaseOrders(wiped ? [] : readRealArray<PurchaseOrder>('purchasing'));
+    setPurchaseRequests(wiped ? [] : readRealArray<PurchaseRequest>('purchase_requests'));
+    setGoodsReceipts(wiped ? [] : readRealArray<GoodsReceipt>('goods_receipts'));
+    setStockMutations(wiped ? [] : readRealArray<StockMutation>('stock_mutations'));
+    setInvoicesDue(wiped ? [] : readRealArray<InvoiceDue>('invoices_due'));
+    setSales(wiped ? [] : readRealArray<Sale>('sales'));
+    setCashierShifts(wiped ? [] : readRealArray<CashierShift>('shifts'));
+    setFinanceEntries(wiped ? [] : readRealArray<FinanceEntry>('finance'));
+    setJournalEntries(wiped ? [] : readRealArray<JournalEntry>('journals'));
+    setBranches(wiped ? [] : readRealArray<BusinessBranch>('branches'));
+    setAuditLogs(readRealArray<AuditLog>('audit_logs'));
+    setInternalChatMessages(
+      wiped ? [] : filterRealTeamChatMessages(readRealArray<InternalChatMessage>('internal_team_chat'))
+    );
+    setIsMasterCatalogWiped(wiped);
+    isMasterCatalogWipedRef.current = wiped;
+    setIsLedgerReset(wiped);
+    try {
+      localStorage.removeItem(INTEGRATED_DEMO_MODE_KEY);
+      window.dispatchEvent(new Event('jacs_promo_campaigns_updated'));
+    } catch {}
+    showToast('Dummy Sandbox NONAKTIF. Kembali ke data riil bersih (tanpa dummy seed).', 'success');
+  }, [restoreDemoSimulationData, showToast]);
 
   const clearDemoDataToZero = useCallback((options?: {
     skipAutoSyncOnReset?: boolean;
@@ -5594,8 +5168,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setEmployees([]);
     setAttendance([]);
     setLeaves([]);
+    setBrands([]);
+    setCategoriesMaster([]);
+    setInventory([]);
+    setApprovals([]);
+    setPromotions([]);
+    setInternalChatMessages([]);
 
     // Kosongkan seluruh antrean sinkronisasi offline lokal
+    clearB2bGlQueue();
     dualBackendSync.clearQueue();
     clearSupabaseOfflineQueue();
     clearGasOfflineQueue();
@@ -5609,6 +5190,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem(`${STORAGE_PREFIX}products`, '[]');
       localStorage.setItem(`${STORAGE_PREFIX}fnb_toppings`, '[]');
       localStorage.setItem(`${STORAGE_PREFIX}service_stylists`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}brands`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}categories_master`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}inventory`, '[]');
+      localStorage.setItem(`${STORAGE_PREFIX}internal_team_chat`, '[]');
       localStorage.setItem(`${STORAGE_PREFIX}suppliers`, '[]');
       localStorage.setItem(`${STORAGE_PREFIX}customers`, '[]');
       localStorage.setItem(`${STORAGE_PREFIX}employees`, '[]');
@@ -5641,7 +5226,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.removeItem('jacs_supabase_failed_queue_v1');
       localStorage.removeItem('jacs_gas_offline_queue_v1');
       localStorage.removeItem('jacs_gas_failed_queue_v1');
+      localStorage.removeItem('jacs_pure_b2b_enterprise_store_v2');
+      localStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
+      sessionStorage.removeItem('jacs_sandbox_workflow_viewer_v1');
       localStorage.setItem(`${STORAGE_PREFIX}doc_seq_counter`, JSON.stringify({ pos: 1, po: 1, pr: 1, grn: 1, jv: 1, do: 1 }));
+    } catch {}
+    try {
+      window.dispatchEvent(new CustomEvent('jacs_clean_slate_executed'));
     } catch {}
 
     const auditEntry: AuditLog = {
@@ -5785,6 +5376,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   useEffect(() => {
+    const activePrefix = isDemoSandboxMode() ? DEMO_SANDBOX_PREFIX : STORAGE_PREFIX;
     const safeSave = (key: string, value: unknown) => {
       try {
         localStorage.setItem(key, JSON.stringify(value));
@@ -5793,28 +5385,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
     // Profil usaha dipersistensikan secara atomik & eksklusif oleh saveActiveBusinessProfileToStorage
-    safeSave(`${STORAGE_PREFIX}sheet_config`, sheetConfig);
-    safeSave(`${STORAGE_PREFIX}branches`, branches);
-    safeSave(`${STORAGE_PREFIX}shifts`, cashierShifts);
-    safeSave(`${STORAGE_PREFIX}sales`, sales);
-    safeSave(`${STORAGE_PREFIX}finance`, financeEntries);
-    safeSave(`${STORAGE_PREFIX}journals`, journalEntries);
-    safeSave(`${STORAGE_PREFIX}purchasing`, purchaseOrders);
-    safeSave(`${STORAGE_PREFIX}purchase_requests`, purchaseRequests);
-    safeSave(`${STORAGE_PREFIX}goods_receipts`, goodsReceipts);
-    safeSave(`${STORAGE_PREFIX}invoices_due`, invoicesDue);
-    safeSave(`${STORAGE_PREFIX}supplier_rebates`, supplierRebateClaims);
-    safeSave(`${STORAGE_PREFIX}employees`, employees);
-    safeSave(`${STORAGE_PREFIX}suppliers`, suppliers);
-    safeSave(`${STORAGE_PREFIX}customers`, customers);
-    safeSave(`${STORAGE_PREFIX}stock_mutations`, stockMutations);
-    safeSave(`${STORAGE_PREFIX}attendance`, attendance);
-    safeSave(`${STORAGE_PREFIX}leaves`, leaves);
-    safeSave(`${STORAGE_PREFIX}fnb_toppings`, fnbToppings);
-    safeSave(`${STORAGE_PREFIX}service_stylists`, serviceStylists);
-    safeSave(`${STORAGE_PREFIX}audit_logs`, auditLogs);
-    safeSave(`${STORAGE_PREFIX}internal_team_chat`, internalChatMessages);
-    safeSave(`${STORAGE_PREFIX}products`, products);
+    safeSave(`${activePrefix}sheet_config`, sheetConfig);
+    safeSave(`${activePrefix}branches`, branches);
+    safeSave(`${activePrefix}shifts`, cashierShifts);
+    safeSave(`${activePrefix}sales`, sales);
+    safeSave(`${activePrefix}finance`, financeEntries);
+    safeSave(`${activePrefix}journals`, journalEntries);
+    safeSave(`${activePrefix}purchasing`, purchaseOrders);
+    safeSave(`${activePrefix}purchase_requests`, purchaseRequests);
+    safeSave(`${activePrefix}goods_receipts`, goodsReceipts);
+    safeSave(`${activePrefix}invoices_due`, invoicesDue);
+    safeSave(`${activePrefix}supplier_rebates`, supplierRebateClaims);
+    safeSave(`${activePrefix}employees`, employees);
+    safeSave(`${activePrefix}suppliers`, suppliers);
+    safeSave(`${activePrefix}customers`, customers);
+    safeSave(`${activePrefix}stock_mutations`, stockMutations);
+    safeSave(`${activePrefix}attendance`, attendance);
+    safeSave(`${activePrefix}leaves`, leaves);
+    safeSave(`${activePrefix}fnb_toppings`, fnbToppings);
+    safeSave(`${activePrefix}service_stylists`, serviceStylists);
+    safeSave(`${activePrefix}audit_logs`, auditLogs);
+    safeSave(`${activePrefix}internal_team_chat`, internalChatMessages);
+    safeSave(`${activePrefix}products`, products);
   }, [products, sales, financeEntries, cashierShifts, journalEntries, purchaseOrders, purchaseRequests, goodsReceipts, invoicesDue, supplierRebateClaims, branches, employees, suppliers, customers, stockMutations, attendance, leaves, auditLogs, sheetConfig, fnbToppings, serviceStylists, internalChatMessages]);
 
   const addFnbTopping = useCallback(
@@ -6175,6 +5767,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           financeEntries: financeEntriesRef.current || [],
           journalEntries: journalEntriesRef.current || [],
           businessProfile: businessProfileRef.current || DEFAULT_BUSINESS_PROFILE,
+          cleanEpoch: getCleanEpoch(),
           internalChatMessages: internalChatMessagesRef.current || [],
           timestamp: nowIso,
           txUuid,
@@ -6507,9 +6100,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setAuditLogs(snapshot.auditLogs);
           restoredKeys.push(`auditLogs (${snapshot.auditLogs.length})`);
         }
-        if (Array.isArray(snapshot.internalChatMessages) && snapshot.internalChatMessages.length > 0) {
-          setInternalChatMessages(snapshot.internalChatMessages);
-          restoredKeys.push(`internalChatMessages (${snapshot.internalChatMessages.length})`);
+        if (Array.isArray(snapshot.internalChatMessages)) {
+          const cleanChatMessages = filterRealTeamChatMessages(snapshot.internalChatMessages);
+          setInternalChatMessages(cleanChatMessages);
+          restoredKeys.push(`internalChatMessages (${cleanChatMessages.length})`);
         }
 
         // Hapus flag pembersihan demo agar data yang baru dipulihkan langsung tampil penuh
@@ -6752,8 +6346,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteProduct = useCallback(
     (id: string) => {
-      setProducts((prev) => prev.filter((p) => p.id !== id));
-      appendAudit('DELETE_SKU', 'MASTER_DATA', `Menghapus SKU ID ${id}`);
+      const target = productsRef.current.find((p) => p.id === id);
+      const nextList = productsRef.current.filter((p) => p.id !== id);
+      productsRef.current = nextList;
+      setProducts(nextList);
+
+      const activePrefix = isDemoSandboxMode() ? DEMO_SANDBOX_PREFIX : STORAGE_PREFIX;
+      try {
+        localStorage.setItem(`${activePrefix}products`, JSON.stringify(nextList));
+      } catch {}
+
+      const cleanup = cleanupRelatedCachesOnDelete({
+        targetType: 'ITEM',
+        targetId: id,
+        targetLabel: target?.name || target?.sku || id,
+        isLastItemOrEmpty: nextList.length === 0,
+        clearNamespaces: nextList.length === 0,
+        storagePrefix: activePrefix,
+      });
+
+      appendAudit(
+        'ITEM_DELETED_SYNCED',
+        'MASTER_DATA',
+        `Hapus ITEM/SKU ${target?.name || id} (${id}) tersinkronisasi. Cache dibersihkan: ${cleanup.clearedKeys.length}, Sandbox: ${cleanup.clearedSandboxKeys.length}, Namespace: ${cleanup.clearedNamespaces.length}.`
+      );
 
       dualBackendSync.enqueue('PRODUCT_DELETE', 'DELETE', {
         id,
@@ -11016,7 +10632,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const patch = typeof idOrTerminal === 'string' ? (updatedArg || {}) : idOrTerminal;
     setTerminals((prev) => prev.map((t) => (t.id === targetId ? { ...t, ...patch } : t)));
   }, []);
-  const deleteTerminal = useCallback((id: string) => setTerminals((prev) => prev.filter((t) => t.id !== id)), []);
+  const deleteTerminal = useCallback((id: string) => {
+    const target = terminalsRef.current.find((t) => t.id === id);
+    const nextList = terminalsRef.current.filter((t) => t.id !== id);
+    terminalsRef.current = nextList;
+    setTerminals(nextList);
+
+    const activePrefix = isDemoSandboxMode() ? DEMO_SANDBOX_PREFIX : STORAGE_PREFIX;
+    const cleanup = cleanupRelatedCachesOnDelete({
+      targetType: 'TERMINAL',
+      targetId: target?.code || id,
+      targetLabel: target?.name || id,
+      isLastItemOrEmpty: nextList.length === 0,
+      clearNamespaces: nextList.length === 0,
+      storagePrefix: activePrefix,
+    });
+
+    appendAudit(
+      'ITEM_DELETED_SYNCED',
+      'SUPER_ADMIN',
+      `Hapus TERMINAL/LOKET ${target?.name || id} (${id}) tersinkronisasi. Cache dibersihkan: ${cleanup.clearedKeys.length}, Sandbox: ${cleanup.clearedSandboxKeys.length}, Namespace: ${cleanup.clearedNamespaces.length}.`
+    );
+  }, [appendAudit]);
   const toggleTerminalLock = useCallback((id: string) => setTerminals((prev) => prev.map((t) => (t.id === id ? { ...t, isLocked: !t.isLocked } : t))), []);
   const setAllTerminalsLock = useCallback((locked: boolean) => setTerminals((prev) => prev.map((t) => ({ ...t, isLocked: locked }))), []);
 
@@ -11033,7 +10670,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const patch = typeof idOrBranch === 'string' ? (updatedArg || {}) : idOrBranch;
     setBranches((prev) => prev.map((item) => (item.id === targetId ? { ...item, ...patch } : item)));
   }, []);
-  const deleteBranch = useCallback((id: string) => setBranches((prev) => prev.filter((item) => item.id !== id)), []);
+  const deleteBranch = useCallback((id: string) => {
+    const target = branchesRef.current.find((item) => item.id === id);
+    const nextList = branchesRef.current.filter((item) => item.id !== id);
+    branchesRef.current = nextList;
+    setBranches(nextList);
+
+    const activePrefix = isDemoSandboxMode() ? DEMO_SANDBOX_PREFIX : STORAGE_PREFIX;
+    try {
+      localStorage.setItem(`${activePrefix}branches`, JSON.stringify(nextList));
+    } catch {}
+
+    const cleanup = cleanupRelatedCachesOnDelete({
+      targetType: 'BRANCH',
+      targetId: id,
+      targetLabel: target?.name || target?.branchCode || id,
+      isLastItemOrEmpty: nextList.length === 0,
+      clearNamespaces: nextList.length === 0,
+      storagePrefix: activePrefix,
+    });
+
+    appendAudit(
+      'ITEM_DELETED_SYNCED',
+      'SUPER_ADMIN',
+      `Hapus CABANG ${target?.name || id} (${id}) tersinkronisasi (sisa=${nextList.length}). Cache dibersihkan: ${cleanup.clearedKeys.length}, Sandbox: ${cleanup.clearedSandboxKeys.length}, Namespace: ${cleanup.clearedNamespaces.length}.`
+    );
+  }, [appendAudit]);
 
   // Finance Manual & Jurnal
   const addFinanceEntry = useCallback((entry: any) => {
@@ -13446,8 +13108,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const executeCloudSync = useCallback(
     async (customConfig?: DualBackendConfig): Promise<CloudSyncResult> => {
       const nowIso = new Date().toISOString();
-      if (IS_DEMO_SANDBOX) {
-        const sandboxMsg = 'DEMO SANDBOX aktif (?demo=1): Sinkronisasi ke database cloud produksi dinonaktifkan demi keamanan data asli.';
+      if (IS_DEMO_SANDBOX || isDemoSandboxMode()) {
+        const sandboxMsg = 'Dummy Sandbox AKTIF: Sinkronisasi ke database cloud produksi dinonaktifkan demi keamanan data asli.';
         showToast(sandboxMsg, 'info');
         return {
           success: false,
@@ -13493,6 +13155,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         financeEntries: financeEntries || [],
         journalEntries: journalEntries || [],
         businessProfile: businessProfile || DEFAULT_BUSINESS_PROFILE,
+        cleanEpoch: getCleanEpoch(),
         internalChatMessages: internalChatMessages || [],
         publicDemoLockEnabled,
         customGeminiApiKey: persistedAiKeys.gemini || undefined,
@@ -13756,8 +13419,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ): Promise<CloudPullResult> => {
       const silent = Boolean(options?.silent);
       const shouldSkipAutoSync = options?.skipAutoSyncOnReset ?? skipAutoSyncOnResetRef.current;
-      if (IS_DEMO_SANDBOX) {
-        const sandboxMsg = 'DEMO SANDBOX aktif (?demo=1): Tarik data dari cloud produksi dinonaktifkan agar data simulasi tetap terisolasi.';
+      if (IS_DEMO_SANDBOX || isDemoSandboxMode()) {
+        const sandboxMsg = 'Dummy Sandbox AKTIF: Tarik data dari cloud produksi dinonaktifkan agar data simulasi tetap terisolasi.';
         if (!silent) showToast(sandboxMsg, 'info');
         return {
           success: false,
@@ -13791,6 +13454,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         const pulled = result.data;
+        const activeEpoch = getCleanEpoch();
+        const pulledEpoch =
+          (pulled as any)?.cleanEpoch ?? (pulled as any)?.metadata?.cleanEpoch;
+        if (shouldIgnorePayloadByEpoch(pulledEpoch, activeEpoch)) {
+          const staleMsg = `Data cloud diabaikan: cleanEpoch payload (${pulledEpoch ?? 'tidak ada'}) lebih lama dari epoch lokal aktif (#${activeEpoch}).`;
+          appendAudit('CLOUD_PULL_IGNORED_STALE_EPOCH', 'INTEGRATION', staleMsg, {
+            division: currentUser?.division || 'IT & Systems',
+            category: 'STALE_EPOCH_REJECTED',
+            level: 'WARN',
+          });
+          if (!silent) showToast(staleMsg, 'warning');
+          return {
+            success: false,
+            message: staleMsg,
+            timestamp: new Date().toISOString(),
+            error: 'STALE_CLEAN_EPOCH',
+          };
+        }
+
         let productsAdded = 0;
         let productsUpdated = 0;
         let transactionsAdded = 0;
@@ -14107,9 +13789,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const runBackgroundCloudHealthAndPull = useCallback(
     async (overrideCfg?: DualBackendConfig, opts?: { force?: boolean; isMagicOnboarding?: boolean }) => {
-      if (IS_DEMO_SANDBOX) return;
+      if (IS_DEMO_SANDBOX || isDemoSandboxMode()) return;
       const mode = dualBackendSync.getStorageMode();
       if (mode === 'LOCAL_ONLY' && !opts?.isMagicOnboarding) return;
+      // Kunci anti re-seed otomatis dari GAS/Supabase setelah Factory Reset Level 4 / Clean Slate
+      if (!opts?.isMagicOnboarding) {
+        const isWipedOrReset = (() => {
+          try {
+            return (
+              localStorage.getItem(LEDGER_RESET_ACTIVE_ENTITY_KEY) === 'true' ||
+              localStorage.getItem(MASTER_CATALOG_WIPED_KEY) === 'true'
+            );
+          } catch {
+            return false;
+          }
+        })();
+        if (
+          skipAutoSyncOnResetRef.current ||
+          !autoPullEnabledRef.current ||
+          !isAutoPullEnabled() ||
+          isWipedOrReset
+        ) {
+          return;
+        }
+      }
 
       const now = Date.now();
       if (!opts?.force && now - lastAutoSessionSyncTsRef.current < 15000) {
@@ -15383,6 +15086,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     isMasterCatalogWiped,
     isIntegratedDemoMode,
     isDemoSandbox: isDemoSandboxState,
+    setDummySandboxEnabled,
+    cleanEpoch,
+    autoPullEnabled,
+    setAutoPullEnabled,
     businessType: isDemoSandboxState
       ? activeDemoBusinessType
       : String(resolveCanonicalSector(effectiveDomainConfig) || businessProfile?.businessType || 'RETAIL').toUpperCase(),
