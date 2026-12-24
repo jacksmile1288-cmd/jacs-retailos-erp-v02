@@ -666,6 +666,7 @@ const MainLayout: React.FC = () => {
           isLight={theme === 'light'}
           onSelectCard={() => {}}
           isCardUsingDefaultPin={(card) => isDivisionUsingDefaultPin(card.b2bDivision || card.targetNav)}
+          canAccessPos={workspaceHubConfig.presetId !== 'B2B_NO_POS' && workspaceHubConfig.hasPos}
         />
       </div>
     );
@@ -677,7 +678,10 @@ const MainLayout: React.FC = () => {
   const isOwnerReadOnly = isOwnerReadOnlyOperational(activeRbacRole);
   const canSwitchDivisions = canSwitchB2bDivisions(activeRbacRole);
 
-  const isB2bNoPosPreset = entryRoute === '/b2b/dashboard';
+  const isB2bNoPosPreset =
+    entryRoute === '/b2b/dashboard' || !workspaceHubConfig.hasPos || workspaceHubConfig.posLocked;
+  const isRetailPosPreset =
+    entryRoute === '/pos/workspace' && workspaceHubConfig.hasPos && !workspaceHubConfig.posLocked;
   const isHybridControlledPreset = entryRoute === '/workspace/switcher';
   const entryRouteModule: ActiveNavModule =
     isB2bNoPosPreset
@@ -695,11 +699,13 @@ const MainLayout: React.FC = () => {
       : requestedModule;
   const isPureB2bMode =
     isB2bNoPosPreset ||
-    currentModule === 'pure_distribution' ||
-    selectedBusinessUnit.toLowerCase() === 'pure_distribution' ||
-    String(currentUser?.division || '').toUpperCase() === 'PURE_DISTRIBUTION' ||
-    String(currentUser?.division || '').toUpperCase().startsWith('B2B_') ||
-    Boolean(currentUser?.b2bDivision);
+    (!isRetailPosPreset &&
+      (currentModule === 'pure_distribution' ||
+        (!isHybridControlledPreset &&
+          (selectedBusinessUnit.toLowerCase() === 'pure_distribution' ||
+            String(currentUser?.division || '').toUpperCase() === 'PURE_DISTRIBUTION' ||
+            String(currentUser?.division || '').toUpperCase().startsWith('B2B_') ||
+            Boolean(currentUser?.b2bDivision)))));
   const isAuthorized =
     allowedModules.includes(currentModule) || (isPureB2bMode && currentModule === 'pure_distribution');
   const isLight = theme === 'light';
@@ -709,7 +715,7 @@ const MainLayout: React.FC = () => {
     : isPureB2bMode
     ? canSwitchDivisions
     : allowedModules.length > 1;
-  // Fitur Tanya AI & Ask AI Manager HANYA aktif di dalam modul/workspace Manager (bukan di navbar umum atau divisi lain)
+  // Fitur Tanya AI & Ask AI Manager HANYA aktif di dalam modul/workspace Manager (bukan di navbar umum, Hub, atau POS Kasir)
   const effectiveB2bDivisionId: B2bDivisionId = isOwnerReadOnly
     ? 'finance_gl'
     : canSwitchDivisions
@@ -723,7 +729,7 @@ const MainLayout: React.FC = () => {
           isManagerSession &&
           !isOwnerReadOnly
       )
-    : canUseExecutiveAi(activeRbacRole);
+    : Boolean(!isWorkspaceHubOpen && currentModule !== 'pos' && canUseExecutiveAi(activeRbacRole));
   const activePillarMeta = HYBRID_MANAGEMENT_PILLARS.find((p) => p.id === currentModule);
   const activeB2bDivision = getB2bDivisionMeta(effectiveB2bDivisionId);
 
@@ -911,11 +917,26 @@ const MainLayout: React.FC = () => {
       return;
     }
 
-    if (card.targetNav === 'pos' && (workspaceHubConfig.posLocked || isB2bNoPosPreset)) {
+    if (
+      card.targetNav === 'pos' &&
+      (workspaceHubConfig.posLocked || isB2bNoPosPreset || !workspaceHubConfig.hasPos)
+    ) {
       showToast(
-        'Preset B2B_NO_POS aktif (hasPos=false, quotaLoket=0): Modul POS & kasir dikunci penuh.',
+        language === 'en'
+          ? 'B2B_NO_POS preset active (hasPos=false, quotaLoket=0): POS Cashier module is fully locked.'
+          : 'Preset B2B_NO_POS aktif (hasPos=false, quotaLoket=0): Modul POS & kasir dikunci penuh.',
         'warning'
       );
+      return;
+    }
+
+    if (!canAccessModule(activeRbacRole, card.targetNav)) {
+      const deniedMsg =
+        language === 'en'
+          ? `Access denied: Role ${activeRbacRole} cannot open ${card.title}.`
+          : `Akses ditolak: Peran ${activeRbacRole} tidak memiliki izin membuka modul ${card.title}.`;
+      addAuditLog('RBAC_ACCESS_DENIED', deniedMsg, 'WARNING');
+      showToast(deniedMsg, 'warning');
       return;
     }
 
@@ -956,11 +977,25 @@ const MainLayout: React.FC = () => {
   };
 
   const handleSelectWorkspaceHubCard = (card: WorkspaceHubCardDef) => {
-    if (card.targetNav === 'pos' && (workspaceHubConfig.posLocked || isB2bNoPosPreset)) {
+    if (
+      card.targetNav === 'pos' &&
+      (workspaceHubConfig.posLocked || isB2bNoPosPreset || !workspaceHubConfig.hasPos)
+    ) {
       showToast(
-        'Preset B2B_NO_POS aktif (hasPos=false, quotaLoket=0): Modul POS & kasir dikunci penuh.',
+        language === 'en'
+          ? 'B2B_NO_POS preset active (hasPos=false, quotaLoket=0): POS Cashier module is fully locked.'
+          : 'Preset B2B_NO_POS aktif (hasPos=false, quotaLoket=0): Modul POS & kasir dikunci penuh.',
         'warning'
       );
+      return;
+    }
+    if (card.targetNav !== 'audit_log' && !canAccessModule(activeRbacRole, card.targetNav)) {
+      const deniedMsg =
+        language === 'en'
+          ? `Access denied: Role ${activeRbacRole} does not have permission to open ${card.title}.`
+          : `Akses ditolak: Peran ${activeRbacRole} tidak memiliki izin membuka modul ${card.title}.`;
+      addAuditLog('RBAC_ACCESS_DENIED', deniedMsg, 'WARNING');
+      showToast(deniedMsg, 'warning');
       return;
     }
     setPendingHubCard(card);
@@ -1685,11 +1720,17 @@ const MainLayout: React.FC = () => {
                   ? 'bg-sky-50 hover:bg-sky-100 border-sky-200 text-sky-800'
                   : 'bg-cyan-500/10 hover:bg-cyan-500/20 border-cyan-500/35 text-cyan-300'
               }`}
-              title={isB2bNoPosPreset ? t('nav_back_portal_6div') : t('nav_back_portal_ops')}
+              title={
+                workspaceHubConfig.layout === 'six_division_bars'
+                  ? t('nav_back_portal_6div')
+                  : t('nav_back_portal_ops')
+              }
             >
               <Layers className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden md:inline">
-                {isB2bNoPosPreset ? t('nav_portal_6div') : t('nav_portal_ops')}
+                {workspaceHubConfig.layout === 'six_division_bars'
+                  ? t('nav_portal_6div')
+                  : t('nav_portal_ops')}
               </span>
             </button>
           )}
@@ -1762,7 +1803,9 @@ const MainLayout: React.FC = () => {
       {/* Konten Modul Aktif */}
       <main
         className={`flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 ${
-          isWorkspaceHubOpen && isB2bNoPosPreset ? 'pt-3 pb-6' : 'pt-3 pb-20'
+          isWorkspaceHubOpen && workspaceHubConfig.layout === 'six_division_bars'
+            ? 'pt-3 pb-6'
+            : 'pt-3 pb-20'
         }`}
       >
         {remoteMaintenanceLock.locked &&
@@ -1795,6 +1838,7 @@ const MainLayout: React.FC = () => {
             isCardUsingDefaultPin={(card) =>
               isDivisionUsingDefaultPin(card.b2bDivision || card.targetNav)
             }
+            canAccessPos={canAccessModule(activeRbacRole, 'pos')}
           />
         ) : isHubAuditLogOpen ? (
           <div className="max-w-6xl mx-auto w-full space-y-4">
@@ -1824,7 +1868,11 @@ const MainLayout: React.FC = () => {
                 }`}
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>{isB2bNoPosPreset ? t('nav_back_portal_6div') : t('nav_back_portal_ops')}</span>
+                <span>
+                  {workspaceHubConfig.layout === 'six_division_bars'
+                    ? t('nav_back_portal_6div')
+                    : t('nav_back_portal_ops')}
+                </span>
               </button>
             </div>
             <ExecutiveAuditLogTab isDark={!isLight} />

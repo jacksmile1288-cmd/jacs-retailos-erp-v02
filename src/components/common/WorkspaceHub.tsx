@@ -30,6 +30,7 @@ interface WorkspaceHubProps {
   isLight: boolean;
   onSelectCard: (card: WorkspaceHubCardDef) => void;
   isCardUsingDefaultPin?: (card: WorkspaceHubCardDef) => boolean;
+  canAccessPos?: boolean;
 }
 
 const HUB_PRIVACY_STORAGE_KEY = 'jacs_hub_privacy_mode_v1';
@@ -125,6 +126,7 @@ export const WorkspaceHub: React.FC<WorkspaceHubProps> = ({
   entityName,
   isLight,
   onSelectCard,
+  canAccessPos = true,
 }) => {
   const { language } = useApp();
   const [isPrivacyMode, setIsPrivacyMode] = useState<boolean>(() => {
@@ -153,6 +155,7 @@ export const WorkspaceHub: React.FC<WorkspaceHubProps> = ({
         data-preset={config.presetId}
         data-entry-route={config.entryRoute}
         data-layout="six_division_grid_3x2"
+        data-pos-enabled={String(config.hasPos && !config.posLocked)}
         data-privacy-mode={String(isPrivacyMode)}
         data-language={language || 'id'}
         className="max-w-6xl mx-auto w-full min-h-[calc(100vh-140px)] flex flex-col justify-center py-6 sm:py-10 px-2 sm:px-4 space-y-4"
@@ -186,23 +189,48 @@ export const WorkspaceHub: React.FC<WorkspaceHubProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-3 auto-rows-fr gap-3.5 items-stretch">
           {config.cards.map((bar) => {
             const neon = NEON_BAR_STYLES[bar.accent];
-            const isLocked = Boolean(bar.locked);
+            const isLocked =
+              Boolean(bar.locked) ||
+              (bar.targetNav === 'pos' && (config.posLocked || !config.hasPos));
+            const isActivePosCard = !isLocked && bar.targetNav === 'pos';
+            const isRbacRestrictedPos = isActivePosCard && !canAccessPos;
             const i18nDivKey = bar.id === 'pos_locked' ? 'pos' : bar.id;
+            const descKey =
+              config.presetId === 'B2B_NO_POS' ||
+              bar.id === 'pos_locked' ||
+              bar.id === 'pos_workspace' ||
+              bar.id === 'pos_lane'
+                ? `div.${i18nDivKey}.desc`
+                : `div.${config.presetId === 'RETAIL_POS' ? 'retail' : 'hybrid'}_${bar.id}.desc`;
             const cardTitle = getTranslatedText(language, `div.${i18nDivKey}.title`, undefined, bar.title);
-            const cardSub = getTranslatedText(language, `div.${i18nDivKey}.desc`, undefined, bar.subtitle);
+            const cardSub = getTranslatedText(language, descKey, undefined, bar.subtitle);
             const lockedBadgeText = getTranslatedText(
               language,
               'div.pos.badge',
               undefined,
               bar.lockedLabel || 'Terkunci / Nonaktif'
             );
+            const activeOnBadgeText = getTranslatedText(
+              language,
+              'div.pos.on',
+              undefined,
+              bar.activeBadge || 'ON'
+            );
+            const rbacLockedText = getTranslatedText(
+              language,
+              'div.pos.rbacLocked',
+              undefined,
+              'Akses Terbatas'
+            );
             return (
               <button
                 key={bar.id}
                 type="button"
                 id={`hub-card-${bar.id}`}
+                data-pos-state={bar.targetNav === 'pos' ? (isLocked ? 'locked' : 'active') : undefined}
+                data-rbac-allowed={bar.targetNav === 'pos' ? String(canAccessPos) : undefined}
                 disabled={isLocked}
-                aria-disabled={isLocked}
+                aria-disabled={isLocked || isRbacRestrictedPos}
                 onClick={() => {
                   if (!isLocked) onSelectCard(bar);
                 }}
@@ -248,6 +276,30 @@ export const WorkspaceHub: React.FC<WorkspaceHubProps> = ({
                       </span>
                     ) : (
                       <>
+                        {isActivePosCard && (
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border shrink-0 ${
+                              isLight
+                                ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
+                                : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                            }`}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                            {activeOnBadgeText}
+                          </span>
+                        )}
+                        {isRbacRestrictedPos && (
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md border shrink-0 ${
+                              isLight
+                                ? 'bg-amber-100 border-amber-300 text-amber-800'
+                                : 'bg-amber-500/20 border-amber-400/45 text-amber-200'
+                            }`}
+                          >
+                            <Lock className="w-2.5 h-2.5" />
+                            {rbacLockedText}
+                          </span>
+                        )}
                         {bar.laneScope && (
                           <span
                             className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${

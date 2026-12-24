@@ -39,6 +39,7 @@ export interface WorkspaceHubCardDef {
   accent: 'sky' | 'emerald' | 'indigo' | 'amber' | 'cyan' | 'slate' | 'pink' | 'rose';
   locked?: boolean;
   lockedLabel?: string;
+  activeBadge?: string;
 }
 
 export interface WorkspaceHubConfig {
@@ -134,19 +135,21 @@ export function resolveWorkspaceHubConfig(
   }
 
   if (presetId === 'HYBRID_CONTROLLED') {
-    const quota = Math.max(1, Number(options?.quotaLoket ?? 2));
+    const effectiveHasPos = options?.hasPos !== false;
+    const quota = effectiveHasPos ? Math.max(1, Number(options?.quotaLoket ?? 2)) : 0;
+    const posLocked = !effectiveHasPos;
     return {
       presetId: 'HYBRID_CONTROLLED',
       entryRoute: '/workspace/switcher',
-      hasPos: true,
+      hasPos: effectiveHasPos,
       quotaLoket: quota,
       namespaceKey,
-      posLocked: false,
-      hiddenModules: [],
-      layout: 'cards',
-      title: 'Workspace Hub — Hybrid Multi-Unit',
+      posLocked,
+      hiddenModules: posLocked ? ['pos', 'cashier'] : [],
+      layout: 'six_division_bars',
+      title: 'Hybrid Multi-Unit',
       subtitle:
-        'Mode terkontrol dengan isolasi namespace idempotency lane POS: dan B2B: terpisah.',
+        'Mode terkontrol 6 divisi dengan isolasi namespace idempotency lane POS: dan B2B: terpisah.',
       cards: [
         {
           id: 'manager',
@@ -156,95 +159,130 @@ export function resolveWorkspaceHubConfig(
           accent: 'indigo',
         },
         {
-          id: 'finance',
-          title: 'Finance',
-          subtitle: 'Jurnal konsolidasi, arus kas, piutang & penutupan periode',
-          targetNav: 'finance',
-          accent: 'emerald',
+          id: 'hr',
+          title: 'HR',
+          subtitle: 'SDM, absensi, shift kasir ritel & staf distribusi B2B',
+          targetNav: 'hr',
+          accent: 'pink',
         },
         {
-          id: 'pos_lane',
-          title: 'POS Lane',
-          subtitle: 'Terminal kasir ritel terisolasi (namespace POS:)',
-          targetNav: 'pos',
-          laneScope: 'POS:',
+          id: 'warehouse',
+          title: 'Warehouse',
+          subtitle: 'Gudang & integrasi DO-B2B, stok lintas unit & ePOD (lane B2B:)',
+          targetNav: 'pure_distribution',
+          b2bDivision: 'warehouse_logistics',
+          laneScope: 'B2B:',
           accent: 'cyan',
         },
         {
-          id: 'b2b_distribution',
-          title: 'B2B Distribution',
-          subtitle: 'Operasional grosir & DO B2B terisolasi (namespace B2B:)',
+          id: 'finance',
+          title: 'Finance',
+          subtitle: 'Jurnal konsolidasi POS & B2B, arus kas, piutang & tutup periode',
+          targetNav: 'finance',
+          accent: 'emerald',
+        },
+        posLocked
+          ? {
+              id: 'pos_locked',
+              title: 'POS Kasir',
+              subtitle: 'Terkunci / nonaktif (hasPos=false, quotaLoket=0)',
+              targetNav: 'pos',
+              accent: 'rose',
+              locked: true,
+              lockedLabel: 'Terkunci / Nonaktif',
+            }
+          : {
+              id: 'pos_lane',
+              title: 'POS Kasir',
+              subtitle: 'Terminal kasir ritel aktif, printer thermal & tutup shift (lane POS:)',
+              targetNav: 'pos',
+              laneScope: 'POS:',
+              accent: 'sky',
+              locked: false,
+              activeBadge: 'ON',
+            },
+        {
+          id: 'purchasing',
+          title: 'Purchasing',
+          subtitle: 'Pengadaan supplier, PO prinsipal & distribusi grosir (lane B2B:)',
           targetNav: 'pure_distribution',
-          b2bDivision: 'sales_crm',
+          b2bDivision: 'procurement_ap',
           laneScope: 'B2B:',
-          accent: 'sky',
-        },
-        {
-          id: 'workspace_switcher',
-          title: 'Workspace Switcher',
-          subtitle: 'Pindah cepat antar unit ritel, distribusi & modul manajemen',
-          targetNav: 'executive',
-          accent: 'slate',
-        },
-        {
-          id: 'audit_log',
-          title: 'Audit Log',
-          subtitle: 'Jejak audit lintas lane POS:/B2B:, preflight & otorisasi PIN',
-          targetNav: 'audit_log',
           accent: 'amber',
         },
       ],
     };
   }
 
-  const retailQuota = Math.max(1, Number(options?.quotaLoket ?? 2));
+  const effectiveRetailHasPos = options?.hasPos !== false;
+  const retailQuota = effectiveRetailHasPos ? Math.max(1, Number(options?.quotaLoket ?? 2)) : 0;
+  const retailPosLocked = !effectiveRetailHasPos;
   return {
     presetId: 'RETAIL_POS',
     entryRoute: '/pos/workspace',
-    hasPos: true,
+    hasPos: effectiveRetailHasPos,
     quotaLoket: retailQuota,
     namespaceKey,
-    posLocked: false,
-    hiddenModules: ['b2b_do_epod_gl'],
-    layout: 'cards',
-    title: 'Workspace Hub — Retail POS',
+    posLocked: retailPosLocked,
+    hiddenModules: retailPosLocked ? ['pos', 'cashier', 'b2b_do_epod_gl'] : ['b2b_do_epod_gl'],
+    layout: 'six_division_bars',
+    title: 'Retail POS',
     subtitle:
-      'Operasional toko ritel aktif dengan terminal kasir POS, kontrol stok, keuangan & audit log.',
+      'Operasional toko ritel 6 divisi dengan terminal kasir POS aktif, stok, keuangan & pengadaan.',
     cards: [
       {
         id: 'manager',
         title: 'Manager',
-        subtitle: 'Dashboard eksekutif, performa penjualan & monitoring toko',
+        subtitle: 'Dashboard eksekutif, performa penjualan & monitoring toko ritel',
         targetNav: 'executive',
         accent: 'indigo',
       },
       {
-        id: 'finance',
-        title: 'Finance',
-        subtitle: 'Laporan kas, jurnal penjualan, hutang-piutang & laba rugi',
-        targetNav: 'finance',
-        accent: 'emerald',
+        id: 'hr',
+        title: 'HR',
+        subtitle: 'SDM, absensi, jadwal shift kasir & penggajian toko',
+        targetNav: 'hr',
+        accent: 'pink',
       },
       {
-        id: 'pos_workspace',
-        title: 'POS Workspace',
-        subtitle: 'Buka terminal kasir, transaksi struk & tutup shift',
-        targetNav: 'pos',
-        laneScope: 'POS:',
+        id: 'warehouse',
+        title: 'Warehouse',
+        subtitle: 'Mutasi gudang, stok SKU produk & pemenuhan rak toko',
+        targetNav: 'warehouse',
         accent: 'cyan',
       },
       {
-        id: 'stock_cashier',
-        title: 'Stok & Kasir',
-        subtitle: 'Mutasi gudang, monitoring stok produk & kesiapan loket kasir',
-        targetNav: 'warehouse',
-        accent: 'sky',
+        id: 'finance',
+        title: 'Finance',
+        subtitle: 'Laporan kas, jurnal penjualan POS, hutang-piutang & laba rugi',
+        targetNav: 'finance',
+        accent: 'emerald',
       },
+      retailPosLocked
+        ? {
+            id: 'pos_locked',
+            title: 'POS Kasir',
+            subtitle: 'Terkunci / nonaktif (hasPos=false, quotaLoket=0)',
+            targetNav: 'pos',
+            accent: 'rose',
+            locked: true,
+            lockedLabel: 'Terkunci / Nonaktif',
+          }
+        : {
+            id: 'pos_workspace',
+            title: 'POS Kasir',
+            subtitle: 'Terminal kasir POS aktif, scan barcode, loket & struk thermal (lane POS:)',
+            targetNav: 'pos',
+            laneScope: 'POS:',
+            accent: 'sky',
+            locked: false,
+            activeBadge: 'ON',
+          },
       {
-        id: 'audit_log',
-        title: 'Audit Log',
-        subtitle: 'Riwayat aktivitas sistem, preflight, void & perubahan konfigurasi',
-        targetNav: 'audit_log',
+        id: 'purchasing',
+        title: 'Purchasing',
+        subtitle: 'Pengadaan barang, PO supplier & penerimaan stok toko',
+        targetNav: 'purchasing',
         accent: 'amber',
       },
     ],
