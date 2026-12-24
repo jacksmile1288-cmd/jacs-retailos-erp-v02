@@ -9,6 +9,7 @@
  *     + direct ledger mutation guard & balanced reversal (Debit === Kredit)
  * (d) Offline queue retry, idempotency duplicate skip, HTTP 409 conflict handling & DLQ escalation
  * (e) Env validation & secret/PIN redaction boundary
+ * (f) Operational preset transitions (RETAIL_POS, B2B_NO_POS, HYBRID_CONTROLLED), preflight FAIL lock & entryRoute redirect
  */
 
 import { syncTerminalProfiles } from './terminalConfigUtils';
@@ -27,6 +28,14 @@ import {
   redactSensitiveLogText,
   validatePublicHttpUrl,
 } from './envConfig';
+import {
+  buildScopedIdempotencyKey,
+  enforcePresetRegulation,
+  evaluateActivationPreflight,
+  getDefaultPresetNamespaceConfig,
+  getPresetNamespaceKey,
+  isValidEntryRoute,
+} from './preflightEvaluator';
 
 export interface SmokeCheckAssertion {
   name: string;
@@ -35,7 +44,7 @@ export interface SmokeCheckAssertion {
 }
 
 export interface SmokeScenarioReport {
-  id: 'A' | 'B' | 'C' | 'D' | 'E';
+  id: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
   title: string;
   status: 'PASS' | 'FAIL';
   traceId: string;
@@ -603,6 +612,370 @@ function runScenarioE_EnvGuardAndRedaction(): SmokeScenarioReport {
   );
 }
 
+function runScenarioF_PresetTransitionsPreflightAndRedirect(): SmokeScenarioReport {
+  const started = Date.now();
+  const traceId = generateTraceId('SMK-F');
+  const assertions: SmokeCheckAssertion[] = [];
+
+  const presetSpecs = [
+    { id: 'RETAIL_POS', entryRoute: '/pos/workspace', hasPos: true, expectedNav: 'pos' },
+    { id: 'B2B_NO_POS', entryRoute: '/b2b/dashboard', hasPos: false, expectedNav: 'pure_distribution' },
+    { id: 'HYBRID_CONTROLLED', entryRoute: '/workspace/switcher', hasPos: true, expectedNav: 'executive' },
+  ] as const;
+
+  const resolveExitTarget = (route: string): string | null => {
+    if (!isValidEntryRoute(route)) return null;
+    if (route === '/pos/workspace') return 'pos';
+    if (route === '/b2b/dashboard') return 'pure_distribution';
+    if (route === '/workspace/switcher') return 'executive';
+    return null;
+  };
+
+  // 1. Happy-path transitions across RETAIL_POS -> B2B_NO_POS -> HYBRID_CONTROLLED
+  const transitionResults = presetSpecs.map((spec) => {
+    const evalRes = evaluateActivationPreflight({
+      entityName: 'PT JacS Uji Transisi',
+      presetId: spec.id,
+      entryRoute: spec.entryRoute,
+      hasPos: spec.hasPos,
+      configVersion: '2026.12.v1',
+      incompatibleActiveAddOns: [],
+      skipAutoSyncOnReset: true,
+      isProductionMode: true,
+      isDemoSandbox: false,
+    });
+    const navTarget = resolveExitTarget(spec.entryRoute);
+    return {
+      id: spec.id,
+      pass:
+        !evalRes.hasFail &&
+        evalRes.checks.every((c) => c.status === 'PASS') &&
+        navTarget === spec.expectedNav,
+      detail: `${spec.id}→${spec.entryRoute}(nav=${navTarget},hasPos=${spec.hasPos},status=${evalRes.overallStatus})`,
+    };
+  });
+  assertions.push({
+    name: 'Transisi & redirect PASS untuk RETAIL_POS, B2B_NO_POS, dan HYBRID_CONTROLLED tanpa fallback diam-diam ke POS',
+    pass: transitionResults.every((r) => r.pass),
+    detail: transitionResults.map((r) => r.detail).join(' | '),
+  });
+
+  // 2. FAIL block: empty entity name
+  const emptyNameEval = evaluateActivationPreflight({
+    entityName: '',
+    presetId: 'B2B_NO_POS',
+    entryRoute: '/b2b/dashboard',
+    hasPos: false,
+    configVersion: '2026.12.v1',
+    skipAutoSyncOnReset: true,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  assertions.push({
+    name: 'Blokir FAIL jika nama entitas kosong (aktivasi & keluar SUPERADMIN ditahan)',
+    pass:
+      emptyNameEval.hasFail &&
+      emptyNameEval.overallStatus === 'FAIL' &&
+      emptyNameEval.failedChecks.some((c) => c.key === 'IDENTITY_ROUTE_OK'),
+    detail: `status=${emptyNameEval.overallStatus}, fails=${emptyNameEval.failedChecks.map((c) => c.key).join(',')}`,
+  });
+
+  // 3. FAIL block: incompatible cross-mode add-on (MULTI_LANE_POS on B2B_NO_POS)
+  const crossModeEval = evaluateActivationPreflight({
+    entityName: 'PT JacS Distribusi B2B',
+    presetId: 'B2B_NO_POS',
+    entryRoute: '/b2b/dashboard',
+    hasPos: false,
+    configVersion: '2026.12.v1',
+    incompatibleActiveAddOns: ['MULTI_LANE_POS'],
+    skipAutoSyncOnReset: true,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  assertions.push({
+    name: 'Blokir FAIL jika add-on lintas-mode (MULTI_LANE_POS) aktif pada B2B_NO_POS',
+    pass:
+      crossModeEval.hasFail &&
+      crossModeEval.failedChecks.some(
+        (c) => c.key === 'IDENTITY_ROUTE_OK' && c.detail.includes('MULTI_LANE_POS')
+      ),
+    detail: `status=${crossModeEval.overallStatus}, reason=${crossModeEval.failedChecks[0]?.detail || '-'}`,
+  });
+
+  // 4. FAIL block: invalid entryRoute (no silent fallback to /pos/workspace)
+  const invalidRouteEval = evaluateActivationPreflight({
+    entityName: 'PT JacS Uji Route',
+    presetId: 'B2B_NO_POS',
+    entryRoute: '/unknown/route',
+    hasPos: false,
+    configVersion: '2026.12.v1',
+    skipAutoSyncOnReset: true,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  const invalidRedirect = resolveExitTarget('/unknown/route');
+  assertions.push({
+    name: 'Blokir FAIL untuk entryRoute tidak valid tanpa fallback diam-diam ke POS',
+    pass: invalidRouteEval.hasFail && invalidRedirect === null,
+    detail: `status=${invalidRouteEval.overallStatus}, redirect=${String(invalidRedirect)}`,
+  });
+
+  // 5. Non-fatal WARN (skipAutoSyncOnReset=false) stays distinguishable from fatal FAIL
+  const warnEval = evaluateActivationPreflight({
+    entityName: 'PT JacS Uji Warning',
+    presetId: 'HYBRID_CONTROLLED',
+    entryRoute: '/workspace/switcher',
+    hasPos: true,
+    configVersion: '2026.12.v1',
+    skipAutoSyncOnReset: false,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  assertions.push({
+    name: 'Warning non-fatal (skipAutoSyncOnReset=OFF) menghasilkan WARN untuk AUDIT_OVERRIDE, bukan FAIL fatal',
+    pass:
+      !warnEval.hasFail &&
+      warnEval.hasWarn &&
+      warnEval.warnChecks.some((c) => c.key === 'LEDGER_ISOLATION_OK'),
+    detail: `status=${warnEval.overallStatus}, warns=${warnEval.warnChecks.map((c) => c.key).join(',')}`,
+  });
+
+  return finalizeScenario(
+    'F',
+    'Transisi Preset RETAIL_POS, B2B_NO_POS, HYBRID_CONTROLLED (Blokir FAIL & Redirect PASS)',
+    traceId,
+    started,
+    assertions
+  );
+}
+
+function runScenarioG_PresetIsolationAndRegulation(): SmokeScenarioReport {
+  const started = Date.now();
+  const traceId = generateTraceId('SMK-G');
+  const assertions: SmokeCheckAssertion[] = [];
+
+  // 1. Strict per-preset namespace isolation (mutating RETAIL_POS must NOT touch B2B_NO_POS or HYBRID_CONTROLLED)
+  const store = new Map<string, string>();
+  const retailInit = getDefaultPresetNamespaceConfig('RETAIL_POS');
+  const b2bInit = getDefaultPresetNamespaceConfig('B2B_NO_POS');
+  const hybridInit = getDefaultPresetNamespaceConfig('HYBRID_CONTROLLED');
+  store.set(getPresetNamespaceKey('RETAIL_POS'), JSON.stringify(retailInit));
+  store.set(getPresetNamespaceKey('B2B_NO_POS'), JSON.stringify(b2bInit));
+  store.set(getPresetNamespaceKey('HYBRID_CONTROLLED'), JSON.stringify(hybridInit));
+
+  const retailSnapshotBefore = store.get(getPresetNamespaceKey('RETAIL_POS'));
+  const b2bSnapshotBefore = store.get(getPresetNamespaceKey('B2B_NO_POS'));
+  const hybridSnapshotBefore = store.get(getPresetNamespaceKey('HYBRID_CONTROLLED'));
+
+  // Mutate strictly RETAIL_POS namespace
+  const mutatedRetail = enforcePresetRegulation({
+    ...retailInit,
+    quotaLoket: 5,
+    enabledAddOns: ['MULTI_LANE_POS', 'THERMAL_WA_RECEIPT', 'WHOLESALE_MOQ_TEMPO', 'B2B_DO_EPOD_GL'],
+  });
+  store.set(getPresetNamespaceKey('RETAIL_POS'), JSON.stringify(mutatedRetail));
+
+  assertions.push({
+    name: 'Isolasi namespace ketat: mutasi RETAIL_POS tidak mengubah B2B_NO_POS maupun HYBRID_CONTROLLED',
+    pass:
+      getPresetNamespaceKey('RETAIL_POS') !== getPresetNamespaceKey('B2B_NO_POS') &&
+      getPresetNamespaceKey('RETAIL_POS') !== getPresetNamespaceKey('HYBRID_CONTROLLED') &&
+      store.get(getPresetNamespaceKey('RETAIL_POS')) !== retailSnapshotBefore &&
+      store.get(getPresetNamespaceKey('B2B_NO_POS')) === b2bSnapshotBefore &&
+      store.get(getPresetNamespaceKey('HYBRID_CONTROLLED')) === hybridSnapshotBefore &&
+      !mutatedRetail.enabledAddOns.includes('B2B_DO_EPOD_GL'),
+    detail: `retailQuota=${mutatedRetail.quotaLoket}, retailHasB2bAddon=${mutatedRetail.enabledAddOns.includes('B2B_DO_EPOD_GL')}, otherNamespacesUntouched=true`,
+  });
+
+  // 2. B2B_NO_POS automatic enforcement + FAIL when hasPos=false && quotaLoket > 0
+  const regulatedB2b = enforcePresetRegulation({
+    ...b2bInit,
+    hasPos: true,
+    quotaLoket: 3,
+    entryRoute: '/pos/workspace',
+    docPrefixes: { invoice: 'INV-POS', do: 'DO-POS', creditNote: 'CN-POS' },
+    enabledAddOns: ['MULTI_LANE_POS', 'THERMAL_WA_RECEIPT'],
+  });
+  const b2bQuotaViolationEval = evaluateActivationPreflight({
+    entityName: 'PT JacS Distribusi B2B',
+    presetId: 'B2B_NO_POS',
+    entryRoute: '/b2b/dashboard',
+    hasPos: false,
+    quotaLoket: 2,
+    docPrefixes: { invoice: 'INV-B2B', do: 'DO-B2B', creditNote: 'CN-B2B' },
+    configVersion: '2026.12.v1',
+    skipAutoSyncOnReset: true,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  const b2bPrefixViolationEval = evaluateActivationPreflight({
+    entityName: 'PT JacS Distribusi B2B',
+    presetId: 'B2B_NO_POS',
+    entryRoute: '/b2b/dashboard',
+    hasPos: false,
+    quotaLoket: 0,
+    docPrefixes: { invoice: 'INV-POS', do: 'DO-B2B', creditNote: 'CN-B2B' },
+    configVersion: '2026.12.v1',
+    skipAutoSyncOnReset: true,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  assertions.push({
+    name: 'Regulasi B2B_NO_POS memaksa hasPos=false, quotaLoket=0, /b2b/dashboard & INV-B2B/DO-B2B/CN-B2B serta FAIL jika dilanggar',
+    pass:
+      regulatedB2b.hasPos === false &&
+      regulatedB2b.quotaLoket === 0 &&
+      regulatedB2b.entryRoute === '/b2b/dashboard' &&
+      regulatedB2b.docPrefixes.invoice === 'INV-B2B' &&
+      regulatedB2b.docPrefixes.do === 'DO-B2B' &&
+      regulatedB2b.docPrefixes.creditNote === 'CN-B2B' &&
+      !regulatedB2b.enabledAddOns.includes('MULTI_LANE_POS') &&
+      b2bQuotaViolationEval.hasFail &&
+      b2bPrefixViolationEval.hasFail,
+    detail: `quotaViolation=${b2bQuotaViolationEval.overallStatus}, prefixViolation=${b2bPrefixViolationEval.overallStatus}`,
+  });
+
+  // 3. RETAIL_POS regulation: FAIL if B2B_DO_EPOD_GL active or route != /pos/workspace
+  const retailAddonFail = evaluateActivationPreflight({
+    entityName: 'Toko JacS Ritel',
+    presetId: 'RETAIL_POS',
+    entryRoute: '/pos/workspace',
+    hasPos: true,
+    quotaLoket: 2,
+    activeAddOns: ['MULTI_LANE_POS', 'B2B_DO_EPOD_GL'],
+    configVersion: '2026.12.v1',
+    skipAutoSyncOnReset: true,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  const retailRouteFail = evaluateActivationPreflight({
+    entityName: 'Toko JacS Ritel',
+    presetId: 'RETAIL_POS',
+    entryRoute: '/b2b/dashboard',
+    hasPos: true,
+    quotaLoket: 2,
+    configVersion: '2026.12.v1',
+    skipAutoSyncOnReset: true,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  assertions.push({
+    name: 'Regulasi RETAIL_POS memblokir add-on B2B_DO_EPOD_GL dan route selain /pos/workspace',
+    pass: retailAddonFail.hasFail && retailRouteFail.hasFail,
+    detail: `addonFail=${retailAddonFail.overallStatus}, routeFail=${retailRouteFail.overallStatus}`,
+  });
+
+  // 4. HYBRID_CONTROLLED regulation: strict lane idempotency key separation (POS: vs B2B:) & /workspace/switcher
+  const posKey = buildScopedIdempotencyKey('HYBRID_CONTROLLED', 'POS', '001');
+  const b2bKey = buildScopedIdempotencyKey('HYBRID_CONTROLLED', 'B2B', '001');
+  const hybridPass = evaluateActivationPreflight({
+    entityName: 'PT JacS Hybrid Group',
+    presetId: 'HYBRID_CONTROLLED',
+    entryRoute: '/workspace/switcher',
+    hasPos: true,
+    quotaLoket: 2,
+    idempotencyLaneSample: { posKey, b2bKey },
+    configVersion: '2026.12.v1',
+    skipAutoSyncOnReset: true,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  const hybridLaneFail = evaluateActivationPreflight({
+    entityName: 'PT JacS Hybrid Group',
+    presetId: 'HYBRID_CONTROLLED',
+    entryRoute: '/workspace/switcher',
+    hasPos: true,
+    quotaLoket: 2,
+    idempotencyLaneSample: { posKey: 'RAW-001', b2bKey: 'RAW-001' },
+    configVersion: '2026.12.v1',
+    skipAutoSyncOnReset: true,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  const hybridRouteFail = evaluateActivationPreflight({
+    entityName: 'PT JacS Hybrid Group',
+    presetId: 'HYBRID_CONTROLLED',
+    entryRoute: '/pos/workspace',
+    hasPos: true,
+    quotaLoket: 2,
+    idempotencyLaneSample: { posKey, b2bKey },
+    configVersion: '2026.12.v1',
+    skipAutoSyncOnReset: true,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  assertions.push({
+    name: 'HYBRID_CONTROLLED memisahkan idempotencyKey lane POS: vs B2B: dan mengunci /workspace/switcher',
+    pass:
+      posKey === 'POS:001' &&
+      b2bKey === 'B2B:001' &&
+      String(posKey) !== String(b2bKey) &&
+      !hybridPass.hasFail &&
+      hybridLaneFail.hasFail &&
+      hybridRouteFail.hasFail,
+    detail: `keys=${posKey}|${b2bKey}, pass=${hybridPass.overallStatus}, laneFail=${hybridLaneFail.overallStatus}, routeFail=${hybridRouteFail.overallStatus}`,
+  });
+
+  // 5. Business model regulation bound to preset namespace (B2B_NO_POS cannot retain SUPERMARKET; RETAIL_POS blocks DISTRIBUTOR_B2B)
+  const b2bSupermarketAttempt = enforcePresetRegulation({
+    ...b2bInit,
+    businessModelId: 'SUPERMARKET',
+  });
+  const b2bSupermarketPreflight = evaluateActivationPreflight({
+    entityName: 'PT JacS Distribusi B2B',
+    presetId: 'B2B_NO_POS',
+    businessModelId: 'SUPERMARKET',
+    entryRoute: '/b2b/dashboard',
+    hasPos: false,
+    quotaLoket: 0,
+    docPrefixes: { invoice: 'INV-B2B', do: 'DO-B2B', creditNote: 'CN-B2B' },
+    configVersion: '2026.12.v1',
+    skipAutoSyncOnReset: true,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  const retailDistPreflight = evaluateActivationPreflight({
+    entityName: 'Toko JacS Ritel',
+    presetId: 'RETAIL_POS',
+    businessModelId: 'DISTRIBUTOR_B2B',
+    entryRoute: '/pos/workspace',
+    hasPos: true,
+    quotaLoket: 2,
+    configVersion: '2026.12.v1',
+    skipAutoSyncOnReset: true,
+    isProductionMode: true,
+    isDemoSandbox: false,
+  });
+  const b2bDepoUpdate = enforcePresetRegulation({
+    ...b2bInit,
+    businessModelId: 'DEPO_DISTRIBUTOR',
+  });
+  store.set(getPresetNamespaceKey('B2B_NO_POS'), JSON.stringify(b2bDepoUpdate));
+  const retailAfterB2bModelChange = JSON.parse(store.get(getPresetNamespaceKey('RETAIL_POS')) || '{}');
+  const hybridAfterB2bModelChange = JSON.parse(store.get(getPresetNamespaceKey('HYBRID_CONTROLLED')) || '{}');
+  assertions.push({
+    name: 'Tipe bisnis terikat preset: B2B_NO_POS menolak SUPERMARKET, RETAIL_POS menolak DISTRIBUTOR_B2B, dan namespace lain terisolasi',
+    pass:
+      b2bSupermarketAttempt.businessModelId === 'DISTRIBUTOR_B2B' &&
+      b2bSupermarketPreflight.hasFail &&
+      retailDistPreflight.hasFail &&
+      b2bDepoUpdate.businessModelId === 'DEPO_DISTRIBUTOR' &&
+      b2bDepoUpdate.hasPos === false &&
+      b2bDepoUpdate.quotaLoket === 0 &&
+      retailAfterB2bModelChange.businessModelId === 'MINIMARKET' &&
+      hybridAfterB2bModelChange.businessModelId === 'SUPERMARKET',
+    detail: `b2bForced=${b2bSupermarketAttempt.businessModelId}, b2bSupermarketPF=${b2bSupermarketPreflight.overallStatus}, retailDistPF=${retailDistPreflight.overallStatus}, otherUntouched=true`,
+  });
+
+  return finalizeScenario(
+    'G',
+    'Isolasi Namespace Ketat & Regulasi Otomatis per Preset (RETAIL_POS / B2B_NO_POS / HYBRID_CONTROLLED)',
+    traceId,
+    started,
+    assertions
+  );
+}
+
 export async function runGoLiveIntegrationSmokeSuite(): Promise<SmokeSuiteReport> {
   const scenarios: SmokeScenarioReport[] = [
     runScenarioA_CleanSlateAndCloudPull(),
@@ -610,6 +983,8 @@ export async function runGoLiveIntegrationSmokeSuite(): Promise<SmokeSuiteReport
     runScenarioC_EpodGlReRunIdempotencyAndReversal(),
     await runScenarioD_OfflineRetryConflictAndDlq(),
     runScenarioE_EnvGuardAndRedaction(),
+    runScenarioF_PresetTransitionsPreflightAndRedirect(),
+    runScenarioG_PresetIsolationAndRegulation(),
   ];
 
   const passedScenarios = scenarios.filter((s) => s.status === 'PASS').length;

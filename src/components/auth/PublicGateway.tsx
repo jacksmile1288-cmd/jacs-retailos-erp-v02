@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Sun, Moon, ShieldCheck, Lock } from 'lucide-react';
+import { Sun, Moon, ShieldCheck, Lock, AlertTriangle, X } from 'lucide-react';
 import {
   RbacRole,
   loadActiveRoleOverride,
@@ -13,7 +13,7 @@ interface PublicGatewayProps {
   onLoginSuccess: (user: any) => void;
 }
 
-export const PublicGateway: React.FC<PublicGatewayProps> = () => {
+export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) => {
   const {
     theme,
     toggleTheme,
@@ -21,17 +21,25 @@ export const PublicGateway: React.FC<PublicGatewayProps> = () => {
     setIsSuperAdminAuthenticated,
     superAdminTab,
     setSuperAdminTab,
+    exitSuperAdminSession,
+    enterActiveBusinessWorkspace,
+    entryRoute,
   } = useApp();
 
   const isLight = theme === 'light';
   const [isSuperAdminOpen, setIsSuperAdminOpen] = useState<boolean>(false);
   const [isPinGateOpen, setIsPinGateOpen] = useState<boolean>(false);
+  const [exitBlockState, setExitBlockState] = useState<{
+    reason: string;
+    failedChecks: Array<{ key: string; detail: string }>;
+  } | null>(null);
   // Ephemeral in-memory session only (cleared on lock, expiry, refresh, or tab close)
   const [superAdminSession, setSuperAdminSession] = useState<{
     token: string;
     expiresAt: number;
   } | null>(null);
   const previousRoleOverrideRef = useRef<RbacRole | null>(null);
+  const didExitToWorkspaceRef = useRef<boolean>(false);
   const activeTokenRef = useRef<string | null>(null);
   activeTokenRef.current = superAdminSession?.token ?? null;
 
@@ -76,7 +84,7 @@ export const PublicGateway: React.FC<PublicGatewayProps> = () => {
   // Ensure RBAC override is restored and ephemeral token revoked cleanly if component unmounts
   useEffect(() => {
     return () => {
-      if (isSuperAdminOpen) {
+      if (isSuperAdminOpen && !didExitToWorkspaceRef.current) {
         saveActiveRoleOverride(previousRoleOverrideRef.current);
       }
       if (activeTokenRef.current) {
@@ -148,23 +156,86 @@ export const PublicGateway: React.FC<PublicGatewayProps> = () => {
   };
 
   const handleLockAndExitSuperAdmin = () => {
+    const exitResult = exitSuperAdminSession();
+    if (!exitResult.allowed || !exitResult.targetRoute) {
+      setExitBlockState({
+        reason:
+          exitResult.reason ||
+          'Keluar SUPERADMIN ditahan karena preflight berstatus FAIL.',
+        failedChecks: exitResult.failedChecks || [],
+      });
+      return;
+    }
+
+    didExitToWorkspaceRef.current = true;
+    setExitBlockState(null);
     const tokenToRevoke = superAdminSession?.token;
     setIsSuperAdminOpen(false);
     setIsPinGateOpen(false);
     setSuperAdminSession(null);
-    setIsSuperAdminAuthenticated(false);
-    saveActiveRoleOverride(previousRoleOverrideRef.current);
     if (tokenToRevoke) {
       void fetch('/api/superadmin/logout', {
         method: 'POST',
         headers: { Authorization: `Bearer ${tokenToRevoke}` },
       }).catch(() => {});
     }
+    try {
+      if (window.location.pathname !== exitResult.targetRoute) {
+        window.history.replaceState(null, '', exitResult.targetRoute);
+      }
+    } catch {}
+    onLoginSuccess({
+      targetRoute: exitResult.targetRoute,
+      presetId: exitResult.presetId,
+      openWorkspaceHub: exitResult.openWorkspaceHub !== false,
+    });
   };
+
+  const handleDirectWorkspaceEntry = useCallback(() => {
+    if (isSuperAdminOpen || isPinGateOpen) return;
+    const directResult = enterActiveBusinessWorkspace();
+    onLoginSuccess({
+      targetRoute: directResult.targetRoute,
+      presetId: directResult.presetId,
+      openWorkspaceHub: directResult.openWorkspaceHub !== false,
+    });
+  }, [enterActiveBusinessWorkspace, isPinGateOpen, isSuperAdminOpen, onLoginSuccess]);
+
+  useEffect(() => {
+    if (isSuperAdminOpen || isPinGateOpen) return;
+    const handleWindowEnter = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target.closest('button, a, input, select, textarea, [data-stop-direct-entry="true"]')
+      ) {
+        return;
+      }
+      e.preventDefault();
+      handleDirectWorkspaceEntry();
+    };
+    window.addEventListener('keydown', handleWindowEnter);
+    return () => window.removeEventListener('keydown', handleWindowEnter);
+  }, [handleDirectWorkspaceEntry, isPinGateOpen, isSuperAdminOpen]);
 
   return (
     <div
-      className={`relative h-screen w-full overflow-hidden flex flex-col justify-between font-sans transition-colors duration-200 ${
+      id="public-gateway-root"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' || isSuperAdminOpen || isPinGateOpen) return;
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          target.closest('button, a, input, select, textarea, [data-stop-direct-entry="true"]')
+        ) {
+          return;
+        }
+        e.preventDefault();
+        handleDirectWorkspaceEntry();
+      }}
+      className={`relative h-screen w-full overflow-hidden flex flex-col justify-between font-sans transition-colors duration-200 outline-none ${
         isLight
           ? 'bg-[linear-gradient(155deg,#F7FAFE_0%,#ECF2F9_48%,#F0F7F7_100%)] text-slate-900'
           : 'bg-[#070d1e] text-slate-100'
@@ -208,7 +279,11 @@ export const PublicGateway: React.FC<PublicGatewayProps> = () => {
 
         <button
           type="button"
-          onClick={toggleTheme}
+          data-stop-direct-entry="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleTheme();
+          }}
           className={`w-9 h-9 rounded-full border flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40 ${
             isLight
               ? 'bg-white/85 border-slate-900/[0.08] text-slate-600 shadow-[0_1px_3px_rgba(15,23,42,0.05)] hover:bg-white hover:text-slate-900 hover:shadow-[0_4px_12px_rgba(15,23,42,0.08)]'
@@ -225,8 +300,23 @@ export const PublicGateway: React.FC<PublicGatewayProps> = () => {
         </button>
       </header>
 
-      {/* CLEAN CENTER HERO — Frameless Logo & Balanced Hierarchy */}
-      <main className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-6 py-8 flex flex-col items-center justify-center">
+      {/* CLEAN CENTER HERO — Frameless Logo, Direct Entry Surface & Balanced Hierarchy */}
+      <main
+        id="public-gateway-direct-entry-surface"
+        role="button"
+        aria-label="Klik area utama atau tekan Enter untuk masuk langsung ke dashboard unit bisnis aktif"
+        onClick={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (
+            target &&
+            target.closest('button, a, input, select, textarea, [data-stop-direct-entry="true"]')
+          ) {
+            return;
+          }
+          handleDirectWorkspaceEntry();
+        }}
+        className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-6 py-8 flex flex-col items-center justify-center cursor-pointer"
+      >
         <div className="flex flex-col items-center text-center max-w-2xl mx-auto">
           {/* Frameless Logo with Soft Radial Glow */}
           <div className="relative flex items-center justify-center mb-6 sm:mb-7">
@@ -283,6 +373,14 @@ export const PublicGateway: React.FC<PublicGatewayProps> = () => {
           >
             Menyatukan transaksi kasir, stok multi-unit, rantai pasok, dan rekonsiliasi keuangan real-time dalam satu sistem terpusat.
           </p>
+
+          <p
+            className={`mt-5 text-[11px] font-mono tracking-wide ${
+              isLight ? 'text-sky-700/80' : 'text-cyan-400/80'
+            }`}
+          >
+            Klik area ini atau tekan Enter untuk masuk ke dashboard unit bisnis aktif
+          </p>
         </div>
       </main>
 
@@ -313,7 +411,12 @@ export const PublicGateway: React.FC<PublicGatewayProps> = () => {
 
         <button
           type="button"
-          onClick={handleOpenSuperAdmin}
+          id="btn-public-gateway-superadmin"
+          data-stop-direct-entry="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleOpenSuperAdmin();
+          }}
           className={`justify-self-center px-5 py-2 rounded-full border text-[11px] font-mono font-semibold uppercase tracking-[0.14em] flex items-center gap-2 transition-all duration-200 ease-out cursor-pointer whitespace-nowrap shrink-0 hover:-translate-y-px active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40 ${
             isLight
               ? 'bg-slate-900/[0.92] border-slate-900/[0.08] text-white shadow-[0_1px_2px_rgba(15,23,42,0.10),0_8px_18px_rgba(15,23,42,0.10)] hover:bg-slate-800 hover:shadow-[0_2px_4px_rgba(15,23,42,0.12),0_12px_24px_rgba(15,23,42,0.14)]'
@@ -389,6 +492,16 @@ export const PublicGateway: React.FC<PublicGatewayProps> = () => {
                 )}
               </button>
 
+              <span
+                className={`hidden sm:inline-flex font-mono text-[10px] px-2 py-0.5 rounded border ${
+                  isLight
+                    ? 'bg-slate-100 border-slate-300 text-slate-600'
+                    : 'bg-slate-800 border-slate-700 text-slate-300'
+                }`}
+                title="Target rute aktif saat keluar SUPERADMIN"
+              >
+                → {entryRoute}
+              </span>
               <button
                 type="button"
                 onClick={handleLockAndExitSuperAdmin}
@@ -403,6 +516,44 @@ export const PublicGateway: React.FC<PublicGatewayProps> = () => {
               </button>
             </div>
           </div>
+
+          {exitBlockState && (
+            <div
+              role="alert"
+              className={`shrink-0 px-6 py-3 border-b flex items-start justify-between gap-3 text-xs ${
+                isLight
+                  ? 'bg-rose-50 border-rose-300 text-rose-900'
+                  : 'bg-rose-950/70 border-rose-500/50 text-rose-100'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-bold">
+                    Keluar SUPERADMIN Ditahan — Preflight FAIL
+                  </div>
+                  <p className="text-[11px] opacity-90">{exitBlockState.reason}</p>
+                  {exitBlockState.failedChecks.length > 0 && (
+                    <ul className="list-disc list-inside font-mono text-[10px] space-y-0.5 opacity-95">
+                      {exitBlockState.failedChecks.map((fc, idx) => (
+                        <li key={idx}>
+                          {fc.key}: {fc.detail}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExitBlockState(null)}
+                className="p-1 rounded hover:bg-rose-500/20 cursor-pointer shrink-0"
+                aria-label="Tutup peringatan blokir"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
 
           {/* Full SuperAdminModule Content */}
           <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 sm:p-6">

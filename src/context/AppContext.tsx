@@ -6,6 +6,18 @@ import { saveThermalPrintSettings } from '../utils/printSettingsUtils';
 import { saveWhatsAppSettings } from '../utils/whatsappFormatter';
 import { redactSensitiveLogText, verifySuperAdminPinWithServer } from '../utils/envConfig';
 import {
+  buildScopedIdempotencyKey,
+  evaluateActivationPreflight,
+  getPresetNamespaceKey,
+  isValidEntryRoute,
+  loadPresetNamespaceConfig,
+  resolveAutoBootModeFromStorage,
+  resolveBootPresetNamespace,
+  resolvePresetNamespaceLanguage,
+  savePresetNamespaceConfig,
+  savePresetNamespaceLanguage,
+} from '../utils/preflightEvaluator';
+import {
   DEFAULT_CASH_SHORTAGE_TOLERANCE_LIMIT,
   enqueueLivePayrollAdjustment,
   evaluateCashShortageClosingRule,
@@ -130,10 +142,19 @@ import {
   canManageGovernance,
   canManageUsersAndRoles,
   canResetSupervisorPin,
+  createRoleProfileUser,
+  isManagerAuthority,
   isOwnerReadOnlyOperational,
+  loadSavedB2bDivision,
   resolveRbacRole,
+  saveActiveRoleOverride,
   TerminalActionId,
 } from '../utils/rbacPermissions';
+import {
+  resolvePresetIdFromRoute,
+  resolveWorkspaceHubConfig,
+  WorkspaceHubConfig,
+} from '../utils/workspaceHubResolver';
 import {
   BUILDING_HARDWARE_PRODUCTS,
   FASHION_APPAREL_PRODUCTS,
@@ -255,7 +276,11 @@ import {
   pushTransactionToGAS,
   pushStockMovementToGAS,
 } from '../services/gasSyncService';
-import { verifyAndDecodeSession, hashSha256 } from '../utils/securityUtils';
+import {
+  verifyAndDecodeSession,
+  signSessionPayload,
+  hashSha256,
+} from '../utils/securityUtils';
 import { clearB2bGlQueue } from '../utils/glValidator';
 
 const LEGACY_TEST_AUDIT_REGEX =
@@ -423,6 +448,66 @@ export function calculateCashierCommission(
   };
 }
 
+export type OperationalPresetId = 'RETAIL_POS' | 'B2B_NO_POS' | 'HYBRID_CONTROLLED';
+
+export interface OperationalPresetDefinition {
+  id: OperationalPresetId;
+  entryRoute: '/pos/workspace' | '/b2b/dashboard' | '/workspace/switcher';
+  hasPos: boolean;
+  configVersion: string;
+}
+
+export const DEFAULT_PRESET_CONFIG_VERSION = '2026.12.v1';
+
+export const OPERATIONAL_PRESETS: Record<OperationalPresetId, OperationalPresetDefinition> = {
+  RETAIL_POS: {
+    id: 'RETAIL_POS',
+    entryRoute: '/pos/workspace',
+    hasPos: true,
+    configVersion: DEFAULT_PRESET_CONFIG_VERSION,
+  },
+  B2B_NO_POS: {
+    id: 'B2B_NO_POS',
+    entryRoute: '/b2b/dashboard',
+    hasPos: false,
+    configVersion: DEFAULT_PRESET_CONFIG_VERSION,
+  },
+  HYBRID_CONTROLLED: {
+    id: 'HYBRID_CONTROLLED',
+    entryRoute: '/workspace/switcher',
+    hasPos: true,
+    configVersion: DEFAULT_PRESET_CONFIG_VERSION,
+  },
+};
+
+export interface PersistedOperationalPresetConfig {
+  presetId: OperationalPresetId;
+  hasPos: boolean;
+  entryRoute: OperationalPresetDefinition['entryRoute'];
+  configVersion: string;
+}
+
+export function isValidOperationalPresetId(value: unknown): value is OperationalPresetId {
+  return value === 'RETAIL_POS' || value === 'B2B_NO_POS' || value === 'HYBRID_CONTROLLED';
+}
+
+export function resolveOperationalPresetConfig(
+  presetId: OperationalPresetId,
+  configVersion?: string
+): PersistedOperationalPresetConfig {
+  const def = OPERATIONAL_PRESETS[presetId];
+  const normalizedVersion =
+    typeof configVersion === 'string' && configVersion.trim()
+      ? configVersion.trim()
+      : def.configVersion;
+  return {
+    presetId: def.id,
+    hasPos: def.hasPos,
+    entryRoute: def.entryRoute,
+    configVersion: normalizedVersion,
+  };
+}
+
 export interface AppContextType {
   theme: 'dark' | 'light';
   setTheme: (t: 'dark' | 'light') => void;
@@ -442,7 +527,25 @@ export interface AppContextType {
   setActiveUser: React.Dispatch<React.SetStateAction<User | null>>;
   isSuperAdminAuthenticated: boolean;
   setIsSuperAdminAuthenticated: React.Dispatch<React.SetStateAction<boolean>>;
-  exitSuperAdminSession: () => void;
+  exitSuperAdminSession: () => {
+    allowed: boolean;
+    targetRoute?: OperationalPresetDefinition['entryRoute'];
+    presetId?: OperationalPresetId;
+    openWorkspaceHub?: boolean;
+    reason?: string;
+    failedChecks?: Array<{ key: string; detail: string }>;
+  };
+  enterActiveBusinessWorkspace: () => {
+    targetRoute: OperationalPresetDefinition['entryRoute'];
+    presetId: OperationalPresetId;
+    openWorkspaceHub: boolean;
+    entityName: string;
+  };
+  isWorkspaceHubOpen: boolean;
+  setIsWorkspaceHubOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  openWorkspaceHub: () => void;
+  closeWorkspaceHub: () => void;
+  workspaceHubConfig: WorkspaceHubConfig;
   emergencySessionReset: () => void;
   superAdminTab: string;
   setSuperAdminTab: React.Dispatch<React.SetStateAction<string>>;
@@ -461,6 +564,20 @@ export interface AppContextType {
   superAdminCodeHash: string;
   superAdminCodeUpdatedAt: string | null;
   verifyDivisionPin: (divisionId: string, pin: string) => Promise<boolean>;
+  verifyDivisionAccessPin: (
+    divisionId: string,
+    pin: string
+  ) => Promise<{
+    allowed: boolean;
+    locked?: boolean;
+    remainingSec?: number;
+    attemptsRemaining?: number;
+    usedDefaultPin?: boolean;
+    error?: string;
+  }>;
+  isDivisionUsingDefaultPin: (divisionId: string) => boolean;
+  pinFailedAttempts: number;
+  pinLockoutUntil: number;
   updateDivisionPin: (divisionId: string, newPin: string) => Promise<{ success: boolean; hash?: string; message: string }>;
   verifySuperAdminAuthorityCode: (code: string) => Promise<boolean>;
   updateSuperAdminAuthorityCode: (oldCode: string, newCode: string) => Promise<{ success: boolean; hash?: string; message: string }>;
@@ -905,6 +1022,14 @@ export interface AppContextType {
   }) => { success: boolean; message: string };
   skipAutoSyncOnReset: boolean;
   setSkipAutoSyncOnReset: (enabled: boolean) => void;
+  operationalPresetConfig: PersistedOperationalPresetConfig;
+  configVersion: string;
+  entryRoute: OperationalPresetDefinition['entryRoute'];
+  hasPos: boolean;
+  setOperationalPreset: (
+    presetId: OperationalPresetId,
+    options?: { configVersion?: string }
+  ) => PersistedOperationalPresetConfig;
   isLedgerReset: boolean;
   isMasterCatalogWiped: boolean;
   isIntegratedDemoMode: boolean;
@@ -1090,6 +1215,9 @@ const INTEGRATED_DEMO_MODE_KEY = `${STORAGE_PREFIX}integrated_demo_mode_v1`;
 const IDLE_AUTOLOCK_MINUTES_KEY = `${STORAGE_PREFIX}idle_autolock_minutes_v1`;
 const SECURITY_SHIELD_STATS_KEY = `${STORAGE_PREFIX}security_shield_stats_v1`;
 const SKIP_AUTO_SYNC_ON_RESET_KEY = `${STORAGE_PREFIX}skip_auto_sync_on_reset_v1`;
+const OPERATIONAL_PRESET_CONFIG_KEY = `${STORAGE_PREFIX}operational_preset_config_v1`;
+const WORKSPACE_HUB_OPEN_STORAGE_KEY = 'jacs_workspace_hub_open_v1';
+const EXPLICIT_LOGOUT_FLAG_KEY = 'jacs_explicit_logout_v1';
 const ALL_DIVISION_IDS = ['executive', 'finance', 'purchasing', 'pos', 'warehouse', 'hr'] as const;
 
 const parseErrorStackSummary = (
@@ -1326,23 +1454,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const auditContext = useAudit();
 
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [language, setLanguageState] = useState<LanguageMode>(() => {
-    try {
-      const savedLang = localStorage.getItem('jacs_app_language_v1');
-      if (savedLang === 'en' || savedLang === 'id') {
-        return savedLang;
-      }
-    } catch {}
-    return 'id';
-  });
-
-  const setLanguage = useCallback((nextLang: LanguageMode) => {
-    const validLang: LanguageMode = nextLang === 'en' ? 'en' : 'id';
-    setLanguageState(validLang);
-    try {
-      localStorage.setItem('jacs_app_language_v1', validLang);
-    } catch {}
-  }, []);
 
   const [activeCashierQuota, setActiveCashierQuotaState] = useState<number>(() =>
     getStoredActiveCashierQuota()
@@ -1373,55 +1484,323 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [pinFailedAttempts, setPinFailedAttempts] = useState<number>(0);
   const [pinLockoutUntil, setPinLockoutUntil] = useState<number>(0);
 
+  const bootState = useMemo(() => {
+    try {
+      const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+      const explicitLogout =
+        typeof localStorage !== 'undefined' &&
+        (localStorage.getItem(EXPLICIT_LOGOUT_FLAG_KEY) === 'true' ||
+          sessionStorage.getItem(EXPLICIT_LOGOUT_FLAG_KEY) === 'true');
+      let savedOpPresetId: OperationalPresetId | null = null;
+      let savedConfigVersion: string | undefined;
+      try {
+        const rawOp = localStorage.getItem(OPERATIONAL_PRESET_CONFIG_KEY);
+        if (rawOp) {
+          const parsed = JSON.parse(rawOp) as Partial<PersistedOperationalPresetConfig> | null;
+          if (parsed && isValidOperationalPresetId(parsed.presetId)) {
+            savedOpPresetId = parsed.presetId;
+            savedConfigVersion = parsed.configVersion;
+          }
+        }
+      } catch {}
+      const hasPersistedProfileKey = (() => {
+        try {
+          if (typeof localStorage === 'undefined') return false;
+          if (IS_DEMO_SANDBOX) {
+            return Boolean(sessionStorage.getItem(`${DEMO_SANDBOX_PREFIX}active_business_profile_v1`));
+          }
+          if (localStorage.getItem(ACTIVE_BUSINESS_PROFILE_STORAGE_KEY)) return true;
+          return [
+            'jacs_erp_business_profile',
+            'jacs_company_profile',
+            'jacs_retailos_erp_v2_2_business_profile',
+            'jacs_business_profile',
+            'jacs_retailos_business_profile',
+            'jacs_active_business_profile',
+          ].some((k) => Boolean(localStorage.getItem(k)));
+        } catch {
+          return false;
+        }
+      })();
+      const loadedProfile = hasPersistedProfileKey
+        ? loadActiveBusinessProfileFromStorage({
+            ...DEFAULT_BUSINESS_PROFILE,
+            name: '',
+            category: 'Minimarket',
+            address: '',
+            phone: '',
+            email: '',
+            companyName: '',
+            brandTitle: 'JacS ERP Enterprise V2',
+            tagline: '',
+            currency: 'IDR',
+            isConfigured: false,
+          })
+        : null;
+      const selectedBusinessUnit =
+        typeof localStorage !== 'undefined'
+          ? localStorage.getItem('jacs_selected_business_unit') ||
+            sessionStorage.getItem('jacs_selected_business_unit')
+          : null;
+      const routePreset = resolvePresetIdFromRoute(pathname);
+      const bootNs = resolveBootPresetNamespace(pathname, savedOpPresetId);
+      const autoBoot = resolveAutoBootModeFromStorage({
+        pathname,
+        preferredPresetId: savedOpPresetId,
+        profile: loadedProfile,
+        selectedBusinessUnit,
+      });
+      const resolvedPresetId: OperationalPresetId = autoBoot.presetId;
+      const hasSavedBusinessUnit = autoBoot.hasSavedBusinessUnit;
+      const hasActiveNonSuperAdminSession = Boolean(
+        !explicitLogout && (autoBoot.hasActiveSession || autoBoot.hasSavedBusinessUnit)
+      );
+      return {
+        pathname,
+        explicitLogout,
+        routePreset,
+        bootNs: autoBoot.namespaceConfig || bootNs,
+        resolvedPresetId,
+        resolvedEntryRoute: autoBoot.entryRoute,
+        resolvedEntityName: autoBoot.entityName,
+        hasPersistedProfileKey,
+        hasSavedBusinessUnit,
+        savedConfigVersion: autoBoot.namespaceConfig?.configVersion || bootNs?.configVersion || savedConfigVersion,
+        hasActiveNonSuperAdminSession,
+      };
+    } catch {
+      return {
+        pathname: '/',
+        explicitLogout: false,
+        routePreset: null,
+        bootNs: null,
+        resolvedPresetId: 'RETAIL_POS' as OperationalPresetId,
+        resolvedEntryRoute: '/pos/workspace' as OperationalPresetDefinition['entryRoute'],
+        resolvedEntityName: 'Unit Bisnis Belum Dikonfigurasi',
+        hasPersistedProfileKey: false,
+        hasSavedBusinessUnit: false,
+        savedConfigVersion: undefined,
+        hasActiveNonSuperAdminSession: false,
+      };
+    }
+  }, []);
+
+  const activePresetIdRef = useRef<OperationalPresetId>(bootState.resolvedPresetId);
+
+  const [language, setLanguageState] = useState<LanguageMode>(() => {
+    try {
+      const nsLang = bootState.bootNs?.language;
+      if (nsLang === 'en' || nsLang === 'id') {
+        return nsLang;
+      }
+      return resolvePresetNamespaceLanguage(bootState.resolvedPresetId);
+    } catch {
+      return 'id';
+    }
+  });
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = language === 'en' ? 'en' : 'id';
+    }
+  }, [language]);
+
+  const setLanguage = useCallback((nextLang: LanguageMode) => {
+    const validLang: LanguageMode = nextLang === 'en' ? 'en' : 'id';
+    setLanguageState(validLang);
+    try {
+      savePresetNamespaceLanguage(activePresetIdRef.current, validLang);
+    } catch {}
+  }, []);
+
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     try {
+      if (bootState.explicitLogout) {
+        return null;
+      }
       const store = getAuthSessionStorage();
       const savedUser = store?.getItem(ACTIVE_USER_STORAGE_KEY);
-      if (!savedUser) return null;
-      const decoded = JSON.parse(atob(savedUser));
-      if (decoded && decoded.payload) {
-        if (Date.now() > (decoded.payload._expiresAt || 0)) {
+      if (savedUser) {
+        const decoded = JSON.parse(atob(savedUser));
+        const candidateUser = decoded?.payload
+          ? Date.now() > (decoded.payload._expiresAt || 0)
+            ? null
+            : (() => {
+                const { _expiresAt, _nonce, ...u } = decoded.payload;
+                return u as User;
+              })()
+          : (decoded as User);
+        if (candidateUser) {
+          const isSuperCandidate =
+            candidateUser.role === 'Super Admin' ||
+            String(candidateUser.division || '').toUpperCase().includes('SUPER');
+          if (!(isSuperCandidate && bootState.hasActiveNonSuperAdminSession)) {
+            return candidateUser;
+          }
+        } else {
           store?.removeItem(ACTIVE_USER_STORAGE_KEY);
-          return null;
         }
-        const { _expiresAt, _nonce, ...user } = decoded.payload;
-        return user as User;
       }
-      return JSON.parse(savedUser);
+      // Restore non-SUPERADMIN MANAGER Hub session synchronously when preset namespace or route is active
+      if (typeof window !== 'undefined') {
+        const hubFlag =
+          sessionStorage.getItem(WORKSPACE_HUB_OPEN_STORAGE_KEY) === 'true' ||
+          localStorage.getItem(WORKSPACE_HUB_OPEN_STORAGE_KEY) === 'true';
+        if (bootState.hasActiveNonSuperAdminSession || hubFlag) {
+          saveActiveRoleOverride('MANAGER');
+          return createRoleProfileUser('MANAGER', users || []);
+        }
+      }
+      return null;
     } catch {
       return null;
     }
   });
 
+  const [isWorkspaceHubOpen, setIsWorkspaceHubOpenState] = useState<boolean>(() => {
+    try {
+      if (bootState.explicitLogout) return false;
+      if (bootState.resolvedPresetId === 'B2B_NO_POS' && bootState.hasActiveNonSuperAdminSession) {
+        return true;
+      }
+      if (bootState.routePreset) {
+        const savedFlag =
+          sessionStorage.getItem(WORKSPACE_HUB_OPEN_STORAGE_KEY) ??
+          localStorage.getItem(WORKSPACE_HUB_OPEN_STORAGE_KEY);
+        return savedFlag !== 'false';
+      }
+      if (bootState.hasActiveNonSuperAdminSession) {
+        return true;
+      }
+      return (
+        sessionStorage.getItem(WORKSPACE_HUB_OPEN_STORAGE_KEY) === 'true' ||
+        localStorage.getItem(WORKSPACE_HUB_OPEN_STORAGE_KEY) === 'true'
+      );
+    } catch {
+      return false;
+    }
+  });
+
+  const setIsWorkspaceHubOpen = useCallback(
+    (action: React.SetStateAction<boolean>) => {
+      setIsWorkspaceHubOpenState((prev) => {
+        const next = typeof action === 'function' ? (action as (p: boolean) => boolean)(prev) : action;
+        try {
+          sessionStorage.setItem(WORKSPACE_HUB_OPEN_STORAGE_KEY, next ? 'true' : 'false');
+          localStorage.setItem(WORKSPACE_HUB_OPEN_STORAGE_KEY, next ? 'true' : 'false');
+        } catch {}
+        return next;
+      });
+    },
+    []
+  );
+
+  const openWorkspaceHub = useCallback(() => {
+    setIsWorkspaceHubOpen(true);
+    setActiveNav('home');
+  }, [setIsWorkspaceHubOpen]);
+
+  const closeWorkspaceHub = useCallback(() => {
+    setIsWorkspaceHubOpen(false);
+  }, [setIsWorkspaceHubOpen]);
+
   useEffect(() => {
     const verifyStoredSession = async () => {
       try {
+        if (bootState.explicitLogout) return;
         const store = getAuthSessionStorage();
         const savedUser = store?.getItem(ACTIVE_USER_STORAGE_KEY);
-        if (!savedUser) return;
+        if (!savedUser) {
+          if (bootState.hasActiveNonSuperAdminSession) {
+            saveActiveRoleOverride('MANAGER');
+            const mgr = createRoleProfileUser('MANAGER', users || []);
+            setCurrentUser(mgr);
+            setIsSuperAdminAuthenticated(false);
+            void signSessionPayload(mgr)
+              .then((signed) => {
+                try {
+                  store?.setItem(ACTIVE_USER_STORAGE_KEY, signed);
+                } catch {}
+              })
+              .catch(() => {});
+          }
+          return;
+        }
         const restored = await verifyAndDecodeSession(savedUser);
         if (!restored) {
           store?.removeItem(ACTIVE_USER_STORAGE_KEY);
           store?.removeItem(SESSION_SIG_STORAGE_KEY);
-          setCurrentUser(null);
-          setIsSuperAdminAuthenticated(false);
-          showToast('Sesi kedaluwarsa atau integritas token tidak valid. Silakan login kembali.', 'warning');
+          if (bootState.hasActiveNonSuperAdminSession) {
+            saveActiveRoleOverride('MANAGER');
+            const mgr = createRoleProfileUser('MANAGER', users || []);
+            setCurrentUser(mgr);
+            setIsSuperAdminAuthenticated(false);
+          } else {
+            setCurrentUser(null);
+            setIsSuperAdminAuthenticated(false);
+            showToast('Sesi kedaluwarsa atau integritas token tidak valid. Silakan login kembali.', 'warning');
+          }
         } else {
-          setCurrentUser(restored);
-          if (restored.role === 'Super Admin' || restored.division === 'SUPER ADMIN') {
-            setIsSuperAdminAuthenticated(true);
+          const isSuperRestored =
+            restored.role === 'Super Admin' ||
+            String(restored.division || '').toUpperCase().includes('SUPER');
+          if (isSuperRestored && bootState.hasActiveNonSuperAdminSession) {
+            saveActiveRoleOverride('MANAGER');
+            const mgr = createRoleProfileUser('MANAGER', users || []);
+            setCurrentUser(mgr);
+            setIsSuperAdminAuthenticated(false);
+          } else {
+            setCurrentUser(restored);
+            if (isSuperRestored) {
+              setIsSuperAdminAuthenticated(true);
+            }
           }
         }
       } catch {}
     };
     verifyStoredSession();
-  }, []);
-  const [activeNav, setActiveNav] = useState<ActiveNavModule>(() => resolveDefaultNavForUser(currentUser));
+  }, [bootState]);
+
+  useEffect(() => {
+    if (bootState.explicitLogout || !bootState.hasActiveNonSuperAdminSession) return;
+    try {
+      const targetPreset = bootState.resolvedPresetId;
+      const targetRoute = OPERATIONAL_PRESETS[targetPreset]?.entryRoute || '/b2b/dashboard';
+      if (targetPreset === 'B2B_NO_POS') {
+        sessionStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+        localStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+        window.dispatchEvent(new Event('jacs_business_unit_changed'));
+      } else {
+        if (sessionStorage.getItem('jacs_selected_business_unit') === 'pure_distribution') {
+          sessionStorage.removeItem('jacs_selected_business_unit');
+        }
+        if (localStorage.getItem('jacs_selected_business_unit') === 'pure_distribution') {
+          localStorage.removeItem('jacs_selected_business_unit');
+        }
+        window.dispatchEvent(new Event('jacs_business_unit_changed'));
+      }
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        const curPath = window.location.pathname;
+        if (curPath === '/' || curPath === '' || (curPath !== targetRoute && !resolvePresetIdFromRoute(curPath))) {
+          window.history.replaceState(null, '', targetRoute);
+        }
+      }
+      sessionStorage.setItem(WORKSPACE_HUB_OPEN_STORAGE_KEY, 'true');
+      localStorage.setItem(WORKSPACE_HUB_OPEN_STORAGE_KEY, 'true');
+    } catch {}
+  }, [bootState]);
+
+  const [activeNav, setActiveNav] = useState<ActiveNavModule>(() => {
+    if (bootState.hasActiveNonSuperAdminSession || bootState.routePreset) {
+      return 'home';
+    }
+    return resolveDefaultNavForUser(currentUser);
+  });
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isGlobalMaintenance, setIsGlobalMaintenance] = useState(false);
   const [isFirstRunSetup, setIsFirstRunSetup] = useState(false);
   const [isSuperAdminAuthenticated, setIsSuperAdminAuthenticated] = useState<boolean>(() =>
-    Boolean(currentUser?.role === 'Super Admin')
+    Boolean(currentUser?.role === 'Super Admin' && !bootState.hasActiveNonSuperAdminSession)
   );
   const [superAdminTab, setSuperAdminTab] = useState<string>('overview');
   const [developerPassword, setDeveloperPassword] = useState<string>('');
@@ -1513,8 +1892,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Single Source of Truth: baca profil & sektor aktif secara sinkron di lazy initializer sebelum render pertama
   const [businessProfile, setBusinessProfile] = useState<
     BusinessEntityProfile & { companyName?: string; brandTitle?: string; tagline?: string; currency?: string }
-  >(() =>
-    loadActiveBusinessProfileFromStorage({
+  >(() => {
+    const loaded = loadActiveBusinessProfileFromStorage({
       ...DEFAULT_BUSINESS_PROFILE,
       name: '',
       category: 'Minimarket',
@@ -1526,8 +1905,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       tagline: '',
       currency: 'IDR',
       isConfigured: false,
-    })
-  );
+    });
+    if (bootState.resolvedPresetId === 'B2B_NO_POS') {
+      const ns = bootState.bootNs || loadPresetNamespaceConfig('B2B_NO_POS');
+      const existingName = String(loaded.name || loaded.businessName || '').trim();
+      const nsEntityName = String(ns.entityName || '').trim();
+      const fallbackName =
+        existingName && existingName !== '-' && !/^pure\s*b2b\s*distribution$/i.test(existingName)
+          ? existingName
+          : nsEntityName && nsEntityName !== '-'
+          ? nsEntityName
+          : 'Pure B2B Distribution';
+      if (
+        bootState.hasSavedBusinessUnit ||
+        ns.entityProfileActivated ||
+        ns.nonSuperAdminSessionActive ||
+        bootState.routePreset === 'B2B_NO_POS'
+      ) {
+        const modelId = (ns.businessModelId || 'DISTRIBUTOR_B2B') as any;
+        const modelDef = getBusinessModelDefinition(modelId);
+        const domainCfg = createBusinessDomainConfig(modelId, {
+          isHybridMultiUnit: false,
+          activePosTypes: [],
+          enabledHybridModels: [],
+          activeStationCount: 0,
+        });
+        return normalizeBusinessProfileDomain({
+          ...loaded,
+          name: fallbackName,
+          businessName: fallbackName,
+          companyName: fallbackName,
+          category: modelDef.categoryValue,
+          businessType: modelDef.id,
+          posUnitCount: 0,
+          cashiers: 0,
+          terminalConfigs: [],
+          terminalProfiles: [],
+          domainConfig: domainCfg,
+          isConfigured: true,
+        });
+      }
+    }
+    return loaded;
+  });
   const businessProfileRef = useRef(businessProfile);
   businessProfileRef.current = businessProfile;
   const currentUserRef = useRef(currentUser);
@@ -1663,6 +2083,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem(SKIP_AUTO_SYNC_ON_RESET_KEY, enabled ? 'true' : 'false');
     } catch {}
   }, []);
+
+  const [operationalPresetConfig, setOperationalPresetConfigState] =
+    useState<PersistedOperationalPresetConfig>(() => {
+      const resolved = resolveOperationalPresetConfig(
+        bootState.resolvedPresetId,
+        bootState.savedConfigVersion
+      );
+      if (bootState.hasSavedBusinessUnit) {
+        try {
+          localStorage.setItem(OPERATIONAL_PRESET_CONFIG_KEY, JSON.stringify(resolved));
+        } catch {}
+      }
+      return resolved;
+    });
+
+  const setOperationalPreset = useCallback(
+    (
+      presetId: OperationalPresetId,
+      options?: { configVersion?: string }
+    ): PersistedOperationalPresetConfig => {
+      const next = resolveOperationalPresetConfig(presetId, options?.configVersion);
+      activePresetIdRef.current = presetId;
+      setOperationalPresetConfigState(next);
+      setLanguageState(resolvePresetNamespaceLanguage(presetId));
+      try {
+        localStorage.setItem(OPERATIONAL_PRESET_CONFIG_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    },
+    []
+  );
+
+  useEffect(() => {
+    activePresetIdRef.current = operationalPresetConfig.presetId;
+  }, [operationalPresetConfig.presetId]);
+
+  const workspaceHubConfig = useMemo<WorkspaceHubConfig>(() => {
+    const ns = loadPresetNamespaceConfig(operationalPresetConfig.presetId);
+    return resolveWorkspaceHubConfig(operationalPresetConfig.presetId, {
+      hasPos: operationalPresetConfig.hasPos,
+      quotaLoket: ns.quotaLoket,
+    });
+  }, [operationalPresetConfig.presetId, operationalPresetConfig.hasPos]);
 
   const autoSyncDebounceTimerRef = useRef<any>(null);
   const isAutoSyncRunningRef = useRef<boolean>(false);
@@ -2330,6 +2793,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsAiAssistantOpen(false);
       return;
     }
+    const rbacRole = resolveRbacRole(currentUser, isSuperAdminAuthenticated);
+    if (operationalPresetConfig.presetId === 'B2B_NO_POS' || !operationalPresetConfig.hasPos) {
+      const savedDiv = loadSavedB2bDivision() || 'sales_crm';
+      const isManagerWorkspaceActive =
+        !isWorkspaceHubOpen &&
+        activeNav === 'pure_distribution' &&
+        savedDiv === 'sales_crm' &&
+        isManagerAuthority(rbacRole) &&
+        !isOwnerReadOnlyOperational(rbacRole);
+      if (!isManagerWorkspaceActive) {
+        setIsAiAssistantOpen(false);
+        return;
+      }
+      setIsAiAssistantOpen(true);
+      return;
+    }
+
     const roleStr = String(currentUser.role || '').toUpperCase();
     const divStr = String(currentUser.division || '').toUpperCase();
     const idStr = String(currentUser.user_id || currentUser.id || '').toUpperCase();
@@ -2352,7 +2832,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     setIsAiAssistantOpen(true);
-  }, [currentUser, isSuperAdminAuthenticated, activeNav]);
+  }, [
+    currentUser,
+    isSuperAdminAuthenticated,
+    activeNav,
+    operationalPresetConfig.presetId,
+    operationalPresetConfig.hasPos,
+    isWorkspaceHubOpen,
+  ]);
   const closeAiAssistant = useCallback(() => setIsAiAssistantOpen(false), []);
 
   const resolveLockedCashierStationCode = useCallback(
@@ -11612,12 +12099,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLanguageState((prev) => {
       const next: LanguageMode = prev === 'id' ? 'en' : 'id';
       try {
-        localStorage.setItem('jacs_app_language_v1', next);
+        savePresetNamespaceLanguage(activePresetIdRef.current, next);
       } catch {}
       showToast(
-        next === 'en'
-          ? 'Language switched to English (EN)'
-          : 'Bahasa diubah ke Bahasa Indonesia (ID)',
+        getTranslatedText(next, next === 'en' ? 'lang_switched_en' : 'lang_switched_id'),
         'info'
       );
       return next;
@@ -11952,6 +12437,145 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return candidateHash === storedHash;
     },
     [divisionPinHashes, users]
+  );
+
+  const mapDivisionKeyForPin = useCallback((divisionId: string): string => {
+    const key = String(divisionId || '').trim().toLowerCase();
+    if (key === 'finance' || key === 'finance_gl' || key === 'ar_collection') return 'finance';
+    if (key === 'purchasing' || key === 'procurement_ap') return 'purchasing';
+    if (key === 'warehouse' || key === 'warehouse_logistics' || key === 'b2b_distribution' || key === 'stock_cashier') return 'warehouse';
+    if (key === 'pos' || key === 'pos_workspace' || key === 'pos_lane') return 'pos';
+    if (key === 'hr') return 'hr';
+    return 'executive';
+  }, []);
+
+  const isDivisionUsingDefaultPin = useCallback(
+    (divisionId: string): boolean => {
+      const canonical = mapDivisionKeyForPin(divisionId);
+      let entry = divisionPinHashes[canonical];
+      if (!entry) {
+        try {
+          const raw = localStorage.getItem(DIVISION_PIN_HASHES_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            entry = parsed?.[canonical];
+          }
+        } catch {}
+      }
+      if (!entry?.hash) return true;
+      return !entry.updatedBy || entry.updatedBy === 'System Default';
+    },
+    [divisionPinHashes, mapDivisionKeyForPin]
+  );
+
+  const verifyDivisionAccessPin = useCallback(
+    async (
+      divisionId: string,
+      pin: string
+    ): Promise<{
+      allowed: boolean;
+      locked?: boolean;
+      remainingSec?: number;
+      attemptsRemaining?: number;
+      usedDefaultPin?: boolean;
+      error?: string;
+    }> => {
+      const canonical = mapDivisionKeyForPin(divisionId);
+      const now = Date.now();
+      if (now < pinLockoutUntil) {
+        const remainingSec = Math.max(1, Math.ceil((pinLockoutUntil - now) / 1000));
+        const err =
+          language === 'en'
+            ? `Locked for 30s (${remainingSec}s remaining).`
+            : `Terkunci 30 detik (sisa ${remainingSec} detik).`;
+        addAuditLog(
+          'DIVISION_PIN_LOCKOUT_BLOCKED',
+          `Percobaan buka divisi ${canonical.toUpperCase()} ditolak saat lockout (${remainingSec}s tersisa).`,
+          'WARNING'
+        );
+        return { allowed: false, locked: true, remainingSec, attemptsRemaining: 0, error: err };
+      }
+
+      const cleaned = String(pin || '').trim();
+      if (!cleaned) {
+        return {
+          allowed: false,
+          attemptsRemaining: Math.max(1, 5 - pinFailedAttempts),
+          error:
+            language === 'en'
+              ? 'Please enter the division PIN first.'
+              : 'Masukkan PIN akses divisi terlebih dahulu.',
+        };
+      }
+
+      const isDefaultMode = isDivisionUsingDefaultPin(canonical);
+      const matchesStoredOrCashier = await verifyDivisionPin(canonical, cleaned);
+      const isValid = matchesStoredOrCashier || (isDefaultMode && cleaned === '1234');
+
+      if (isValid) {
+        setPinFailedAttempts(0);
+        setPinLockoutUntil(0);
+        addAuditLog(
+          'DIVISION_PIN_VERIFY_SUCCESS',
+          `Akses divisi ${canonical.toUpperCase()} dibuka${isDefaultMode && cleaned === '1234' ? ' (Mode Standar/Demo PIN default)' : ' (PIN terverifikasi SHA-256)'}.`,
+          'INFO'
+        );
+        return { allowed: true, usedDefaultPin: isDefaultMode && cleaned === '1234' };
+      }
+
+      const nextAttempts = pinFailedAttempts + 1;
+      setPinFailedAttempts(nextAttempts);
+      recordSecurityShieldEvent({
+        type: 'FAILED_PIN',
+        details: `Percobaan PIN divisi ${canonical.toUpperCase()} gagal (${nextAttempts}/5).`,
+        module: 'DIVISION_PIN_GATE',
+        level: nextAttempts >= 3 ? 'ERROR' : 'WARN',
+      });
+
+      if (nextAttempts >= 5) {
+        const lockoutTime = now + 30000;
+        setPinLockoutUntil(lockoutTime);
+        addAuditLog(
+          'DIVISION_PIN_BRUTE_FORCE_LOCKOUT',
+          `5x salah PIN beruntun pada divisi ${canonical.toUpperCase()}. Gate dikunci 30 detik.`,
+          'ERROR'
+        );
+        showToast(
+          language === 'en'
+            ? 'Security: 5x wrong Division PIN. Locked for 30s.'
+            : 'Keamanan: 5x salah PIN divisi. Terkunci 30 detik.',
+          'error'
+        );
+        return {
+          allowed: false,
+          locked: true,
+          remainingSec: 30,
+          attemptsRemaining: 0,
+          error: language === 'en' ? 'Locked for 30s' : 'Terkunci 30 detik',
+        };
+      }
+
+      addAuditLog(
+        'DIVISION_PIN_VERIFY_FAILED',
+        `PIN divisi ${canonical.toUpperCase()} salah (${nextAttempts}/5 percobaan).`,
+        'WARNING'
+      );
+      return {
+        allowed: false,
+        attemptsRemaining: 5 - nextAttempts,
+        error: `PIN divisi tidak valid (${nextAttempts}/5 percobaan).`,
+      };
+    },
+    [
+      mapDivisionKeyForPin,
+      pinLockoutUntil,
+      pinFailedAttempts,
+      isDivisionUsingDefaultPin,
+      verifyDivisionPin,
+      addAuditLog,
+      recordSecurityShieldEvent,
+      showToast,
+    ]
   );
 
   const updateDivisionPin = useCallback(
@@ -12311,28 +12935,303 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (isSuperAdminLoggingOut && !IS_DEMO_SANDBOX) {
         void autoBackupRef.current?.('SUPERADMIN_LOGOUT');
       }
+      localStorage.setItem(EXPLICIT_LOGOUT_FLAG_KEY, 'true');
+      sessionStorage.setItem(EXPLICIT_LOGOUT_FLAG_KEY, 'true');
+      // Terminate non-SUPERADMIN session flag strictly in the active preset namespace (never touch other namespaces)
+      const activeNsKey = getPresetNamespaceKey(operationalPresetConfig.presetId);
+      if (localStorage.getItem(activeNsKey)) {
+        const activeNs = loadPresetNamespaceConfig(operationalPresetConfig.presetId);
+        savePresetNamespaceConfig({
+          ...activeNs,
+          nonSuperAdminSessionActive: false,
+        });
+      }
       const store = getAuthSessionStorage();
       store?.removeItem(ACTIVE_USER_STORAGE_KEY);
       store?.removeItem(SESSION_SIG_STORAGE_KEY);
       sessionStorage.removeItem('jacs_cloud_pin_unlocked');
+      sessionStorage.removeItem(WORKSPACE_HUB_OPEN_STORAGE_KEY);
+      localStorage.removeItem(WORKSPACE_HUB_OPEN_STORAGE_KEY);
+      if (typeof window !== 'undefined' && window.history?.replaceState && window.location.pathname !== '/') {
+        window.history.replaceState(null, '', '/');
+      }
     } catch {}
+    setIsWorkspaceHubOpenState(false);
     setIsAiAssistantOpen(false);
     setIsSuperAdminAuthenticated(false);
     setCurrentUser(null);
     setActiveNav('home');
-  }, [isSuperAdminAuthenticated, currentUser]);
+  }, [isSuperAdminAuthenticated, currentUser, operationalPresetConfig.presetId]);
 
   const exitSuperAdminSession = useCallback(() => {
+    const targetRoute = operationalPresetConfig.entryRoute;
+    const nsConfig = loadPresetNamespaceConfig(operationalPresetConfig.presetId);
+    const idempotencyLaneSample =
+      operationalPresetConfig.presetId === 'HYBRID_CONTROLLED'
+        ? {
+            posKey: buildScopedIdempotencyKey('HYBRID_CONTROLLED', 'POS', 'EXIT-CHECK'),
+            b2bKey: buildScopedIdempotencyKey('HYBRID_CONTROLLED', 'B2B', 'EXIT-CHECK'),
+          }
+        : undefined;
+
+    const preflight = evaluateActivationPreflight({
+      entityName: businessProfile?.name || businessProfile?.businessName,
+      presetId: operationalPresetConfig.presetId,
+      businessModelId: nsConfig.businessModelId,
+      entryRoute: targetRoute,
+      hasPos: operationalPresetConfig.hasPos,
+      quotaLoket: nsConfig.quotaLoket,
+      docPrefixes: nsConfig.docPrefixes,
+      activeAddOns: nsConfig.enabledAddOns,
+      idempotencyLaneSample,
+      configVersion: operationalPresetConfig.configVersion,
+      skipAutoSyncOnReset: skipAutoSyncOnResetRef.current,
+      isProductionMode,
+      isDemoSandbox: IS_DEMO_SANDBOX,
+    });
+
+    if (preflight.hasFail || !isValidEntryRoute(targetRoute)) {
+      const failedChecks = preflight.failedChecks.map((c) => ({ key: c.key, detail: c.detail }));
+      const reason =
+        failedChecks.length > 0
+          ? `Keluar SUPERADMIN ditahan (Preflight FAIL): ${failedChecks.map((c) => `${c.key} — ${c.detail}`).join(' | ')}`
+          : `Keluar SUPERADMIN ditahan: entryRoute aktif (${String(targetRoute)}) tidak valid.`;
+      addAuditLog('SUPERADMIN_EXIT_BLOCKED', reason, 'ERROR');
+      showToast(reason, 'error');
+      return {
+        allowed: false,
+        reason,
+        failedChecks:
+          failedChecks.length > 0
+            ? failedChecks
+            : [{ key: 'IDENTITY_ROUTE_OK', detail: `entryRoute tidak valid: ${String(targetRoute)}` }],
+      };
+    }
+
     try {
       if (!IS_DEMO_SANDBOX) {
         void autoBackupRef.current?.('SUPERADMIN_EXIT_CONSOLE');
       }
       sessionStorage.removeItem('jacs_cloud_pin_unlocked');
+      localStorage.removeItem(EXPLICIT_LOGOUT_FLAG_KEY);
+      sessionStorage.removeItem(EXPLICIT_LOGOUT_FLAG_KEY);
     } catch {}
+
+    // Persist activePreset, activeRoute, entityProfileActivated (with Pure B2B Distribution fallback),
+    // and valid non-SUPERADMIN session flag strictly inside this preset's isolated namespace.
+    const rawEntityName = String(businessProfile?.name || businessProfile?.businessName || '').trim();
+    const resolvedEntityName =
+      rawEntityName && rawEntityName !== '-'
+        ? rawEntityName
+        : operationalPresetConfig.presetId === 'B2B_NO_POS'
+        ? 'Pure B2B Distribution'
+        : nsConfig.entityName || '';
+    savePresetNamespaceConfig({
+      ...nsConfig,
+      activePreset: operationalPresetConfig.presetId,
+      activeRoute: targetRoute,
+      isActivePreset: true,
+      entityProfileActivated: true,
+      entityName: resolvedEntityName,
+      nonSuperAdminSessionActive: true,
+      activatedAt: new Date().toISOString(),
+    });
+    try {
+      localStorage.setItem(OPERATIONAL_PRESET_CONFIG_KEY, JSON.stringify(operationalPresetConfig));
+    } catch {}
+
     setIsAiAssistantOpen(false);
     setIsSuperAdminAuthenticated(false);
+
+    // Explicit entryRoute mapping with zero silent fallback to POS
+    // Align unit isolation per preset (zero cross-preset mutation)
+    if (targetRoute === '/b2b/dashboard') {
+      try {
+        sessionStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+        localStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+        window.dispatchEvent(new Event('jacs_business_unit_changed'));
+      } catch {}
+    } else {
+      try {
+        if (sessionStorage.getItem('jacs_selected_business_unit') === 'pure_distribution') {
+          sessionStorage.removeItem('jacs_selected_business_unit');
+        }
+        if (localStorage.getItem('jacs_selected_business_unit') === 'pure_distribution') {
+          localStorage.removeItem('jacs_selected_business_unit');
+        }
+        window.dispatchEvent(new Event('jacs_business_unit_changed'));
+      } catch {}
+    }
+
+    // Ensure MANAGER session is active & persisted and route straight to automatic Workspace Hub
+    saveActiveRoleOverride('MANAGER');
+    const managerUser = createRoleProfileUser('MANAGER', users || []);
+    setCurrentUser(managerUser);
+    try {
+      const store = getAuthSessionStorage();
+      void signSessionPayload(managerUser).then((signed) => {
+        try {
+          store?.setItem(ACTIVE_USER_STORAGE_KEY, signed);
+        } catch {}
+      });
+    } catch {}
+
+    setIsWorkspaceHubOpen(true);
     setActiveNav('home');
-  }, []);
+
+    addAuditLog(
+      'SUPERADMIN_EXIT_OK',
+      `Keluar SUPERADMIN lolos preflight (${preflight.overallStatus}): ${operationalPresetConfig.presetId} → WORKSPACE_HUB (${targetRoute}, hasPos=${String(operationalPresetConfig.hasPos)}, quotaLoket=${nsConfig.quotaLoket}).`,
+      preflight.hasWarn ? 'WARNING' : 'INFO'
+    );
+
+    try {
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        window.history.replaceState(null, '', targetRoute);
+      }
+    } catch {}
+
+    return {
+      allowed: true,
+      targetRoute,
+      presetId: operationalPresetConfig.presetId,
+      openWorkspaceHub: true,
+    };
+  }, [
+    operationalPresetConfig,
+    businessProfile?.name,
+    businessProfile?.businessName,
+    isProductionMode,
+    users,
+    setIsWorkspaceHubOpen,
+    addAuditLog,
+    showToast,
+  ]);
+
+  const enterActiveBusinessWorkspace = useCallback(() => {
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+    let savedOpPresetId: OperationalPresetId | null = null;
+    try {
+      const rawOp = localStorage.getItem(OPERATIONAL_PRESET_CONFIG_KEY);
+      if (rawOp) {
+        const parsed = JSON.parse(rawOp) as Partial<PersistedOperationalPresetConfig> | null;
+        if (parsed && isValidOperationalPresetId(parsed.presetId)) {
+          savedOpPresetId = parsed.presetId;
+        }
+      }
+    } catch {}
+
+    const hasPersistedProfile = (() => {
+      try {
+        if (typeof localStorage === 'undefined') return false;
+        if (IS_DEMO_SANDBOX) {
+          return Boolean(sessionStorage.getItem(`${DEMO_SANDBOX_PREFIX}active_business_profile_v1`));
+        }
+        if (localStorage.getItem(ACTIVE_BUSINESS_PROFILE_STORAGE_KEY)) return true;
+        return [
+          'jacs_erp_business_profile',
+          'jacs_company_profile',
+          'jacs_retailos_erp_v2_2_business_profile',
+          'jacs_business_profile',
+          'jacs_retailos_business_profile',
+          'jacs_active_business_profile',
+        ].some((k) => Boolean(localStorage.getItem(k)));
+      } catch {
+        return false;
+      }
+    })();
+
+    const currentProfile = hasPersistedProfile ? businessProfileRef.current : null;
+    const selectedBusinessUnit =
+      typeof localStorage !== 'undefined'
+        ? localStorage.getItem('jacs_selected_business_unit') ||
+          sessionStorage.getItem('jacs_selected_business_unit')
+        : null;
+
+    const autoBoot = resolveAutoBootModeFromStorage({
+      pathname,
+      preferredPresetId: savedOpPresetId,
+      profile: currentProfile,
+      selectedBusinessUnit,
+    });
+
+    try {
+      sessionStorage.removeItem('jacs_cloud_pin_unlocked');
+      localStorage.removeItem(EXPLICIT_LOGOUT_FLAG_KEY);
+      sessionStorage.removeItem(EXPLICIT_LOGOUT_FLAG_KEY);
+    } catch {}
+
+    const targetNs = loadPresetNamespaceConfig(autoBoot.presetId);
+    savePresetNamespaceConfig({
+      ...targetNs,
+      activePreset: autoBoot.presetId,
+      activeRoute: autoBoot.entryRoute,
+      isActivePreset: true,
+      entityProfileActivated: true,
+      entityName: autoBoot.entityName,
+      nonSuperAdminSessionActive: true,
+      activatedAt: new Date().toISOString(),
+    });
+
+    setOperationalPreset(autoBoot.presetId, {
+      configVersion: targetNs.configVersion,
+    });
+
+    if (autoBoot.presetId === 'B2B_NO_POS') {
+      try {
+        sessionStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+        localStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+        window.dispatchEvent(new Event('jacs_business_unit_changed'));
+      } catch {}
+    } else {
+      try {
+        if (sessionStorage.getItem('jacs_selected_business_unit') === 'pure_distribution') {
+          sessionStorage.removeItem('jacs_selected_business_unit');
+        }
+        if (localStorage.getItem('jacs_selected_business_unit') === 'pure_distribution') {
+          localStorage.removeItem('jacs_selected_business_unit');
+        }
+        window.dispatchEvent(new Event('jacs_business_unit_changed'));
+      } catch {}
+    }
+
+    setIsAiAssistantOpen(false);
+    setIsSuperAdminAuthenticated(false);
+
+    saveActiveRoleOverride('MANAGER');
+    const managerUser = createRoleProfileUser('MANAGER', users || []);
+    setCurrentUser(managerUser);
+    try {
+      const store = getAuthSessionStorage();
+      void signSessionPayload(managerUser).then((signed) => {
+        try {
+          store?.setItem(ACTIVE_USER_STORAGE_KEY, signed);
+        } catch {}
+      });
+    } catch {}
+
+    setIsWorkspaceHubOpen(true);
+    setActiveNav('home');
+
+    addAuditLog(
+      'WORKSPACE_DIRECT_ENTRY',
+      `Direct entry aktif: ${autoBoot.presetId} → ${autoBoot.entryRoute} (${autoBoot.entityName}).`,
+      'INFO'
+    );
+
+    try {
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        window.history.replaceState(null, '', autoBoot.entryRoute);
+      }
+    } catch {}
+
+    return {
+      targetRoute: autoBoot.entryRoute,
+      presetId: autoBoot.presetId,
+      openWorkspaceHub: true,
+      entityName: autoBoot.entityName,
+    };
+  }, [users, setOperationalPreset, setIsWorkspaceHubOpen, addAuditLog]);
   const emergencySessionReset = useCallback(() => {
     try {
       const store = getAuthSessionStorage();
@@ -14178,6 +15077,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     isSuperAdminAuthenticated,
     setIsSuperAdminAuthenticated,
     exitSuperAdminSession,
+    enterActiveBusinessWorkspace,
     emergencySessionReset,
     superAdminTab,
     setSuperAdminTab,
@@ -14196,6 +15096,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     superAdminCodeHash,
     superAdminCodeUpdatedAt,
     verifyDivisionPin,
+    verifyDivisionAccessPin,
+    isDivisionUsingDefaultPin,
+    pinFailedAttempts,
+    pinLockoutUntil,
     updateDivisionPin,
     verifySuperAdminAuthorityCode,
     updateSuperAdminAuthorityCode,
@@ -14534,6 +15438,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     resetBackupCounters,
     skipAutoSyncOnReset,
     setSkipAutoSyncOnReset,
+    operationalPresetConfig,
+    configVersion: operationalPresetConfig.configVersion,
+    entryRoute: operationalPresetConfig.entryRoute,
+    hasPos: operationalPresetConfig.hasPos,
+    setOperationalPreset,
+    isWorkspaceHubOpen,
+    setIsWorkspaceHubOpen,
+    openWorkspaceHub,
+    closeWorkspaceHub,
+    workspaceHubConfig,
     buildTimestampedBackupFilename,
     triggerSilentAutoBackupIfDue,
 

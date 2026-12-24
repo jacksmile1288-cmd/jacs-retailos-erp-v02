@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
+import { resolveI18nPair } from '../../utils/translations';
 import { AuditLog } from '../../types';
 import {
   ShieldCheck,
@@ -120,8 +121,8 @@ const formatTimestamp = (raw: string): string => {
 };
 
 export const ExecutiveAuditLogTab: React.FC<ExecutiveAuditLogTabProps> = ({ isDark }) => {
-  const { auditLogs } = useApp();
-  const [auditViewMode, setAuditViewMode] = useState<'ai-fraud' | 'sensitive-log'>('ai-fraud');
+  const { auditLogs, language } = useApp();
+  const [auditViewMode, setAuditViewMode] = useState<'ai-fraud' | 'sensitive-log'>('sensitive-log');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<AuditCategoryFilter>('ALL');
 
@@ -221,7 +222,14 @@ export const ExecutiveAuditLogTab: React.FC<ExecutiveAuditLogTabProps> = ({ isDa
           }`}
         >
           <ShieldAlert className="w-3.5 h-3.5" />
-          <span>AI Audit Anomali Kasir &amp; Anti-Fraud</span>
+          <span>
+            {resolveI18nPair(
+              language,
+              'AI Audit Anomali & Anti-Fraud',
+              'AI Anomaly & Anti-Fraud Audit',
+              'audit_ai_fraud'
+            )}
+          </span>
         </button>
         <button
           type="button"
@@ -237,7 +245,14 @@ export const ExecutiveAuditLogTab: React.FC<ExecutiveAuditLogTabProps> = ({ isDa
           }`}
         >
           <ShieldCheck className="w-3.5 h-3.5" />
-          <span>Audit Log Aktivitas Sensitif</span>
+          <span>
+            {resolveI18nPair(
+              language,
+              'Audit Log Aktivitas Sensitif',
+              'Sensitive Activity Audit Log',
+              'audit_sensitive_log'
+            )}
+          </span>
         </button>
       </div>
 
@@ -264,7 +279,12 @@ export const ExecutiveAuditLogTab: React.FC<ExecutiveAuditLogTabProps> = ({ isDa
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className={`text-sm font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                Audit Log Aktivitas Sensitif
+                {resolveI18nPair(
+                  language,
+                  'Audit Log Aktivitas Sensitif',
+                  'Sensitive Activity Audit Log',
+                  'audit_sensitive_heading'
+                )}
               </h2>
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
@@ -272,20 +292,33 @@ export const ExecutiveAuditLogTab: React.FC<ExecutiveAuditLogTabProps> = ({ isDa
                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                     : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                 }`}
-                title="Log bersifat permanen dan tidak dapat dihapus dari antarmuka"
+                title={resolveI18nPair(
+                  language,
+                  'Log bersifat permanen dan tidak dapat dihapus dari antarmuka',
+                  'Logs are permanent and immutable from the interface',
+                  'audit_immutable'
+                )}
               >
                 <Lock className="w-2.5 h-2.5" />
-                <span>Read-Only · Permanen</span>
+                <span>{resolveI18nPair(language, 'Read-Only · Permanen', 'Read-Only · Permanent', 'audit_ro')}</span>
               </span>
             </div>
             <p className={`text-xs mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Pencatatan otomatis Void POS, Penukaran Barang, Stock Opname, Pelunasan AP, dan Pencairan Payroll.
+              {resolveI18nPair(
+                language,
+                'Pencatatan otomatis keamanan PIN, preflight preset, Stock Opname, pelunasan AP, dan operasional entitas.',
+                'Automatic recording of PIN security events, preset preflight, Stock Opname, AP settlements, and entity operations.',
+                'audit_desc'
+              )}
             </p>
           </div>
         </div>
 
         <div className={`text-xs font-mono tabular-nums ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-          Menampilkan <span className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>{filteredLogs.length}</span> dari {(auditLogs || []).length} entri
+          {resolveI18nPair(language, 'Menampilkan', 'Showing', 'audit_showing')}{' '}
+          <span className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>{filteredLogs.length}</span>{' '}
+          {resolveI18nPair(language, 'dari', 'of', 'audit_of')} {(auditLogs || []).length}{' '}
+          {resolveI18nPair(language, 'entri', 'entries', 'audit_entries')}
         </div>
       </div>
 
@@ -298,7 +331,12 @@ export const ExecutiveAuditLogTab: React.FC<ExecutiveAuditLogTabProps> = ({ isDa
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari pengguna, divisi, aksi, nomor struk/faktur, atau nominal..."
+            placeholder={resolveI18nPair(
+              language,
+              'Cari pengguna, divisi, aksi, nomor faktur, atau nominal...',
+              'Search user, division, action, invoice number, or amount...',
+              'audit_search_ph'
+            )}
             className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none transition ${
               isDark
                 ? 'bg-[#0b1120] border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-cyan-400'
@@ -319,12 +357,12 @@ export const ExecutiveAuditLogTab: React.FC<ExecutiveAuditLogTabProps> = ({ isDa
                 : 'bg-slate-50 border-slate-300 text-slate-800 focus:bg-white focus:border-cyan-600'
             }`}
           >
-            <option value="ALL">Semua Kategori Aksi</option>
-            <option value="VOID_POS">Void / Batal POS</option>
-            <option value="EXCHANGE">Penukaran Barang</option>
-            <option value="STOCK_OPNAME">Koreksi Stock Opname</option>
-            <option value="AP_PAYMENT">Pelunasan Faktur AP</option>
-            <option value="PAYROLL">Pencairan Payroll</option>
+            <option value="ALL">{resolveI18nPair(language, 'Semua Kategori Aksi', 'All Action Categories', 'audit_cat_all')}</option>
+            <option value="VOID_POS">{resolveI18nPair(language, 'Void / Batal POS', 'POS Void / Cancel', 'audit_cat_void')}</option>
+            <option value="EXCHANGE">{resolveI18nPair(language, 'Penukaran / Retur', 'Exchange / Return', 'audit_cat_ex')}</option>
+            <option value="STOCK_OPNAME">{resolveI18nPair(language, 'Koreksi Stock Opname', 'Stock Opname Adjustment', 'audit_cat_so')}</option>
+            <option value="AP_PAYMENT">{resolveI18nPair(language, 'Pelunasan Faktur AP', 'AP Invoice Payment', 'audit_cat_ap')}</option>
+            <option value="PAYROLL">{resolveI18nPair(language, 'Pencairan Payroll', 'Payroll Disbursement', 'audit_cat_pay')}</option>
           </select>
         </div>
       </div>
@@ -345,11 +383,11 @@ export const ExecutiveAuditLogTab: React.FC<ExecutiveAuditLogTabProps> = ({ isDa
               }`}
             >
               <tr className="text-[11px] font-semibold uppercase tracking-wider">
-                <th className="py-2.5 px-3 whitespace-nowrap">Waktu</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">Kategori &amp; Aksi</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">Divisi / Pengguna</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">Nominal</th>
-                <th className="py-2.5 px-3">Detail Aktivitas</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">{resolveI18nPair(language, 'Waktu', 'Timestamp', 'audit_col_time')}</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">{resolveI18nPair(language, 'Kategori & Aksi', 'Category & Action', 'audit_col_cat')}</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">{resolveI18nPair(language, 'Divisi / Pengguna', 'Division / User', 'audit_col_user')}</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">{resolveI18nPair(language, 'Nominal', 'Amount', 'audit_col_amount')}</th>
+                <th className="py-2.5 px-3">{resolveI18nPair(language, 'Detail Aktivitas', 'Activity Details', 'audit_col_detail')}</th>
               </tr>
             </thead>
             <tbody
@@ -365,7 +403,12 @@ export const ExecutiveAuditLogTab: React.FC<ExecutiveAuditLogTabProps> = ({ isDa
                       isDark ? 'text-slate-400' : 'text-slate-500'
                     }`}
                   >
-                    Tidak ada catatan audit log yang sesuai dengan filter pencarian.
+                    {resolveI18nPair(
+                      language,
+                      'Tidak ada catatan audit log yang sesuai dengan filter pencarian.',
+                      'No audit log entries match your search filter.',
+                      'audit_empty'
+                    )}
                   </td>
                 </tr>
               ) : (

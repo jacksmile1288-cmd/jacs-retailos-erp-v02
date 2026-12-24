@@ -15,8 +15,15 @@ import {
   Square,
   RotateCcw,
   FileText,
+  Briefcase,
+  Users,
+  Warehouse,
+  CreditCard,
+  Lock,
+  ShoppingBag,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { resolveI18nPair } from '../../utils/translations';
 
 export type SopCategoryId =
   | 'all'
@@ -25,7 +32,13 @@ export type SopCategoryId =
   | 'thermal-label'
   | 'pin-rbac'
   | 'whatsapp-zreport'
-  | 'cloud-rilis';
+  | 'cloud-rilis'
+  | 'b2b-manager'
+  | 'b2b-hr'
+  | 'b2b-warehouse'
+  | 'b2b-finance'
+  | 'b2b-pos-locked'
+  | 'b2b-purchasing';
 
 export type SopTargetRole = 'ALL' | 'OWNER' | 'SUPERVISOR' | 'CASHIER';
 
@@ -452,6 +465,161 @@ export const OPERATIONAL_SOP_ENTRIES: OperationalSopEntry[] = [
   },
 ];
 
+export const B2B_NO_POS_SOP_CATEGORIES: Array<{
+  id: SopCategoryId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'all', label: 'Semua 6 Divisi', icon: BookOpen },
+  { id: 'b2b-manager', label: 'Manager', icon: Briefcase },
+  { id: 'b2b-hr', label: 'HR', icon: Users },
+  { id: 'b2b-warehouse', label: 'Warehouse', icon: Warehouse },
+  { id: 'b2b-finance', label: 'Finance', icon: CreditCard },
+  { id: 'b2b-pos-locked', label: 'POS Kasir (Terkunci)', icon: Lock },
+  { id: 'b2b-purchasing', label: 'Purchasing', icon: ShoppingBag },
+];
+
+export const B2B_NO_POS_SOP_ENTRIES: OperationalSopEntry[] = [
+  {
+    id: 'sop-b2b-manager',
+    code: 'SOP-B2B-01',
+    categoryId: 'b2b-manager',
+    categoryLabel: 'Manager (B2B: Manajemen & Executive)',
+    title: 'Komando KPI Lintas-Divisi, Approval CN/Retur, Ask AI Manager & Audit Log',
+    summary:
+      'Standar kendali Manager atas KPI distribusi B2B, otorisasi Credit Note (CN) & override Smart Credit Lock, diagnosa Ask AI khusus Manager, serta pengawasan Audit Log.',
+    roles: ['OWNER', 'SUPERVISOR'],
+    modules: ['PureDistributionModule.tsx', 'B2bSalesOrderTab.tsx', 'ExecutiveAuditLogTab.tsx'],
+    steps: [
+      'Masuk ke kartu Manager pada grid 6 divisi (PIN default 1234 atau PIN khusus entitas) untuk membuka workspace Command Center & Sales Order B2B.',
+      'Tinjau antrean approval Credit Note (CN)/retur, status Smart Credit Lock outlet, dan KPI lintas-divisi (omzet bersih, piutang aging AR, klaim prinsipal, serta armada aktif).',
+      'Gunakan tombol "Ask AI Manager" di dalam workspace Manager untuk analisis KPI lintas-divisi, risiko kredit/aging AR-AP, anomali GRN/DO-B2B, dan Audit Log dengan fallback diagnosa lokal bila API key belum aktif.',
+      'Pantau Audit Log untuk memverifikasi seluruh perubahan konfigurasi, verifikasi PIN divisi, serta status Re-Run GL sebelum tutup periode.',
+    ],
+    checkpoints: [
+      'Approval CN/retur dan override Smart Credit Lock tercatat atas otoritas Manager',
+      'Ask AI hanya aktif di dalam modul Manager (tersembunyi di navbar umum & divisi non-Manager)',
+      'Audit Log menyimpan seluruh peristiwa keamanan dan preflight B2B_NO_POS',
+    ],
+    keywords: ['Manager', 'Command Center', 'Ask AI', 'Credit Note', 'Smart Credit Lock', 'Audit Log'],
+  },
+  {
+    id: 'sop-b2b-hr',
+    code: 'SOP-B2B-02',
+    categoryId: 'b2b-hr',
+    categoryLabel: 'HR (Karyawan & Presensi)',
+    title: 'Operasional HR: Data Karyawan, Presensi, Cuti, BPJS & Penggajian',
+    summary:
+      'Prosedur pengelolaan data staf gudang/driver/salesman B2B, pencatatan absensi clock-in/clock-out, pengajuan cuti, BPJS, serta sinkronisasi payroll.',
+    roles: ['OWNER', 'SUPERVISOR'],
+    modules: ['HrModule.tsx'],
+    steps: [
+      'Buka kartu HR pada grid 6 divisi dan verifikasi PIN akses divisi.',
+      'Perbarui data karyawan aktif, jabatan/divisi, dan kepesertaan BPJS Kesehatan/Ketenagakerjaan.',
+      'Verifikasi log presensi harian (clock-in/clock-out) serta setujui/tolak pengajuan cuti karyawan sesuai kuota.',
+      'Jalankan rekap gaji & insentif salesman B2B lalu sinkronkan beban gaji ke modul Finance.',
+    ],
+    checkpoints: [
+      'Daftar karyawan & status aktif tersinkronisasi dengan divisi B2B',
+      'Absensi & persetujuan cuti tervalidasi sebelum proses payroll',
+      'Jurnal beban gaji tersinkronisasi ke Finance tanpa duplikasi',
+    ],
+    keywords: ['HR', 'Karyawan', 'Presensi', 'Cuti', 'BPJS', 'Payroll'],
+  },
+  {
+    id: 'sop-b2b-warehouse',
+    code: 'SOP-B2B-03',
+    categoryId: 'b2b-warehouse',
+    categoryLabel: 'Warehouse (Gudang, DO-B2B & Armada)',
+    title: 'Manajemen Batch FEFO, Dispatch DO-B2B, Manifest Armada, e-POD & GRN',
+    summary:
+      'Alur kerja gudang B2B mencakup kontrol batch FEFO, karantina/Bad Stock, penerbitan DO-B2B & manifest armada, konfirmasi e-POD, serta penerimaan GRN prinsipal.',
+    roles: ['SUPERVISOR', 'OWNER'],
+    modules: ['B2bWarehouseFleetTab.tsx', 'PureB2bContext.tsx'],
+    steps: [
+      'Buka kartu Warehouse pada grid 6 divisi untuk masuk ke Gudang FEFO, Dispatch DO-B2B & Armada, serta GRN/Karantina.',
+      'Pastikan picking mengikuti urutan FEFO dan segera pisahkan stok rusak atau mendekati kedaluwarsa ke QUARANTINE_WH.',
+      'Terbitkan DO-B2B & Manifest Armada dari Sales Order yang telah disetujui, lengkapi plat kendaraan & nama pengemudi.',
+      'Saat kiriman tiba di outlet, konfirmasi e-POD (DELIVERED_EPOD) dan validasi GRN saat barang prinsipal masuk gudang.',
+    ],
+    checkpoints: [
+      'Picking selalu mengikuti batch FEFO dengan stok tersedia mencukupi',
+      'Setiap DO-B2B keluar terikat ke Manifest Armada dan status e-POD',
+      'Anomali selisih GRN atau barang karantina dilaporkan ke Manager & Finance',
+    ],
+    keywords: ['Warehouse', 'FEFO', 'DO-B2B', 'Armada', 'e-POD', 'GRN', 'Karantina'],
+  },
+  {
+    id: 'sop-b2b-finance',
+    code: 'SOP-B2B-04',
+    categoryId: 'b2b-finance',
+    categoryLabel: 'Finance (Keuangan, AR/AP & Re-Run GL)',
+    title: 'Tagihan AR/AP, Rekonsiliasi QRIS/Giro, Credit Note & Validator Re-Run GL B2B',
+    summary:
+      'Standar penagihan piutang AR, rekonsiliasi pembayaran transfer/giro/QRIS, pengelolaan AP prinsipal, serta resolusi antrean Re-Run GL B2B tanpa fallback dummy.',
+    roles: ['SUPERVISOR', 'OWNER'],
+    modules: ['B2bBillingQrisGiroTab.tsx', 'B2bFinanceGlTab.tsx', 'glValidator.ts'],
+    steps: [
+      'Buka kartu Finance pada grid 6 divisi untuk memantau Tagihan AR, Rekonsiliasi QRIS/Giro, Credit Note (CN), Jurnal & Neraca.',
+      'Catat pelunasan faktur pelanggan serta verifikasi kliring giro (CLEARED / BOUNCED) secara real-time.',
+      'Buka panel Validator Pre-Posting & Re-Run GL B2B apabila ada e-POD/faktur berstatus BLOCKED_COA_MAPPING atau PENDING_GL_REVIEW.',
+      'Pilih akun leaf COA Debet/Kredit yang sah lalu klik "Jalankan Re-Run GL & Posting" agar neraca tetap seimbang 100%.',
+    ],
+    checkpoints: [
+      'Piutang overdue dan giro jatuh tempo termonitor untuk Smart Credit Lock',
+      'Tidak ada jurnal terposting dengan akun header/dummy (BLOCKED_COA_MAPPING tertahan aman)',
+      'Neraca Aset vs Kewajiban + Ekuitas dalam kondisi seimbang',
+    ],
+    keywords: ['Finance', 'AR', 'AP', 'QRIS', 'Giro', 'Credit Note', 'Re-Run GL', 'COA'],
+  },
+  {
+    id: 'sop-b2b-pos-locked',
+    code: 'SOP-B2B-05',
+    categoryId: 'b2b-pos-locked',
+    categoryLabel: 'POS Kasir (Terkunci / Nonaktif)',
+    title: 'Kebijakan Keras B2B_NO_POS: Modul Kasir Retail, Loket POS & Printer Thermal Nonaktif',
+    summary:
+      'Penegasan regulasi preset B2B_NO_POS (hasPos=false, quotaLoket=0): seluruh fungsi kasir eceran, shift loket POS-01..0N, dan cetak struk thermal 58mm/80mm dikunci penuh.',
+    roles: ['OWNER', 'SUPERVISOR'],
+    modules: ['WorkspaceHub.tsx', 'preflightEvaluator.ts', 'AppContext.tsx'],
+    steps: [
+      'Pada preset B2B_NO_POS, parameter sistem terkunci pada hasPos=false dan quotaLoket=0 di namespace jacs_preset_ns_v1_B2B_NO_POS.',
+      'Kartu "POS Kasir" pada grid 6 divisi tampil dalam kondisi terkunci/nonaktif dan tidak dapat dibuka oleh peran mana pun.',
+      'Seluruh transaksi penjualan hanya diproses melalui alur B2B resmi: Sales Order (SO) → DO-B2B & Armada → e-POD → Faktur AR.',
+      'Jika perusahaan membutuhkan kasir eceran, perubahan harus dilakukan melalui SuperAdmin dengan beralih ke preset RETAIL_POS atau HYBRID_CONTROLLED.',
+    ],
+    checkpoints: [
+      'POS Kasir terkunci penuh (hasPos=false, quotaLoket=0)',
+      'Tidak ada terminal POS atau kontrol printer thermal aktif di workspace B2B_NO_POS',
+      'Namespace RETAIL_POS dan HYBRID_CONTROLLED tetap terisolasi',
+    ],
+    keywords: ['POS Kasir', 'Terkunci', 'Nonaktif', 'B2B_NO_POS', 'hasPos=false', 'quotaLoket=0'],
+  },
+  {
+    id: 'sop-b2b-purchasing',
+    code: 'SOP-B2B-06',
+    categoryId: 'b2b-purchasing',
+    categoryLabel: 'Purchasing (PO Prinsipal & Sales/CRM B2B)',
+    title: 'PO Prinsipal, Pengelolaan Outlet B2B 4-Tier, Sales Order & Klaim Promo',
+    summary:
+      'Alur pengadaan ke prinsipal (PO Prinsipal & utang AP), pemetaan harga 4-tier outlet B2B, pengajuan Sales Order (SO), serta tracking klaim promo prinsipal.',
+    roles: ['SUPERVISOR', 'OWNER'],
+    modules: ['B2bProcurementApTab.tsx', 'B2bOutletsHistoryTab.tsx', 'B2bPromoPricingTab.tsx'],
+    steps: [
+      'Buka kartu Purchasing pada grid 6 divisi untuk mengelola PO Prinsipal, data Outlet B2B, matriks harga 4-tier, dan program Trade Promo.',
+      'Buat PO Prinsipal sesuai kebutuhan stok minimum gudang dengan menyertakan perkiraan nomor batch, tanggal kedaluwarsa, dan termin TOP.',
+      'Kelola kunjungan salesman, registrasi Outlet B2B (Grosir Besar / Semi-Grosir / Warung / Horeka), dan ajukan Sales Order (SO).',
+      'Pantau akrual klaim rebate/promo ke prinsipal agar siap ditagihkan (SIAP_TAGIH → TERKLAIM).',
+    ],
+    checkpoints: [
+      'PO Prinsipal terhubung ke penerimaan GRN gudang & utang AP Finance',
+      'Harga jual mengikuti tier resmi Outlet B2B dan kuota promo terpantau',
+      'Outlet dengan status LOCKED otomatis tertahan saat pembuatan SO',
+    ],
+    keywords: ['Purchasing', 'PO Prinsipal', 'Sales/CRM', 'Outlet B2B', 'Sales Order', 'Trade Promo'],
+  },
+];
+
 const ROLE_LABELS: Record<'OWNER' | 'SUPERVISOR' | 'CASHIER', string> = {
   OWNER: 'Owner / SuperAdmin',
   SUPERVISOR: 'Supervisor / Manager',
@@ -464,24 +632,170 @@ interface OperationalSopGuideProps {
   onCloseModal?: () => void;
 }
 
+const B2B_NO_POS_SOP_EN_META: Record<
+  string,
+  { categoryLabel: string; title: string; summary: string; steps: string[]; checkpoints: string[] }
+> = {
+  'sop-b2b-manager': {
+    categoryLabel: 'Manager (B2B: Management & Executive)',
+    title: 'Cross-Division KPI Command, CN/Return Approval, Manager Ask AI & Audit Log',
+    summary:
+      'Manager control standard for B2B distribution KPIs, Credit Note (CN) & Smart Credit Lock override authorization, Manager-only Ask AI diagnostics, and Audit Log oversight.',
+    steps: [
+      'Open the Manager card on the 6-division grid (PIN 1234 default or custom entity PIN) to enter the Command Center & Sales/CRM B2B workspace.',
+      'Review Credit Note (CN)/return approvals, Smart Credit Lock outlet status, and cross-division KPIs (net revenue, AR aging, principal claims, active fleet).',
+      'Use the "Ask AI" button inside the Manager workspace for cross-division KPI diagnostics, AR-AP credit risk, GRN/DO-B2B anomalies, and Audit Log summaries.',
+      'Monitor Audit Log events to verify configuration changes, division PIN verifications, and Re-Run GL status before period closing.',
+    ],
+    checkpoints: [
+      'CN/return approvals and Smart Credit Lock overrides are recorded under Manager authority',
+      'Ask AI is active exclusively inside the Manager workspace (hidden in general navbar & other divisions)',
+      'Audit Log records all security events and B2B_NO_POS preflight checks',
+    ],
+  },
+  'sop-b2b-hr': {
+    categoryLabel: 'HR (Employees & Attendance)',
+    title: 'HR Operations: Employee Records, Attendance, Leave, BPJS & Payroll',
+    summary:
+      'Workflow for B2B warehouse/driver/sales staff management, daily clock-in/clock-out attendance, leave approvals, BPJS compliance, and Finance payroll sync.',
+    steps: [
+      'Open the HR card on the 6-division grid and verify the division access PIN.',
+      'Maintain active employee records, roles/divisions, and health/social security registrations.',
+      'Verify daily clock-in/clock-out attendance logs and approve or reject employee leave requests.',
+      'Run B2B staff & sales incentive payroll calculations and sync payroll expense journals to Finance.',
+    ],
+    checkpoints: [
+      'Employee directory & active status are synced across B2B divisions',
+      'Attendance & leave approvals are validated prior to payroll disbursement',
+      'Payroll expense journals sync cleanly to Finance without duplication',
+    ],
+  },
+  'sop-b2b-warehouse': {
+    categoryLabel: 'Warehouse (FEFO, DO-B2B & Fleet)',
+    title: 'FEFO Batch Control, DO-B2B Dispatch, Fleet Manifest, e-POD & Principal GRN',
+    summary:
+      'B2B warehouse operations covering FEFO batch picking, quarantine/bad-stock isolation, DO-B2B & fleet manifest issuance, e-POD confirmation, and principal GRN validation.',
+    steps: [
+      'Open the Warehouse card on the 6-division grid to access FEFO Warehouse, DO-B2B & Fleet Dispatch, and GRN/Quarantine.',
+      'Ensure picking strictly follows FEFO order and isolate damaged or near-expiry batches to QUARANTINE_WH.',
+      'Issue DO-B2B & Fleet Manifest from approved Sales Orders with complete vehicle plate and driver assignment.',
+      'Upon outlet arrival, confirm e-POD (DELIVERED_EPOD) and validate incoming principal GRN receipts.',
+    ],
+    checkpoints: [
+      'Picking strictly adheres to FEFO batches with sufficient available stock',
+      'Every outbound DO-B2B is bound to a Fleet Manifest and e-POD status',
+      'GRN variances or quarantined stock are escalated to Manager & Finance',
+    ],
+  },
+  'sop-b2b-finance': {
+    categoryLabel: 'Finance (GL, AR/AP & Re-Run GL)',
+    title: 'AR/AP Billing, QRIS/Giro Reconciliation, Credit Notes & B2B Re-Run GL Validator',
+    summary:
+      'Standards for AR collections, transfer/giro/QRIS reconciliation, principal AP settlement, and resolving blocked B2B GL postings safely without dummy fallbacks.',
+    steps: [
+      'Open the Finance card on the 6-division grid to monitor AR Billing, QRIS/Giro Reconciliation, Credit Notes (CN), Journals & Balance Sheet.',
+      'Record outlet invoice payments and verify giro clearing status (CLEARED / BOUNCED) in real time.',
+      'Open Pre-Posting Validator & B2B Re-Run GL whenever e-PODs or invoices show BLOCKED_COA_MAPPING or PENDING_GL_REVIEW.',
+      'Select valid leaf Debit/Credit COA accounts and run Re-Run GL & Post to keep ledger balance 100% intact.',
+    ],
+    checkpoints: [
+      'Overdue AR and maturing giros are monitored for Smart Credit Lock',
+      'No journal posts to header/dummy accounts (BLOCKED_COA_MAPPING blocks safely)',
+      'Assets vs Liabilities + Equity remain strictly balanced',
+    ],
+  },
+  'sop-b2b-pos-locked': {
+    categoryLabel: 'POS Cashier (Locked / Inactive)',
+    title: 'Hard B2B_NO_POS Policy: Retail Cashier, POS Counters & Thermal Printers Disabled',
+    summary:
+      'Enforcement of B2B_NO_POS (hasPos=false, quotaLoket=0): all retail cashier shifts, POS-01..0N counters, and 58mm/80mm thermal receipts are strictly locked.',
+    steps: [
+      'Under B2B_NO_POS, system parameters are locked to hasPos=false and quotaLoket=0 in namespace jacs_preset_ns_v1_B2B_NO_POS.',
+      'The "POS Cashier" card on the 6-division grid renders as Locked / Inactive and cannot be opened by any role.',
+      'All sales flow strictly through the official B2B pipeline: Sales Order (SO) -> DO-B2B & Fleet -> e-POD -> AR Invoice.',
+      'Switching back to retail POS requires an explicit Owner change in SuperAdmin to RETAIL_POS or HYBRID_CONTROLLED.',
+    ],
+    checkpoints: [
+      'POS Cashier is fully locked (hasPos=false, quotaLoket=0)',
+      'Zero active POS counters or thermal printer controls on B2B_NO_POS',
+      'RETAIL_POS and HYBRID_CONTROLLED namespaces remain strictly isolated',
+    ],
+  },
+  'sop-b2b-purchasing': {
+    categoryLabel: 'Purchasing (Principal POs & Sales/CRM B2B)',
+    title: 'Principal POs, 4-Tier B2B Outlet Management, Sales Orders & Trade Promo Claims',
+    summary:
+      'Principal procurement workflow (PO & AP payables), 4-tier B2B outlet pricing, Sales Order creation, and principal trade-promo accrual tracking.',
+    steps: [
+      'Open the Purchasing card on the 6-division grid to manage Principal POs, B2B Outlets, 4-tier pricing, and Trade Promos.',
+      'Create Principal POs with expected batch numbers, expiry dates, and supplier payment terms (TOP).',
+      'Manage salesman visits, 4-tier B2B Outlet registration, and Sales Order (SO) submissions.',
+      'Track principal rebate/promo accruals until claimable and settled.',
+    ],
+    checkpoints: [
+      'Principal POs link directly to Warehouse GRN receipts and Finance AP payables',
+      'Outlet pricing adheres to registered 4-tier B2B matrices and promo quotas',
+      'Credit-locked outlets are automatically blocked during SO creation',
+    ],
+  },
+};
+
 export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
   initialRoleFilter = 'ALL',
   compactHeader = false,
   onCloseModal,
 }) => {
-  const { theme, language, showToast } = useApp();
-  const isLight = theme === 'light';
+  const { theme, language, showToast, operationalPresetConfig } = useApp();
+  const isB2bNoPos = Boolean(
+    operationalPresetConfig?.presetId === 'B2B_NO_POS' && !operationalPresetConfig?.hasPos
+  );
   const isEn = language === 'en';
+  const activeCategories = useMemo(() => {
+    const base = isB2bNoPos ? B2B_NO_POS_SOP_CATEGORIES : SOP_CATEGORIES;
+    if (!isEn) return base;
+    return base.map((cat) => {
+      if (cat.id === 'all') {
+        return {
+          ...cat,
+          label: isB2bNoPos ? 'All 6 Divisions' : 'All Features',
+        };
+      }
+      if (cat.id === 'b2b-pos-locked') {
+        return { ...cat, label: 'POS Cashier (Locked / Inactive)' };
+      }
+      return cat;
+    });
+  }, [isB2bNoPos, isEn]);
+
+  const activeEntries = useMemo(() => {
+    const base = isB2bNoPos ? B2B_NO_POS_SOP_ENTRIES : OPERATIONAL_SOP_ENTRIES;
+    if (!isEn) return base;
+    return base.map((entry) => {
+      const enMeta = B2B_NO_POS_SOP_EN_META[entry.id];
+      if (!enMeta) return entry;
+      return {
+        ...entry,
+        categoryLabel: resolveI18nPair(language, entry.categoryLabel, enMeta.categoryLabel, entry.code),
+        title: resolveI18nPair(language, entry.title, enMeta.title, entry.code),
+        summary: resolveI18nPair(language, entry.summary, enMeta.summary, entry.code),
+        steps: enMeta.steps?.length ? enMeta.steps : entry.steps,
+        checkpoints: enMeta.checkpoints?.length ? enMeta.checkpoints : entry.checkpoints,
+      };
+    });
+  }, [isB2bNoPos, isEn, language]);
+  const isLight = theme === 'light';
 
   const [selectedCategory, setSelectedCategory] = useState<SopCategoryId>('all');
-  const [selectedRole, setSelectedRole] = useState<SopTargetRole>(initialRoleFilter);
+  const [selectedRole, setSelectedRole] = useState<SopTargetRole>(
+    isB2bNoPos && initialRoleFilter === 'CASHIER' ? 'ALL' : initialRoleFilter
+  );
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return OPERATIONAL_SOP_ENTRIES.filter((entry) => {
+    return activeEntries.filter((entry) => {
       if (selectedCategory !== 'all' && entry.categoryId !== selectedCategory) {
         return false;
       }
@@ -503,7 +817,7 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [selectedCategory, selectedRole, searchQuery]);
+  }, [activeEntries, selectedCategory, selectedRole, searchQuery]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<SopCategoryId, number> = {
@@ -514,14 +828,20 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
       'pin-rbac': 0,
       'whatsapp-zreport': 0,
       'cloud-rilis': 0,
+      'b2b-manager': 0,
+      'b2b-hr': 0,
+      'b2b-warehouse': 0,
+      'b2b-finance': 0,
+      'b2b-pos-locked': 0,
+      'b2b-purchasing': 0,
     };
-    OPERATIONAL_SOP_ENTRIES.forEach((entry) => {
+    activeEntries.forEach((entry) => {
       if (selectedRole !== 'ALL' && !entry.roles.includes(selectedRole)) return;
       counts.all += 1;
       counts[entry.categoryId] += 1;
     });
     return counts;
-  }, [selectedRole]);
+  }, [activeEntries, selectedRole]);
 
   const totalCheckedCount = useMemo(
     () => Object.values(checkedSteps).filter(Boolean).length,
@@ -562,7 +882,7 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
     const header = [
       'PANDUAN SOP OPERASIONAL SETIAP FITUR — JACS RETAILOS ERP ENTERPRISE',
       'Pengembang: Jacs Enterprise',
-      `Filter Aktif: ${SOP_CATEGORIES.find((c) => c.id === selectedCategory)?.label || 'Semua Fitur'} | Total Prosedur: ${filteredEntries.length}`,
+      `Filter Aktif: ${activeCategories.find((c) => c.id === selectedCategory)?.label || 'Semua Fitur'} | Total Prosedur: ${filteredEntries.length}`,
       '================================================================================',
       '',
     ].join('\n');
@@ -573,7 +893,7 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
       showToast(`${filteredEntries.length} prosedur SOP operasional berhasil disalin.`, 'success');
       window.setTimeout(() => setCopiedId((curr) => (curr === '__ALL__' ? null : curr)), 2200);
     } catch {
-      showToast('Gagal menyalin daftar SOP ke clipboard.', 'warning');
+      showToast('Gagal menyalin SOP ke clipboard.', 'warning');
     }
   };
 
@@ -599,7 +919,7 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
               <span>{isEn ? 'Operational Guide Center' : 'Pusat Panduan Operasional'}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
-                {OPERATIONAL_SOP_ENTRIES.length} {isEn ? 'Active Procedures' : 'Prosedur Aktif'}
+                {activeEntries.length} {isEn ? 'Active Procedures' : 'Prosedur Aktif'}
               </span>
             </div>
             <h2
@@ -610,10 +930,22 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
               }`}
             >
               <BookOpen className="w-5 h-5 text-cyan-500 shrink-0" />
-              <span>{isEn ? 'Feature Operational SOP Guide' : 'SOP Operasional Setiap Fitur'}</span>
+              <span>
+                {isB2bNoPos
+                  ? isEn
+                    ? 'B2B 6-Division Operational SOP Guide'
+                    : 'SOP Operasional 6 Divisi B2B_NO_POS'
+                  : isEn
+                  ? 'Feature Operational SOP Guide'
+                  : 'SOP Operasional Setiap Fitur'}
+              </span>
             </h2>
             <p className={`text-xs leading-relaxed max-w-3xl ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-              {isEn
+              {isB2bNoPos
+                ? isEn
+                  ? 'Operational SOP mapped directly to the 6 divisions on B2B_NO_POS (hasPos=false, quotaLoket=0): Manager, HR, Warehouse, Finance, POS Kasir (Locked/Disabled), and Purchasing.'
+                  : 'Panduan operasional terstruktur untuk 6 divisi riil pada B2B_NO_POS (hasPos=false, quotaLoket=0): Manager, HR, Warehouse, Finance, POS Kasir (Terkunci/Nonaktif), dan Purchasing.'
+                : isEn
                 ? 'Structured standard operating guide for Owner, Supervisor, and Cashier — covering SuperAdmin setup, POS transactions, thermal & shelf label printing, RBAC Supervisor PIN, WhatsApp receipts & Z-Report, and cloud sync & production release.'
                 : 'Panduan standar operasional terstruktur untuk Owner, Supervisor, dan Kasir — mencakup pengaturan SuperAdmin, transaksi POS, cetak thermal & label rak, PIN otorisasi RBAC, struk & Z-Report WhatsApp, hingga sinkronisasi cloud & rilis produksi.'}
             </p>
@@ -696,7 +1028,11 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
-                isEn
+                isB2bNoPos
+                  ? isEn
+                    ? 'Search B2B 6-division SOP (e.g., Manager, HR, DO-B2B, FEFO, Re-Run GL, Purchasing)...'
+                    : 'Cari SOP 6 divisi B2B (misal: Manager, HR, DO-B2B, FEFO, Re-Run GL, PO Prinsipal)...'
+                  : isEn
                   ? 'Search SOP keywords (e.g., 58mm, Z-Report, Magic Link, SUPERADMIN_PIN, Void, Supabase, Vercel, 60x35mm)...'
                   : 'Cari kata kunci SOP (misal: 58mm, Z-Report, Magic Link, SUPERADMIN_PIN, Void Nota, Supabase, Vercel, 60x35mm)...'
               }
@@ -727,12 +1063,18 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
             aria-label={isEn ? 'Filter user role' : 'Filter peran pengguna'}
           >
             {(
-              [
-                { id: 'ALL', label: isEn ? 'All Roles' : 'Semua Peran' },
-                { id: 'OWNER', label: 'Owner' },
-                { id: 'SUPERVISOR', label: 'Supervisor' },
-                { id: 'CASHIER', label: isEn ? 'Cashier' : 'Kasir' },
-              ] as const
+              isB2bNoPos
+                ? ([
+                    { id: 'ALL', label: isEn ? 'All Roles' : 'Semua Peran' },
+                    { id: 'OWNER', label: 'Owner' },
+                    { id: 'SUPERVISOR', label: 'Manager / Divisi' },
+                  ] as const)
+                : ([
+                    { id: 'ALL', label: isEn ? 'All Roles' : 'Semua Peran' },
+                    { id: 'OWNER', label: 'Owner' },
+                    { id: 'SUPERVISOR', label: 'Supervisor' },
+                    { id: 'CASHIER', label: isEn ? 'Cashier' : 'Kasir' },
+                  ] as const)
             ).map((roleOpt) => {
               const active = selectedRole === roleOpt.id;
               return (
@@ -757,9 +1099,9 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
           </div>
         </div>
 
-        {/* Tab Kategori Fitur (6 Kelompok Fitur + Semua) */}
+        {/* Tab Kategori Fitur / 6 Divisi */}
         <div className="mt-3 flex items-center gap-1.5 overflow-x-auto pb-1 print:hidden">
-          {SOP_CATEGORIES.map((cat) => {
+          {activeCategories.map((cat) => {
             const Icon = cat.icon;
             const active = selectedCategory === cat.id;
             const count = categoryCounts[cat.id];
@@ -796,13 +1138,18 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500 dark:text-slate-400">
         <div className="flex items-center gap-2">
           <span>
-            Menampilkan <strong className="font-mono tabular-nums text-slate-900 dark:text-slate-100">{filteredEntries.length}</strong> dari{' '}
-            <span className="font-mono tabular-nums">{OPERATIONAL_SOP_ENTRIES.length}</span> prosedur SOP
+            {resolveI18nPair(language, 'Menampilkan', 'Showing', 'showing')}{' '}
+            <strong className="font-mono tabular-nums text-slate-900 dark:text-slate-100">{filteredEntries.length}</strong>{' '}
+            {resolveI18nPair(language, 'dari', 'of', 'of')}{' '}
+            <span className="font-mono tabular-nums">{activeEntries.length}</span>{' '}
+            {resolveI18nPair(language, 'prosedur SOP', 'SOP procedures', 'sop_procedures')}
           </span>
           {searchQuery.trim() && (
             <>
               <span aria-hidden="true">·</span>
-              <span>Kata kunci: &ldquo;{searchQuery.trim()}&rdquo;</span>
+              <span>
+                {resolveI18nPair(language, 'Kata kunci', 'Keyword', 'keyword')}: &ldquo;{searchQuery.trim()}&rdquo;
+              </span>
             </>
           )}
         </div>
@@ -816,7 +1163,7 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
             }}
             className="text-xs font-medium text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
           >
-            Reset Filter
+            {resolveI18nPair(language, 'Reset Filter', 'Reset Filter', 'reset_filter')}
           </button>
         )}
       </div>
@@ -833,10 +1180,15 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
           <FileText className="w-8 h-8 mx-auto text-slate-400" />
           <div className="space-y-1">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Tidak ada prosedur SOP yang cocok
+              {resolveI18nPair(language, 'Tidak ada prosedur SOP yang cocok', 'No matching SOP procedures found', 'no_sop')}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Coba ubah kata kunci pencarian atau pilih kategori fitur &ldquo;Semua Fitur&rdquo;.
+              {resolveI18nPair(
+                language,
+                'Coba ubah kata kunci pencarian atau pilih kategori fitur "Semua".',
+                'Try changing your search keyword or select "All" category.',
+                'no_sop_hint'
+              )}
             </p>
           </div>
           <button
@@ -848,7 +1200,7 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
             }}
             className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition cursor-pointer"
           >
-            Tampilkan Semua SOP
+            {resolveI18nPair(language, 'Tampilkan Semua SOP', 'Show All SOPs', 'show_all_sop')}
           </button>
         </div>
       ) : (
@@ -905,9 +1257,9 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
                   {/* Langkah Operasional */}
                   <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
                     <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                      <span>Langkah Operasional</span>
+                      <span>{resolveI18nPair(language, 'Langkah Operasional', 'Operational Steps', 'op_steps')}</span>
                       <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        {entryDoneCount}/{entry.steps.length} selesai
+                        {entryDoneCount}/{entry.steps.length} {resolveI18nPair(language, 'selesai', 'done', 'done')}
                       </span>
                     </div>
                     <ol className="space-y-2">
@@ -951,7 +1303,7 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
                 {/* Titik Verifikasi & Referensi Modul */}
                 <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
                   <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                    Titik Verifikasi Wajib
+                    {resolveI18nPair(language, 'Titik Verifikasi Wajib', 'Mandatory Checkpoints', 'checkpoints')}
                   </div>
                   <ul className="space-y-1">
                     {entry.checkpoints.map((cp, cpIdx) => (
@@ -967,7 +1319,7 @@ export const OperationalSopGuide: React.FC<OperationalSopGuideProps> = ({
                     ))}
                   </ul>
                   <div className="pt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    <span>Modul:</span>
+                    <span>{resolveI18nPair(language, 'Modul:', 'Modules:', 'modules')}</span>
                     {entry.modules.map((mod, mIdx) => (
                       <React.Fragment key={mod}>
                         {mIdx > 0 && <span aria-hidden="true">/</span>}

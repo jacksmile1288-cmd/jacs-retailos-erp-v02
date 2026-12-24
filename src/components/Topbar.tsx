@@ -10,7 +10,6 @@ import {
   Terminal,
   X,
   Home,
-  Sparkles,
 } from 'lucide-react';
 
 export interface TopbarProps {
@@ -54,15 +53,6 @@ export const Topbar: React.FC<TopbarProps> = ({
       String(user?.role || '').toUpperCase().includes('SUPER') ||
       String(user?.division || '').toUpperCase().includes('SUPER') ||
       String(user?.user_id || user?.id || '').toUpperCase().includes('SUPER')
-  );
-
-  const isAiFeatureAuthorized = Boolean(
-    user &&
-      (isSuperAdminSession ||
-        activeNav === 'executive' ||
-        activeNav === 'admin' ||
-        String(user.role || '').toUpperCase().includes('EXEC') ||
-        String(user.division || '').toUpperCase().includes('EXEC'))
   );
 
   const rawStoreName = String(
@@ -282,30 +272,8 @@ export const Topbar: React.FC<TopbarProps> = ({
           )}
         </div>
 
-        {/* Kanan: Tanya AI, Profil & Grup Aksi Ujung Kanan (ID, Tema, Keluar) */}
+        {/* Kanan: Profil & Grup Aksi Ujung Kanan (ID, Tema, Keluar) */}
         <div className="flex items-center gap-2.5 shrink-0 ml-auto">
-          {/* Tombol Tanya AI (Khusus Executive Manager & SuperAdmin) */}
-          {isAiFeatureAuthorized && (
-            <button
-              type="button"
-              id="btn-topbar-ask-ai"
-              onClick={openAiAssistant}
-              className={`h-8 px-3 rounded-xl border flex items-center gap-1.5 text-xs font-medium font-['Plus_Jakarta_Sans'] transition cursor-pointer active:scale-95 shrink-0 ${
-                isLight
-                  ? 'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 text-cyan-800'
-                  : 'bg-cyan-950/40 hover:bg-cyan-900/60 border-cyan-700/50 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.15)]'
-              }`}
-              title={
-                isEn
-                  ? 'Ask AI Assistant (Executive Manager & SuperAdmin Only)'
-                  : 'Tanya AI Assistant (Khusus Executive Manager & SuperAdmin)'
-              }
-            >
-              <Sparkles className="w-3.5 h-3.5 text-cyan-500 animate-pulse" />
-              <span className="hidden sm:inline">{isEn ? 'Ask AI' : 'Tanya AI'}</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => setIsProfileModalOpen(true)}

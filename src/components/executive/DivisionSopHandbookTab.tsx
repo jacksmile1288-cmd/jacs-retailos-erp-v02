@@ -37,7 +37,8 @@ export type DivisionSopId =
   | 'FINANCE'
   | 'MANAGER'
   | 'HR'
-  | 'OWNER';
+  | 'OWNER'
+  | 'POS_LOCKED';
 
 export interface DivisionSopRecord {
   id: Exclude<DivisionSopId, 'ALL'>;
@@ -468,6 +469,180 @@ function openWhatsAppShareUrl(message: string, rawPhone?: string): { ok: boolean
   return { ok: true, normalizedPhone: normalizedPhone || undefined };
 }
 
+export const B2B_NO_POS_DIVISION_SOP_RECORDS: DivisionSopRecord[] = [
+  {
+    id: 'MANAGER',
+    code: 'B2B-01',
+    name: 'Manager (B2B: Manajemen & Executive)',
+    shortName: 'Manager',
+    rbacRole: 'MANAGER',
+    icon: UserCheck,
+    mission:
+      'Mengendalikan KPI lintas-divisi distribusi B2B, approval Credit Note (CN) & retur, override Smart Credit Lock, Ask AI khusus Manager, dan Audit Log.',
+    rbacGuardrail:
+      'Akses penuh ke Command Center Manager, Sales Order, Approval CN/Retur, Ask AI Manager, dan peninjauan Audit Log. Pengaturan master server & kunci preset tetap berada di SuperAdmin.',
+    coreStandards: [
+      'Pantau KPI lintas-divisi (Omzet Bersih, Piutang AR/Overdue, Klaim Prinsipal, dan DO-B2B aktif) di workspace Manager.',
+      'Proses antrean approval Credit Note (CN)/retur dan evaluasi override Smart Credit Lock hanya bila risiko kredit outlet terkendali.',
+      'Gunakan fitur Ask AI Khusus Manager di dalam modul Manager untuk diagnosa KPI, aging AR-AP, anomali GRN/DO-B2B, dan Audit Log.',
+      'Pastikan seluruh perubahan status penting tercatat di Audit Log sebelum akhir hari.',
+    ],
+    dailyTasks: {
+      awalShift: [
+        'Buka kartu Manager (PIN 1234 / PIN divisi) dan cek antrean approval CN/retur serta outlet terkunci Smart Credit Lock.',
+        'Jalankan ringkasan Ask AI Manager untuk memeriksa prioritas risiko kredit dan pengiriman armada hari ini.',
+      ],
+      saatOperasional: [
+        'Setujui atau tolak CN/retur serta Sales Order yang memerlukan otorisasi Manager.',
+        'Koordinasikan anomali GRN/DO-B2B antara divisi Warehouse, Purchasing, dan Finance.',
+      ],
+      akhirShift: [
+        'Tinjau Audit Log harian dan pastikan tidak ada antrean Re-Run GL yang tertahan.',
+      ],
+    },
+    complianceKpis: [
+      '100% Credit Note (CN) tertunda ditinjau Manager dalam hari yang sama.',
+      'Audit Log diperiksa harian tanpa anomali akses tidak sah.',
+    ],
+    keywords: ['Manager', 'KPI', 'Approval CN', 'Smart Credit Lock', 'Ask AI Manager', 'Audit Log'],
+  },
+  {
+    id: 'HR',
+    code: 'B2B-02',
+    name: 'HR (Karyawan & Presensi)',
+    shortName: 'HR',
+    rbacRole: 'HR',
+    icon: Users,
+    mission:
+      'Mengelola data karyawan operasional B2B, absensi harian, pengajuan cuti, BPJS, serta perhitungan payroll dan komisi salesman.',
+    rbacGuardrail:
+      'Fokus pada modul HR & Penggajian; akses terisolasi dari mutasi buku besar Finance, approval PO, maupun pengaturan SuperAdmin.',
+    coreStandards: [
+      'Rekam clock-in/clock-out tim gudang, armada pengiriman, salesman, dan staf administrasi secara tertib.',
+      'Verifikasi pengajuan cuti dan pemutakhiran data BPJS sebelum tanggal cut-off penggajian.',
+      'Sinkronkan rekap payroll ke Finance setelah disetujui Manager/Owner.',
+    ],
+    dailyTasks: {
+      awalShift: ['Verifikasi daftar hadir karyawan, driver armada, dan salesman lapangan.'],
+      saatOperasional: ['Proses persetujuan cuti, pembaruan data staf, dan pencatatan insentif tim.'],
+      akhirShift: ['Finalisasi rekap absensi harian untuk bahan hitung payroll bulanan.'],
+    },
+    complianceKpis: [
+      'Akurasi kehadiran karyawan & armada ≥ 99% per bulan.',
+      'Payroll dan BPJS disinkronkan tepat waktu sebelum jadwal pembayaran.',
+    ],
+    keywords: ['HR', 'Karyawan', 'Presensi', 'Cuti', 'BPJS', 'Payroll'],
+  },
+  {
+    id: 'WAREHOUSE',
+    code: 'B2B-03',
+    name: 'Warehouse (Gudang, DO-B2B & Armada)',
+    shortName: 'Warehouse',
+    rbacRole: 'WAREHOUSE',
+    icon: Boxes,
+    mission:
+      'Menjamin akurasi stok batch FEFO, karantina/Bad Stock, penerbitan DO-B2B & manifest armada, konfirmasi e-POD, dan penerimaan GRN prinsipal.',
+    rbacGuardrail:
+      'Akses difokuskan pada Gudang FEFO, DO-B2B & Armada, serta GRN/Karantina tanpa otorisasi approval CN/keuangan.',
+    coreStandards: [
+      'Lakukan picking barang keluar berdasarkan urutan batch FEFO dan hindari pengiriman barang mendekati kedaluwarsa tanpa catatan.',
+      'Terbitkan DO-B2B & Manifest Armada untuk setiap Sales Order terkonfirmasi lengkap dengan identitas kendaraan dan pengemudi.',
+      'Catat penerimaan GRN dari PO prinsipal secara akurat serta pindahkan barang rusak ke QUARANTINE_WH.',
+    ],
+    dailyTasks: {
+      awalShift: ['Cek daftar DO-B2B siap muat, manifest armada, serta batch mendekati kedaluwarsa (NEAR_EXPIRY).'],
+      saatOperasional: ['Proses picking FEFO, muat armada, konfirmasi e-POD (DELIVERED_EPOD), dan input GRN masuk.'],
+      akhirShift: ['Rekonsiliasi surat jalan kembali dan periksa daftar stok karantina/selisih GRN.'],
+    },
+    complianceKpis: [
+      '0 keterlambatan DO-B2B tanpa update status manifest/e-POD.',
+      '100% barang rusak/kedaluwarsa tercatat di karantina (QUARANTINE_WH).',
+    ],
+    keywords: ['Warehouse', 'FEFO', 'DO-B2B', 'Armada', 'e-POD', 'GRN', 'Karantina'],
+  },
+  {
+    id: 'FINANCE',
+    code: 'B2B-04',
+    name: 'Finance (Keuangan, AR/AP & Re-Run GL)',
+    shortName: 'Finance',
+    rbacRole: 'FINANCE',
+    icon: CreditCard,
+    mission:
+      'Mengelola penagihan piutang AR & aging, rekonsiliasi QRIS/Giro, pembayaran AP prinsipal, pembukuan jurnal GL, serta resolusi antrean Re-Run GL.',
+    rbacGuardrail:
+      'Akses ke Keuangan, AR/AP, Jurnal & COA, serta Re-Run GL B2B; penutupan periode dan reversal GL tetap tunduk pada validasi glValidator.',
+    coreStandards: [
+      'Monitor faktur AR jatuh tempo/overdue dan rekonsiliasi pembayaran transfer, QRIS, maupun kliring giro pelanggan.',
+      'Catat pelunasan hutang AP prinsipal sesuai termin dan dokumen GRN tervalidasi.',
+      'Tinjau antrean BLOCKED_COA_MAPPING pada Validator Pre-Posting & Re-Run GL B2B serta posting menggunakan akun leaf COA yang sah.',
+    ],
+    dailyTasks: {
+      awalShift: ['Periksa faktur AR overdue, giro jatuh tempo hari ini, dan antrean Re-Run GL.'],
+      saatOperasional: ['Input pelunasan AR/AP, tandai kliring giro (CLEARED/BOUNCED), dan selesaikan mapping COA Re-Run GL.'],
+      akhirShift: ['Verifikasi keseimbangan Neraca (Aset = Kewajiban + Ekuitas) dan saldo kas/bank.'],
+    },
+    complianceKpis: [
+      '0 antrean Re-Run GL tertahan di akhir tutup buku.',
+      'Neraca Buku Besar B2B seimbang 100% setiap hari.',
+    ],
+    keywords: ['Finance', 'AR', 'AP', 'QRIS', 'Giro', 'Re-Run GL', 'COA', 'Neraca'],
+  },
+  {
+    id: 'POS_LOCKED',
+    code: 'B2B-05',
+    name: 'POS Kasir (Terkunci / Nonaktif — B2B_NO_POS)',
+    shortName: 'POS Kasir (Terkunci)',
+    rbacRole: 'CASHIER',
+    icon: Lock,
+    mission:
+      'Memastikan modul kasir retail, loket POS-01..0N, dan kontrol printer thermal terkunci penuh sesuai regulasi preset B2B_NO_POS (hasPos=false, quotaLoket=0).',
+    rbacGuardrail:
+      'Preset B2B_NO_POS menolak keras seluruh akses modul POS, pembukaan shift kasir retail, dan konfigurasi printer thermal. Seluruh transaksi wajib melalui alur B2B resmi.',
+    coreStandards: [
+      'Verifikasi status kartu POS Kasir pada grid 6 divisi tetap terkunci/nonaktif (hasPos=false, quotaLoket=0).',
+      'Tidak ada kuota loket kasir ataupun sesi transaksi POS eceran yang diizinkan berjalan pada preset ini.',
+      'Bila bisnis membutuhkan kasir POS retail, aktivasi hanya dapat dilakukan melalui konsol SuperAdmin pada preset RETAIL_POS atau HYBRID_CONTROLLED.',
+    ],
+    dailyTasks: {
+      awalShift: ['Pastikan rute aktif tetap di /b2b/dashboard dengan POS Kasir terkunci penuh.'],
+      saatOperasional: ['Arahkan seluruh order pelanggan ke Sales Order (SO) & DO-B2B, bukan terminal kasir retail.'],
+      akhirShift: ['Pastikan tidak ada perubahan konfigurasi lintas preset pada jacs_preset_ns_v1_B2B_NO_POS.'],
+    },
+    complianceKpis: [
+      'hasPos = false dan quotaLoket = 0 terjaga 100% di namespace B2B_NO_POS.',
+      '0 transaksi retail/POS lolos pada mode distribusi B2B murni.',
+    ],
+    keywords: ['POS Kasir', 'Terkunci', 'Nonaktif', 'B2B_NO_POS', 'hasPos=false', 'quotaLoket=0'],
+  },
+  {
+    id: 'PURCHASING',
+    code: 'B2B-06',
+    name: 'Purchasing (PO Prinsipal & Sales/CRM B2B)',
+    shortName: 'Purchasing',
+    rbacRole: 'PURCHASING',
+    icon: ShoppingBag,
+    mission:
+      'Mengelola pengadaan PO Prinsipal, akrual klaim rebate/promo prinsipal, master Outlet B2B 4-tier, dan penyusunan Sales Order (SO).',
+    rbacGuardrail:
+      'Akses difokuskan pada PO Prinsipal, Outlet & Sales/CRM B2B, dan Trade Promo. Override Smart Credit Lock dan approval CN tetap memerlukan Manager.',
+    coreStandards: [
+      'Terbitkan PO Prinsipal berdasarkan stok kritis FEFO dan proyeksi permintaan outlet B2B.',
+      'Kelola data Outlet B2B, batas kredit, dan harga 4-tier (Grosir Besar, Semi-Grosir, Warung, Horeka).',
+      'Ajukan Sales Order (SO) dan pantau klaim promo prinsipal hingga status TERKLAIM.',
+    ],
+    dailyTasks: {
+      awalShift: ['Tinjau kebutuhan restock SKU dan status klaim promo prinsipal aktif.'],
+      saatOperasional: ['Buat PO Prinsipal baru, catat kunjungan/order outlet B2B, dan koordinasikan jadwal kedatangan barang ke Warehouse.'],
+      akhirShift: ['Rekap PO terbuka dan Sales Order yang menunggu proses DO-B2B.'],
+    },
+    complianceKpis: [
+      'PO Prinsipal selalu mencantumkan harga beli, TOP, dan estimasi batch/ED.',
+      'Klaim promo prinsipal tertagih tepat waktu sesuai kuota program.',
+    ],
+    keywords: ['Purchasing', 'PO Prinsipal', 'Outlet B2B', 'Sales Order', '4-Tier', 'Promo'],
+  },
+];
+
 interface DivisionSopHandbookTabProps {
   isDark?: boolean;
   hideFeatureModeSwitch?: boolean;
@@ -477,7 +652,13 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
   isDark: isDarkProp,
   hideFeatureModeSwitch = false,
 }) => {
-  const { theme, language, businessProfile, showToast } = useApp();
+  const { theme, language, businessProfile, showToast, operationalPresetConfig } = useApp();
+  const isB2bNoPos = Boolean(
+    operationalPresetConfig?.presetId === 'B2B_NO_POS' && !operationalPresetConfig?.hasPos
+  );
+  const activeDivisionRecords = isB2bNoPos
+    ? B2B_NO_POS_DIVISION_SOP_RECORDS
+    : DIVISION_SOP_RECORDS;
   const isDark = typeof isDarkProp === 'boolean' ? isDarkProp : theme === 'dark';
   const isLight = !isDark;
   const isEn = language === 'en';
@@ -492,12 +673,12 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
   const storeName = (
     businessProfile?.name ||
     businessProfile?.businessName ||
-    'Unit Bisnis Aktif'
+    (isB2bNoPos ? 'Pure B2B Distribution' : 'Unit Bisnis Aktif')
   ).trim();
 
   const filteredDivisions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return DIVISION_SOP_RECORDS.filter((div) => {
+    return activeDivisionRecords.filter((div) => {
       if (selectedDivision !== 'ALL' && div.id !== selectedDivision) return false;
       if (!q) return true;
       const haystack = [
@@ -518,7 +699,7 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [selectedDivision, searchQuery]);
+  }, [activeDivisionRecords, selectedDivision, searchQuery]);
 
   const totalCheckedKpis = useMemo(
     () => Object.values(checkedKpis).filter(Boolean).length,
@@ -618,7 +799,7 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
 
   const activeDivisionObj =
     selectedDivision !== 'ALL'
-      ? DIVISION_SOP_RECORDS.find((d) => d.id === selectedDivision) || null
+      ? activeDivisionRecords.find((d) => d.id === selectedDivision) || null
       : null;
 
   return (
@@ -842,10 +1023,10 @@ export const DivisionSopHandbookTab: React.FC<DivisionSopHandbookTabProps> = ({
                       selectedDivision === 'ALL' ? 'text-cyan-100' : 'text-slate-400'
                     }`}
                   >
-                    (6)
+                    ({activeDivisionRecords.length})
                   </span>
                 </button>
-                {DIVISION_SOP_RECORDS.map((div) => {
+                {activeDivisionRecords.map((div) => {
                   const Icon = div.icon;
                   const active = selectedDivision === div.id;
                   return (

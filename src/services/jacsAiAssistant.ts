@@ -1,4 +1,10 @@
 import { callRouterAI } from './aiService';
+import {
+  callAiDirect,
+  getAiProviderDisplayName,
+  resolveEffectiveAiConfig,
+  SERVER_GEMINI_STATUS_ENDPOINT,
+} from './geminiByokService';
 
 export interface QuickQaItem {
   id: string;
@@ -183,4 +189,315 @@ Tugas Anda:
     `• Keamanan Data (Backup bertanda tangan SHA-256 & Reset Bertingkat 4 Level)\n\n` +
     `Silakan pilih salah satu kartu pertanyaan di atas atau tanyakan langkah spesifik yang ingin Anda lakukan.`
   );
+}
+
+// ============================================================================
+// ASK AI KHUSUS MANAGER B2B_NO_POS (TERKUNCI DI DALAM WORKSPACE MANAGER)
+// ============================================================================
+
+export type ManagerB2bAiFocus =
+  | 'kpi_overview'
+  | 'cn_approval'
+  | 'credit_aging'
+  | 'grn_do_anomaly'
+  | 'audit_trail'
+  | 'custom';
+
+export interface ManagerB2bAiContext {
+  entityName: string;
+  actorName: string;
+  actorRole: string;
+  // KPI lintas-divisi
+  netRevenue: number;
+  netProfit: number;
+  netMarginPct: number;
+  cashAndBanks: number;
+  isBalanceSheetBalanced: boolean;
+  effectiveCallRatePct: number;
+  openSoCount: number;
+  creditLockedSoCount: number;
+  // Antrean approval CN/retur
+  pendingCnApprovals: Array<{
+    cnNumber: string;
+    outletName: string;
+    totalCnAmount: number;
+    conditionReason: string;
+  }>;
+  // Risiko kredit & aging AR-AP
+  totalArRemaining: number;
+  overdueInvoiceCount: number;
+  overdueAmount: number;
+  lockedOutlets: Array<{ name: string; exposure: number; creditLimit: number }>;
+  totalApRemaining: number;
+  unpaidApCount: number;
+  // Anomali GRN / DO-B2B / Batch / Antrean Re-Run GL
+  inTransitDoCount: number;
+  openPoPendingGrnCount: number;
+  nearExpiryBatchCount: number;
+  quarantineBatchCount: number;
+  glQueueBlockedCount: number;
+  glQueuePendingCount: number;
+  // Jejak Audit Log terbaru
+  recentAuditLogs: Array<{
+    timestamp: string;
+    action: string;
+    details: string;
+    level?: string;
+    user: string;
+  }>;
+}
+
+export interface ManagerB2bAiAvailability {
+  aiServiceActive: boolean;
+  source: 'BYOK' | 'SERVER_ENV' | 'INACTIVE';
+  providerLabel: string;
+  reason?: string;
+}
+
+export interface ManagerB2bAiResult {
+  answer: string;
+  usedCloudAi: boolean;
+  providerLabel: string;
+  fallbackReason?: string;
+  generatedAt: string;
+}
+
+const formatIdrCompact = (n: number): string =>
+  `Rp ${Math.round(Number(n) || 0).toLocaleString('id-ID')}`;
+
+export async function checkB2bManagerAiStatus(): Promise<ManagerB2bAiAvailability> {
+  const effective = resolveEffectiveAiConfig();
+  if (effective.hasCustomKey) {
+    return {
+      aiServiceActive: true,
+      source: 'BYOK',
+      providerLabel: `${getAiProviderDisplayName(effective.provider)} (BYOK)`,
+    };
+  }
+
+  try {
+    const res = await fetch(SERVER_GEMINI_STATUS_ENDPOINT, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { configured?: boolean; defaultModel?: string };
+      if (data?.configured) {
+        return {
+          aiServiceActive: true,
+          source: 'SERVER_ENV',
+          providerLabel: `Google Gemini (${data.defaultModel || effective.defaultModel})`,
+        };
+      }
+    }
+  } catch {
+    // Server status unreachable -> treat as inactive for clean fallback display
+  }
+
+  return {
+    aiServiceActive: false,
+    source: 'INACTIVE',
+    providerLabel: 'Fallback Diagnostik Lokal Manager',
+    reason:
+      'API Key BYOK & layanan Gemini server belum aktif. Menjalankan ringkasan diagnostik riil dari data operasional B2B lokal.',
+  };
+}
+
+export function buildLocalManagerDiagnosticAnswer(
+  focus: ManagerB2bAiFocus,
+  userQuestion: string,
+  ctx: ManagerB2bAiContext
+): string {
+  const header = `Ringkasan Diagnostik Manager (${ctx.entityName}) — Data Operasional Langsung`;
+
+  if (focus === 'cn_approval') {
+    const list =
+      ctx.pendingCnApprovals.length > 0
+        ? ctx.pendingCnApprovals
+            .slice(0, 5)
+            .map(
+              (cn, idx) =>
+                `${idx + 1}. ${cn.cnNumber} — ${cn.outletName} (${formatIdrCompact(
+                  cn.totalCnAmount
+                )}, alasan: ${cn.conditionReason})`
+            )
+            .join('\n')
+        : '• Tidak ada Credit Note / retur yang menunggu approval Manager saat ini.';
+    return (
+      `${header}\n\n` +
+      `Antrean Approval CN / Retur: ${ctx.pendingCnApprovals.length} dokumen PENDING.\n` +
+      `${list}\n\n` +
+      `Tindakan Manager: Verifikasi bukti kondisi barang (Warehouse karantina) sebelum menyetujui posting jurnal balik CN agar AR & HPP tetap sinkron.`
+    );
+  }
+
+  if (focus === 'credit_aging') {
+    const lockedList =
+      ctx.lockedOutlets.length > 0
+        ? ctx.lockedOutlets
+            .slice(0, 4)
+            .map(
+              (o) =>
+                `• ${o.name}: eksposur ${formatIdrCompact(o.exposure)} / limit ${formatIdrCompact(
+                  o.creditLimit
+                )}`
+            )
+            .join('\n')
+        : '• Tidak ada outlet dalam status Credit Lock.';
+    return (
+      `${header}\n\n` +
+      `Risiko Kredit & Aging AR-AP:\n` +
+      `• Sisa Piutang AR: ${formatIdrCompact(ctx.totalArRemaining)} (${ctx.overdueInvoiceCount} faktur overdue senilai ${formatIdrCompact(ctx.overdueAmount)})\n` +
+      `• Sales Order tertahan Credit Lock: ${ctx.creditLockedSoCount} SO\n` +
+      `• Hutang Prinsipal (AP) belum lunas: ${ctx.unpaidApCount} dokumen (${formatIdrCompact(ctx.totalApRemaining)})\n` +
+      `Outlet Terkunci:\n${lockedList}\n\n` +
+      `Rekomendasi: Prioritaskan penagihan faktur overdue sebelum memberikan override limit SO baru.`
+    );
+  }
+
+  if (focus === 'grn_do_anomaly') {
+    return (
+      `${header}\n\n` +
+      `Anomali GRN, DO-B2B, Batch FEFO & Re-Run GL:\n` +
+      `• Pengiriman DO-B2B aktif di jalan: ${ctx.inTransitDoCount} DO\n` +
+      `• PO Prinsipal menunggu penerimaan GRN: ${ctx.openPoPendingGrnCount} PO\n` +
+      `• Batch mendekati kadaluarsa (Near Expiry): ${ctx.nearExpiryBatchCount} batch | Karantina: ${ctx.quarantineBatchCount} batch\n` +
+      `• Antrean GL Exception (Re-Run GL): ${ctx.glQueueBlockedCount} BLOCKED_COA_MAPPING, ${ctx.glQueuePendingCount} PENDING_GL_REVIEW\n\n` +
+      `Tindakan: Pantau ePOD DO tertunda, selesaikan item karantina/near-expiry lewat promo clearance, dan jalankan Re-Run GL bila ada jurnal tertahan.`
+    );
+  }
+
+  if (focus === 'audit_trail') {
+    const logsText =
+      ctx.recentAuditLogs.length > 0
+        ? ctx.recentAuditLogs
+            .slice(0, 6)
+            .map(
+              (l) =>
+                `• [${l.level || 'INFO'}] ${l.action} (${l.user}): ${l.details}`
+            )
+            .join('\n')
+        : '• Belum ada aktivitas audit tercatat pada sesi ini.';
+    return (
+      `${header}\n\n` +
+      `Jejak Audit Log Terbaru (${ctx.recentAuditLogs.length} entri ditampilkan):\n` +
+      `${logsText}\n\n` +
+      `Catatan Kepatuhan: POS Kasir terkunci penuh pada preset B2B_NO_POS (hasPos=false, quotaLoket=0).`
+    );
+  }
+
+  return (
+    `${header}${userQuestion ? `\nFokus Pertanyaan: "${userQuestion}"` : ''}\n\n` +
+    `1. KPI Lintas-Divisi: Omzet Bersih ${formatIdrCompact(ctx.netRevenue)}, Laba Bersih ${formatIdrCompact(
+      ctx.netProfit
+    )} (Margin ${ctx.netMarginPct.toFixed(1)}%), Kas & Bank ${formatIdrCompact(
+      ctx.cashAndBanks
+    )}, Neraca ${ctx.isBalanceSheetBalanced ? 'SEIMBANG' : 'PERLU CEK'}, Effective Call ${ctx.effectiveCallRatePct.toFixed(
+      1
+    )}% (${ctx.openSoCount} SO aktif).\n` +
+    `2. Antrean Approval CN/Retur: ${ctx.pendingCnApprovals.length} dokumen menunggu otorisasi Manager.\n` +
+    `3. Risiko AR/AP: Piutang AR ${formatIdrCompact(ctx.totalArRemaining)} (${ctx.overdueInvoiceCount} overdue), AP Prinsipal ${formatIdrCompact(
+      ctx.totalApRemaining
+    )} (${ctx.unpaidApCount} belum lunas), ${ctx.lockedOutlets.length} outlet terkunci.\n` +
+    `4. Anomali Gudang/GL: ${ctx.nearExpiryBatchCount} batch near-expiry, ${ctx.quarantineBatchCount} batch karantina, ${ctx.inTransitDoCount} DO on-delivery, ${ctx.glQueueBlockedCount + ctx.glQueuePendingCount} antrean Re-Run GL.\n` +
+    `5. Audit Log Terbaru: ${ctx.recentAuditLogs.length} aktivitas terakhir siap ditinjau.`
+  );
+}
+
+export async function askB2bManagerAssistant(params: {
+  focus: ManagerB2bAiFocus;
+  question: string;
+  context: ManagerB2bAiContext;
+}): Promise<ManagerB2bAiResult> {
+  const { focus, question, context } = params;
+  const trimmedQ = question.trim() || 'Berikan ringkasan eksekutif Manager B2B saat ini.';
+  const availability = await checkB2bManagerAiStatus();
+
+  if (!availability.aiServiceActive) {
+    return {
+      answer: buildLocalManagerDiagnosticAnswer(focus, trimmedQ, context),
+      usedCloudAi: false,
+      providerLabel: availability.providerLabel,
+      fallbackReason:
+        availability.reason ||
+        'API Key atau layanan AI Cloud belum aktif — menampilkan analisis langsung dari state B2B.',
+      generatedAt: new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+    };
+  }
+
+  const systemPrompt = `Anda adalah Asisten AI Eksekutif khusus MANAGER pada JacS ERP Enterprise V2 — preset B2B_NO_POS (hasPos=false, quotaLoket=0, POS Kasir terkunci penuh).
+Tugas Anda memberi analisis operasional yang ringkas, akurat berbasis data berikut, dalam Bahasa Indonesia:
+
+Entitas: ${context.entityName} | Aktor: ${context.actorName} (${context.actorRole})
+1. KPI LINTAS-DIVISI:
+- Omzet Bersih: ${formatIdrCompact(context.netRevenue)} | Laba Bersih: ${formatIdrCompact(context.netProfit)} (${context.netMarginPct.toFixed(1)}%)
+- Saldo Kas & Bank: ${formatIdrCompact(context.cashAndBanks)} | Neraca: ${context.isBalanceSheetBalanced ? 'SEIMBANG' : 'TIDAK SEIMBANG'}
+- Effective Call: ${context.effectiveCallRatePct.toFixed(1)}% | SO Aktif: ${context.openSoCount} | SO Credit Lock: ${context.creditLockedSoCount}
+
+2. ANTREAN APPROVAL CN / RETUR (${context.pendingCnApprovals.length} pending):
+${context.pendingCnApprovals.map((c) => `- ${c.cnNumber} (${c.outletName}): ${formatIdrCompact(c.totalCnAmount)} [${c.conditionReason}]`).join('\n') || '- Tidak ada antrean CN pending'}
+
+3. RISIKO KREDIT & AGING AR-AP:
+- Piutang AR: ${formatIdrCompact(context.totalArRemaining)} | Faktur Overdue: ${context.overdueInvoiceCount} (${formatIdrCompact(context.overdueAmount)})
+- Hutang AP Prinsipal: ${formatIdrCompact(context.totalApRemaining)} (${context.unpaidApCount} belum lunas)
+- Outlet Terkunci Credit Lock (${context.lockedOutlets.length}): ${context.lockedOutlets.map((o) => `${o.name} (${formatIdrCompact(o.exposure)}/${formatIdrCompact(o.creditLimit)})`).join(', ') || 'Tidak ada'}
+
+4. ANOMALI GRN, DO-B2B, FEFO & GL QUEUE:
+- DO-B2B On Delivery: ${context.inTransitDoCount} | PO Menunggu GRN: ${context.openPoPendingGrnCount}
+- Batch Near Expiry: ${context.nearExpiryBatchCount} | Batch Karantina: ${context.quarantineBatchCount}
+- Re-Run GL Queue: ${context.glQueueBlockedCount} BLOCKED_COA_MAPPING, ${context.glQueuePendingCount} PENDING_GL_REVIEW
+
+5. JEJAK AUDIT LOG TERBARU:
+${context.recentAuditLogs.slice(0, 5).map((l) => `- [${l.level || 'INFO'}] ${l.action} (${l.user}): ${l.details}`).join('\n') || '- Kosong'}
+
+Berikan jawaban terstruktur dengan poin prioritas tindakan untuk Manager.`;
+
+  try {
+    const aiConfig = resolveEffectiveAiConfig();
+    const res = await callAiDirect({
+      systemPrompt,
+      userPrompt: trimmedQ,
+      model: aiConfig.defaultModel,
+      maxTokens: 550,
+    });
+
+    if (res.ok && res.text && res.text.trim().length > 15) {
+      return {
+        answer: res.text.trim(),
+        usedCloudAi: true,
+        providerLabel: `${getAiProviderDisplayName(res.providerUsed)} (${res.modelUsed})`,
+        generatedAt: new Date().toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+      };
+    }
+
+    return {
+      answer: buildLocalManagerDiagnosticAnswer(focus, trimmedQ, context),
+      usedCloudAi: false,
+      providerLabel: 'Fallback Diagnostik Lokal Manager',
+      fallbackReason:
+        res.error || 'Layanan AI Cloud belum merespons / API Key tidak aktif.',
+      generatedAt: new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+    };
+  } catch (err) {
+    return {
+      answer: buildLocalManagerDiagnosticAnswer(focus, trimmedQ, context),
+      usedCloudAi: false,
+      providerLabel: 'Fallback Diagnostik Lokal Manager',
+      fallbackReason:
+        err instanceof Error ? err.message : 'Koneksi ke layanan AI Cloud gagal.',
+      generatedAt: new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+    };
+  }
 }

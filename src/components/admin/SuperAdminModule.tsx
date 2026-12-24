@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useApp } from '../../context/AppContext';
+import {
+  OPERATIONAL_PRESETS,
+  OperationalPresetId,
+  useApp,
+} from '../../context/AppContext';
 import { useAudit } from '../../audit';
 import {
   CloverEnvironment,
@@ -182,6 +186,17 @@ import {
 import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
 import { resolveDomainPresentation } from '../../utils/businessDomainConfig';
 import { getB2bGlStatusCounts } from '../../utils/glValidator';
+import {
+  PresetNamespaceConfig,
+  buildScopedIdempotencyKey,
+  enforcePresetRegulation,
+  evaluateActivationPreflight,
+  getDefaultBusinessModelForPreset,
+  getPresetNamespaceKey,
+  isBusinessModelCompatibleWithPreset,
+  loadPresetNamespaceConfig,
+  savePresetNamespaceConfig,
+} from '../../utils/preflightEvaluator';
 import { DataMigrationModal } from '../master/DataMigrationModal';
 import { AiSmartMapperModal } from '../master/AiSmartMapperModal';
 import { SuperAdminMaintenance } from './SuperAdminMaintenance';
@@ -291,11 +306,14 @@ export const SuperAdminModule: React.FC = () => {
     activeSector,
     updateBusinessProfile,
     resetBusinessProfileToDefault,
+    operationalPresetConfig,
+    setOperationalPreset,
     isFirstRunSetup,
     setIsFirstRunSetup,
     isGlobalMaintenance,
     toggleGlobalMaintenance,
     isProductionMode,
+    isDemoSandbox,
     toggleProductionMode,
     cleanSlateTransactions,
     resetLedgerToActiveEntity,
@@ -1978,19 +1996,8 @@ export const SuperAdminModule: React.FC = () => {
     businessProfile?.businessName,
   ]);
 
-  const activeDomainConfig = useMemo(
-    () => getEffectiveBusinessDomainConfig(profileForm),
-    [profileForm]
-  );
-  const activeModelDef = useMemo(
-    () => getBusinessModelDefinition(activeDomainConfig.primaryBusinessModel),
-    [activeDomainConfig.primaryBusinessModel]
-  );
-  const activeFamilyMeta = BUSINESS_MECHANISM_FAMILIES[activeDomainConfig.mechanismFamily];
-  const domainPresentation = useMemo(
-    () => resolveDomainPresentation(activeDomainConfig, language),
-    [activeDomainConfig, language]
-  );
+  // activeDomainConfig / activeModelDef / domainPresentation are derived directly
+  // from activePresetNamespace (single source of truth) below.
   const syncedPrimaryBranchName = useMemo(() => {
     const raw = String(liveBusinessName || '').trim();
     if (!raw || raw === 'Unit Usaha RetailOS') return 'Unit Utama';
@@ -2041,14 +2048,389 @@ export const SuperAdminModule: React.FC = () => {
     showToast('Membuka modul Finance & GL — Alur Re-Run GL B2B...', 'info');
   };
 
-  const resolvedTerminalProfiles = useMemo<TerminalProfile[]>(() => {
-    const quota = Math.max(
-      1,
-      Math.min(
-        10,
-        Number(activeCashierQuota ?? activeDomainConfig.activeStationCount ?? profileForm.posUnitCount ?? 2) || 2
-      )
+  type PresetAddOnId =
+    | 'MULTI_LANE_POS'
+    | 'WHOLESALE_MOQ_TEMPO'
+    | 'B2B_DO_EPOD_GL'
+    | 'MULTI_UNIT_HYBRID_SWITCHER'
+    | 'THERMAL_WA_RECEIPT';
+
+  const PRESET_ADDON_STORAGE_KEY = 'jacs_operational_preset_addons_v1';
+
+  const PRESET_CARDS: Array<{
+    id: OperationalPresetId;
+    title: string;
+    summary: string;
+    badgeLabel: string;
+  }> = [
+    {
+      id: 'RETAIL_POS',
+      title: 'Retail POS',
+      summary: 'Kasir ritel cepat dengan katalog SKU, stok real-time, & struk thermal.',
+      badgeLabel: 'Kasir Aktif',
+    },
+    {
+      id: 'B2B_NO_POS',
+      title: 'B2B Distribution (No POS)',
+      summary: 'SO, DO, e-POD, AR/AP, faktur tempo & GL murni tanpa loket kasir POS.',
+      badgeLabel: 'Tanpa POS',
+    },
+    {
+      id: 'HYBRID_CONTROLLED',
+      title: 'Hybrid Controlled',
+      summary: 'Multi-unit terkontrol (Ritel + B2B) via Workspace Switcher dengan audit ketat.',
+      badgeLabel: 'Multi-Unit',
+    },
+  ];
+
+  const PRESET_ADDONS: Array<{
+    id: PresetAddOnId;
+    label: string;
+    description: string;
+    compatiblePresets: OperationalPresetId[];
+    lockedReasonByPreset?: Partial<Record<OperationalPresetId, string>>;
+  }> = [
+    {
+      id: 'MULTI_LANE_POS',
+      label: 'MULTI_LANE_POS',
+      description: 'Multi loket kasir POS-01..0N dengan profil lane terpisah.',
+      compatiblePresets: ['RETAIL_POS', 'HYBRID_CONTROLLED'],
+      lockedReasonByPreset: {
+        B2B_NO_POS: 'Nonaktif lintas-mode: B2B_NO_POS tidak memiliki loket kasir POS.',
+      },
+    },
+    {
+      id: 'THERMAL_WA_RECEIPT',
+      label: 'THERMAL_WA_RECEIPT',
+      description: 'Cetak struk thermal 58/80mm & tombol struk WhatsApp.',
+      compatiblePresets: ['RETAIL_POS', 'HYBRID_CONTROLLED'],
+      lockedReasonByPreset: {
+        B2B_NO_POS: 'Nonaktif lintas-mode: B2B_NO_POS memakai faktur/DO, bukan struk kasir.',
+      },
+    },
+    {
+      id: 'WHOLESALE_MOQ_TEMPO',
+      label: 'WHOLESALE_MOQ_TEMPO',
+      description: 'Aturan MOQ, tier harga grosir & termin kredit/tempo (isWholesale).',
+      compatiblePresets: ['RETAIL_POS', 'B2B_NO_POS', 'HYBRID_CONTROLLED'],
+    },
+    {
+      id: 'B2B_DO_EPOD_GL',
+      label: 'B2B_DO_EPOD_GL',
+      description: 'Surat Jalan DO, bukti e-POD & validasi pra-posting Auto-GL B2B.',
+      compatiblePresets: ['B2B_NO_POS', 'HYBRID_CONTROLLED'],
+      lockedReasonByPreset: {
+        RETAIL_POS: 'Nonaktif lintas-mode: khusus preset B2B_NO_POS atau HYBRID_CONTROLLED.',
+      },
+    },
+    {
+      id: 'MULTI_UNIT_HYBRID_SWITCHER',
+      label: 'MULTI_UNIT_HYBRID_SWITCHER',
+      description: 'Akses lintas rumpun usaha melalui Workspace Switcher.',
+      compatiblePresets: ['HYBRID_CONTROLLED'],
+      lockedReasonByPreset: {
+        RETAIL_POS: 'Terkunci: hanya aktif pada preset HYBRID_CONTROLLED.',
+        B2B_NO_POS: 'Terkunci: hanya aktif pada preset HYBRID_CONTROLLED.',
+      },
+    },
+  ];
+
+  const [selectedPresetId, setSelectedPresetId] = useState<OperationalPresetId>(
+    operationalPresetConfig.presetId
+  );
+
+  // Strict per-preset isolated namespaces: mutating one preset NEVER touches another.
+  const [presetNamespaces, setPresetNamespaces] = useState<
+    Record<OperationalPresetId, PresetNamespaceConfig>
+  >(() => ({
+    RETAIL_POS: loadPresetNamespaceConfig('RETAIL_POS'),
+    B2B_NO_POS: loadPresetNamespaceConfig('B2B_NO_POS'),
+    HYBRID_CONTROLLED: loadPresetNamespaceConfig('HYBRID_CONTROLLED'),
+  }));
+
+  const activePresetNamespace = useMemo<PresetNamespaceConfig>(
+    () => enforcePresetRegulation(presetNamespaces[selectedPresetId]),
+    [presetNamespaces, selectedPresetId]
+  );
+
+  const isB2bNoPosActive = selectedPresetId === 'B2B_NO_POS';
+  const effectivePresetHasPos = activePresetNamespace.hasPos && !isB2bNoPosActive;
+  const effectivePresetQuotaLoket = effectivePresetHasPos
+    ? Math.max(1, Math.min(10, Number(activePresetNamespace.quotaLoket) || 2))
+    : 0;
+  const enabledPresetAddOns = activePresetNamespace.enabledAddOns as PresetAddOnId[];
+
+  // Single source of truth synced strictly to jacs_preset_ns_v1_<PRESET>
+  const activeDomainConfig = useMemo(() => {
+    const raw = getEffectiveBusinessDomainConfig(profileForm);
+    const nsModelId = (isBusinessModelCompatibleWithPreset(
+      selectedPresetId,
+      activePresetNamespace.businessModelId
+    )
+      ? activePresetNamespace.businessModelId
+      : getDefaultBusinessModelForPreset(selectedPresetId)) as BusinessModelId;
+    const modelDef = getBusinessModelDefinition(nsModelId);
+    const nextIsHybrid =
+      selectedPresetId === 'HYBRID_CONTROLLED' ? Boolean(raw.isHybridMultiUnit) : false;
+    const syncedPosTypes: ActivePosType[] = !effectivePresetHasPos
+      ? []
+      : nextIsHybrid
+      ? Array.from(new Set([modelDef.defaultPosType, ...(raw.activePosTypes || [])]))
+      : [modelDef.defaultPosType];
+    return {
+      ...raw,
+      primaryBusinessModel: nsModelId,
+      mechanismFamily: modelDef.family,
+      activePosTypes: syncedPosTypes,
+      isHybridMultiUnit: nextIsHybrid,
+      activeStationCount: effectivePresetQuotaLoket,
+      enabledHybridModels: nextIsHybrid
+        ? (raw.enabledHybridModels || []).filter((id) => id !== nsModelId)
+        : [],
+      subFeatures: {
+        ...raw.subFeatures,
+        isWholesale:
+          selectedPresetId === 'B2B_NO_POS' ||
+          enabledPresetAddOns.includes('WHOLESALE_MOQ_TEMPO'),
+      },
+    };
+  }, [
+    profileForm,
+    selectedPresetId,
+    activePresetNamespace.businessModelId,
+    effectivePresetHasPos,
+    effectivePresetQuotaLoket,
+    enabledPresetAddOns,
+  ]);
+  const activeModelDef = useMemo(
+    () => getBusinessModelDefinition(activeDomainConfig.primaryBusinessModel),
+    [activeDomainConfig.primaryBusinessModel]
+  );
+  const activeFamilyMeta = BUSINESS_MECHANISM_FAMILIES[activeDomainConfig.mechanismFamily];
+  const domainPresentation = useMemo(
+    () => resolveDomainPresentation(activeDomainConfig, language),
+    [activeDomainConfig, language]
+  );
+
+  const updateActivePresetNamespace = (
+    presetId: OperationalPresetId,
+    updater: (current: PresetNamespaceConfig) => PresetNamespaceConfig
+  ): PresetNamespaceConfig => {
+    const currentNs = presetNamespaces[presetId] || loadPresetNamespaceConfig(presetId);
+    const saved = savePresetNamespaceConfig(updater(currentNs));
+    setPresetNamespaces((prev) => ({
+      ...prev,
+      [presetId]: saved,
+    }));
+    return saved;
+  };
+
+  const persistPresetAddOns = (
+    presetId: OperationalPresetId,
+    next: PresetAddOnId[]
+  ): PresetNamespaceConfig => {
+    return updateActivePresetNamespace(presetId, (curr) => ({
+      ...curr,
+      enabledAddOns: next,
+    }));
+  };
+
+  const handleSelectOperationalPreset = (presetId: OperationalPresetId) => {
+    if (!canManageGovernance(activeAdminRbacRole)) {
+      showToast('Akses ditolak: Perubahan preset operasional hanya diizinkan untuk otoritas OWNER.', 'error');
+      return;
+    }
+    const presetMeta = OPERATIONAL_PRESETS[presetId];
+    setSelectedPresetId(presetId);
+    setOperationalPreset(presetId);
+
+    // Load strictly this preset's isolated namespace; never mutate other presets' config or history.
+    const existingNs = presetNamespaces[presetId] || loadPresetNamespaceConfig(presetId);
+    const compatibleIds = new Set<PresetAddOnId>(
+      PRESET_ADDONS.filter((a) => a.compatiblePresets.includes(presetId)).map((a) => a.id)
     );
+    const filteredAddOns = (existingNs.enabledAddOns as PresetAddOnId[]).filter((id) =>
+      compatibleIds.has(id)
+    );
+    const regulatedNs = updateActivePresetNamespace(presetId, (curr) => ({
+      ...curr,
+      presetId,
+      activePreset: presetId,
+      activeRoute: presetMeta.entryRoute,
+      isActivePreset: true,
+      activatedAt: new Date().toISOString(),
+      businessModelId: isBusinessModelCompatibleWithPreset(presetId, curr.businessModelId)
+        ? curr.businessModelId
+        : getDefaultBusinessModelForPreset(presetId),
+      hasPos: presetMeta.hasPos,
+      entryRoute: presetMeta.entryRoute,
+      quotaLoket: presetId === 'B2B_NO_POS' ? 0 : Math.max(1, Math.min(10, curr.quotaLoket || 2)),
+      enabledAddOns: filteredAddOns,
+    }));
+    const activeAddOns = regulatedNs.enabledAddOns as PresetAddOnId[];
+
+    const targetModelId = regulatedNs.businessModelId as BusinessModelId;
+    const nextIsHybrid = presetId === 'HYBRID_CONTROLLED';
+    const def = getBusinessModelDefinition(targetModelId);
+    const nextDomainConfig = createBusinessDomainConfig(targetModelId, {
+      isHybridMultiUnit: nextIsHybrid,
+      activePosTypes:
+        presetId === 'B2B_NO_POS'
+          ? []
+          : nextIsHybrid
+          ? Array.from(new Set([def.defaultPosType, ...(activeDomainConfig.activePosTypes || [])]))
+          : [def.defaultPosType],
+      enabledHybridModels: nextIsHybrid
+        ? (activeDomainConfig.enabledHybridModels || []).filter((id) => id !== targetModelId)
+        : [],
+    });
+    nextDomainConfig.subFeatures = {
+      ...nextDomainConfig.subFeatures,
+      isWholesale: activeAddOns.includes('WHOLESALE_MOQ_TEMPO'),
+    };
+    const canonicalSector = resolveCanonicalSector(nextDomainConfig);
+    const effectiveStations = presetId === 'B2B_NO_POS' ? 0 : regulatedNs.quotaLoket;
+    const syncedTermProfiles =
+      effectiveStations === 0
+        ? []
+        : syncTerminalProfiles(
+            effectiveStations,
+            profileForm.terminalProfiles?.length ? profileForm.terminalProfiles : loadTerminalProfilesFromStorage(),
+            targetModelId,
+            nextDomainConfig.activePosTypes,
+            { isHybridMultiUnit: nextIsHybrid }
+          );
+    saveTerminalProfilesToStorage(syncedTermProfiles);
+    const nextProfile: BusinessEntityProfile = normalizeBusinessProfileDomain({
+      ...profileForm,
+      category: def.categoryValue,
+      businessType: def.id,
+      activeSector: canonicalSector,
+      sector: canonicalSector,
+      posMode: def.defaultPosType,
+      posUnitCount: effectiveStations,
+      cashiers: effectiveStations,
+      terminalProfiles: syncedTermProfiles,
+      domainConfig: {
+        ...nextDomainConfig,
+        activeStationCount: effectiveStations,
+        terminalProfiles: syncedTermProfiles,
+      },
+    });
+    setProfileForm(nextProfile);
+    updateBusinessProfile(nextProfile, { silent: true });
+    showToast(
+      `Preset ${presetId} aktif (${regulatedNs.entryRoute}, hasPos=${String(regulatedNs.hasPos)}, quotaLoket=${regulatedNs.quotaLoket}, prefix=${regulatedNs.docPrefixes.invoice}/${regulatedNs.docPrefixes.do}/${regulatedNs.docPrefixes.creditNote}). Namespace preset lain tetap terisolasi.`
+    );
+  };
+
+  const handleTogglePresetAddOn = (addOnId: PresetAddOnId) => {
+    const def = PRESET_ADDONS.find((a) => a.id === addOnId);
+    if (!def) return;
+    if (!def.compatiblePresets.includes(selectedPresetId)) {
+      showToast(
+        def.lockedReasonByPreset?.[selectedPresetId] ||
+          `Add-on ${def.label} tidak kompatibel dengan preset ${selectedPresetId}.`,
+        'warning'
+      );
+      return;
+    }
+    const isEnabled = enabledPresetAddOns.includes(addOnId);
+    const next = isEnabled
+      ? enabledPresetAddOns.filter((id) => id !== addOnId)
+      : Array.from(new Set([...enabledPresetAddOns, addOnId]));
+    persistPresetAddOns(selectedPresetId, next);
+
+    if (addOnId === 'WHOLESALE_MOQ_TEMPO') {
+      const current = getEffectiveBusinessDomainConfig(profileForm);
+      applyImmediateDomainConfig({
+        ...current,
+        subFeatures: {
+          ...current.subFeatures,
+          isWholesale: !isEnabled,
+        },
+      });
+    } else if (addOnId === 'MULTI_UNIT_HYBRID_SWITCHER') {
+      const current = getEffectiveBusinessDomainConfig(profileForm);
+      const primaryDef = getBusinessModelDefinition(current.primaryBusinessModel);
+      const nextHybrid = !isEnabled;
+      applyImmediateDomainConfig({
+        ...current,
+        isHybridMultiUnit: nextHybrid,
+        activePosTypes: nextHybrid
+          ? Array.from(new Set([primaryDef.defaultPosType, ...(current.activePosTypes || [])]))
+          : [primaryDef.defaultPosType],
+        enabledHybridModels: nextHybrid ? current.enabledHybridModels || [] : [],
+      });
+    }
+  };
+
+  type PreflightCheckStatus = 'PASS' | 'WARN' | 'FAIL';
+  interface PreflightCheckItem {
+    key: 'IDENTITY_ROUTE_OK' | 'GL_READY_OK' | 'LEDGER_ISOLATION_OK' | 'SAFE_RUNTIME_OK';
+    status: PreflightCheckStatus;
+    detail: string;
+  }
+
+  const [auditOverrideChecked, setAuditOverrideChecked] = useState<boolean>(false);
+
+  const preflightEvaluation = useMemo(() => {
+    const presetMeta = OPERATIONAL_PRESETS[selectedPresetId];
+    const incompatibleActive = PRESET_ADDONS.filter(
+      (a) =>
+        !a.compatiblePresets.includes(selectedPresetId) &&
+        enabledPresetAddOns.includes(a.id)
+    ).map((a) => a.label);
+    const idempotencyLaneSample =
+      selectedPresetId === 'HYBRID_CONTROLLED'
+        ? {
+            posKey: buildScopedIdempotencyKey('HYBRID_CONTROLLED', 'POS', 'TX-CHECK'),
+            b2bKey: buildScopedIdempotencyKey('HYBRID_CONTROLLED', 'B2B', 'TX-CHECK'),
+          }
+        : undefined;
+    const result = evaluateActivationPreflight({
+      entityName: profileForm.name,
+      presetId: selectedPresetId,
+      businessModelId: activePresetNamespace.businessModelId,
+      entryRoute: activePresetNamespace.entryRoute || presetMeta?.entryRoute,
+      hasPos: activePresetNamespace.hasPos,
+      quotaLoket: activePresetNamespace.quotaLoket,
+      docPrefixes: activePresetNamespace.docPrefixes,
+      activeAddOns: enabledPresetAddOns,
+      idempotencyLaneSample,
+      configVersion: operationalPresetConfig.configVersion,
+      incompatibleActiveAddOns: incompatibleActive,
+      skipAutoSyncOnReset,
+      isProductionMode,
+      isDemoSandbox,
+    });
+    return {
+      ...result,
+      isBlocked: result.hasFail || (result.hasWarn && !auditOverrideChecked),
+    };
+  }, [
+    profileForm.name,
+    selectedPresetId,
+    activePresetNamespace,
+    enabledPresetAddOns,
+    operationalPresetConfig.configVersion,
+    skipAutoSyncOnReset,
+    isProductionMode,
+    isDemoSandbox,
+    auditOverrideChecked,
+  ]);
+
+  useEffect(() => {
+    if (preflightEvaluation.hasFail || !preflightEvaluation.hasWarn) {
+      setAuditOverrideChecked(false);
+    }
+  }, [preflightEvaluation.hasFail, preflightEvaluation.hasWarn]);
+
+  const resolvedTerminalProfiles = useMemo<TerminalProfile[]>(() => {
+    if (!effectivePresetHasPos || effectivePresetQuotaLoket === 0) {
+      return [];
+    }
+    const quota = Math.max(1, Math.min(10, effectivePresetQuotaLoket));
     const seedPool =
       Array.isArray(profileForm.terminalProfiles) && profileForm.terminalProfiles.length > 0
         ? profileForm.terminalProfiles
@@ -2063,17 +2445,20 @@ export const SuperAdminModule: React.FC = () => {
       { isHybridMultiUnit: Boolean(activeDomainConfig.isHybridMultiUnit) }
     );
   }, [
-    activeCashierQuota,
-    activeDomainConfig.activeStationCount,
+    effectivePresetHasPos,
+    effectivePresetQuotaLoket,
     activeDomainConfig.primaryBusinessModel,
     activeDomainConfig.activePosTypes,
     activeDomainConfig.isHybridMultiUnit,
-    profileForm.posUnitCount,
     profileForm.terminalProfiles,
     businessProfile?.terminalProfiles,
   ]);
 
   const handleChangeTerminalProfiles = (nextProfiles: TerminalProfile[]) => {
+    if (!effectivePresetHasPos) {
+      showToast('Preset B2B_NO_POS aktif (hasPos=false, quotaLoket=0): profil terminal kasir dinonaktifkan.', 'warning');
+      return;
+    }
     if (!canManageGovernance(activeAdminRbacRole)) {
       showToast('Akses ditolak: Perubahan profil terminal hanya diizinkan untuk otoritas OWNER.', 'error');
       return;
@@ -2097,11 +2482,25 @@ export const SuperAdminModule: React.FC = () => {
       showToast('Akses ditolak: Perubahan model bisnis entitas hanya diizinkan untuk otoritas OWNER.', 'error');
       return;
     }
+    if (!isBusinessModelCompatibleWithPreset(selectedPresetId, modelId)) {
+      showToast(
+        `Tipe bisnis "${getBusinessModelDefinition(modelId).label}" tidak kompatibel dengan preset ${selectedPresetId}.`,
+        'warning'
+      );
+      return;
+    }
+    // Persist strictly into the active preset namespace (never mutating other presets)
+    updateActivePresetNamespace(selectedPresetId, (curr) => ({
+      ...curr,
+      businessModelId: modelId,
+      quotaLoket: selectedPresetId === 'B2B_NO_POS' ? 0 : curr.quotaLoket,
+    }));
     const def = getBusinessModelDefinition(modelId);
-    const isHybrid = Boolean(activeDomainConfig.isHybridMultiUnit);
+    const isHybrid =
+      selectedPresetId === 'HYBRID_CONTROLLED' && Boolean(activeDomainConfig.isHybridMultiUnit);
     const nextDomainConfig = createBusinessDomainConfig(modelId, {
       isHybridMultiUnit: isHybrid,
-      activePosTypes: [def.defaultPosType],
+      activePosTypes: !effectivePresetHasPos ? [] : [def.defaultPosType],
       enabledHybridModels: isHybrid
         ? (activeDomainConfig.enabledHybridModels || []).filter((id) => id !== modelId)
         : [],
@@ -2116,33 +2515,42 @@ export const SuperAdminModule: React.FC = () => {
       : {};
 
     const canonicalSector = resolveCanonicalSector(nextDomainConfig);
-    const effectiveStations = Math.max(
-      1,
-      Math.min(
-        10,
-        Number(
-          activeCashierQuota ??
-            nextDomainConfig.activeStationCount ??
-            presetUpdates.posUnitCount ??
-            profileForm.posUnitCount ??
-            1
-        ) || 1
-      )
-    );
-    const syncedTerminalConfigs = generateTerminalConfigs(
-      effectiveStations,
-      profileForm.cashierArchitecture || 'HYBRID_FRONT_BACK',
-      def.categoryValue,
-      profileForm.terminalConfigs,
-      'NON_BLOCKING_ERP'
-    );
-    const syncedTermProfiles = syncTerminalProfiles(
-      effectiveStations,
-      profileForm.terminalProfiles?.length ? profileForm.terminalProfiles : loadTerminalProfilesFromStorage(),
-      def.id,
-      [def.defaultPosType],
-      { isHybridMultiUnit: isHybrid }
-    );
+    const effectiveStations = !effectivePresetHasPos
+      ? 0
+      : Math.max(
+          1,
+          Math.min(
+            10,
+            Number(
+              activePresetNamespace.quotaLoket ??
+                activeCashierQuota ??
+                nextDomainConfig.activeStationCount ??
+                presetUpdates.posUnitCount ??
+                profileForm.posUnitCount ??
+                1
+            ) || 1
+          )
+        );
+    const syncedTerminalConfigs =
+      effectiveStations === 0
+        ? []
+        : generateTerminalConfigs(
+            effectiveStations,
+            profileForm.cashierArchitecture || 'HYBRID_FRONT_BACK',
+            def.categoryValue,
+            profileForm.terminalConfigs,
+            'NON_BLOCKING_ERP'
+          );
+    const syncedTermProfiles =
+      effectiveStations === 0
+        ? []
+        : syncTerminalProfiles(
+            effectiveStations,
+            profileForm.terminalProfiles?.length ? profileForm.terminalProfiles : loadTerminalProfilesFromStorage(),
+            def.id,
+            [def.defaultPosType],
+            { isHybridMultiUnit: isHybrid }
+          );
     saveTerminalProfilesToStorage(syncedTermProfiles);
     const nextProfile: BusinessEntityProfile = normalizeBusinessProfileDomain({
       ...profileForm,
@@ -2179,38 +2587,47 @@ export const SuperAdminModule: React.FC = () => {
       showToast('Akses ditolak: Perubahan konfigurasi domain entitas hanya diizinkan untuk otoritas OWNER.', 'error');
       return;
     }
-    const effectiveStations = Math.max(
-      1,
-      Math.min(
-        10,
-        Number(
-          extraProfileUpdates?.posUnitCount ??
-            nextDomainConfig.activeStationCount ??
-            profileForm.posUnitCount ??
-            1
-        ) || 1
-      )
-    );
+    const effectiveStations = !effectivePresetHasPos
+      ? 0
+      : Math.max(
+          1,
+          Math.min(
+            10,
+            Number(
+              extraProfileUpdates?.posUnitCount ??
+                activePresetNamespace.quotaLoket ??
+                nextDomainConfig.activeStationCount ??
+                profileForm.posUnitCount ??
+                1
+            ) || 1
+          )
+        );
     const effectiveTopology: OperationalTopologyMode = 'NON_BLOCKING_ERP';
-    const nextConfigs = generateTerminalConfigs(
-      effectiveStations,
-      'HYBRID_FRONT_BACK',
-      extraProfileUpdates?.category || profileForm.category,
-      profileForm.terminalConfigs,
-      effectiveTopology
-    );
+    const nextConfigs =
+      effectiveStations === 0
+        ? []
+        : generateTerminalConfigs(
+            effectiveStations,
+            'HYBRID_FRONT_BACK',
+            extraProfileUpdates?.category || profileForm.category,
+            profileForm.terminalConfigs,
+            effectiveTopology
+          );
     const canonicalSector = resolveCanonicalSector(nextDomainConfig);
-    const syncedTermProfiles = syncTerminalProfiles(
-      effectiveStations,
-      extraProfileUpdates?.terminalProfiles?.length
-        ? extraProfileUpdates.terminalProfiles
-        : profileForm.terminalProfiles?.length
-        ? profileForm.terminalProfiles
-        : loadTerminalProfilesFromStorage(),
-      nextDomainConfig.primaryBusinessModel,
-      nextDomainConfig.activePosTypes,
-      { isHybridMultiUnit: Boolean(nextDomainConfig.isHybridMultiUnit) }
-    );
+    const syncedTermProfiles =
+      effectiveStations === 0
+        ? []
+        : syncTerminalProfiles(
+            effectiveStations,
+            extraProfileUpdates?.terminalProfiles?.length
+              ? extraProfileUpdates.terminalProfiles
+              : profileForm.terminalProfiles?.length
+              ? profileForm.terminalProfiles
+              : loadTerminalProfilesFromStorage(),
+            nextDomainConfig.primaryBusinessModel,
+            nextDomainConfig.activePosTypes,
+            { isHybridMultiUnit: Boolean(nextDomainConfig.isHybridMultiUnit) }
+          );
     saveTerminalProfilesToStorage(syncedTermProfiles);
     const nextProfile = normalizeBusinessProfileDomain({
       ...profileForm,
@@ -2236,7 +2653,18 @@ export const SuperAdminModule: React.FC = () => {
   };
 
   const handleChangeStationCount = (countVal: number) => {
+    if (selectedPresetId === 'B2B_NO_POS') {
+      showToast(
+        'Preset B2B_NO_POS aktif: quotaLoket dikunci ke 0 (tanpa loket PC kasir POS).',
+        'warning'
+      );
+      return;
+    }
     const clamped = Math.max(1, Math.min(10, Number(countVal) || 1));
+    updateActivePresetNamespace(selectedPresetId, (curr) => ({
+      ...curr,
+      quotaLoket: clamped,
+    }));
     const current = getEffectiveBusinessDomainConfig(profileForm);
     applyImmediateDomainConfig(
       {
@@ -3649,15 +4077,27 @@ export const SuperAdminModule: React.FC = () => {
                         >
                           Device: {activeDeviceIdNow}
                         </span>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
-                            isLight
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                          }`}
-                        >
-                          Station Bind: {boundStationNow?.stationCode || 'Belum Terikat'}
-                        </span>
+                        {effectivePresetHasPos ? (
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                              isLight
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                            }`}
+                          >
+                            Station Bind: {boundStationNow?.stationCode || 'Belum Terikat'}
+                          </span>
+                        ) : (
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                              isLight
+                                ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                            }`}
+                          >
+                            Non-POS (B2B_NO_POS • quotaLoket=0)
+                          </span>
+                        )}
                       </div>
                       <p className={`text-[11px] mt-1 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                         Validasi aktif pada <span className="font-mono">processPayment</span>, <span className="font-mono">dispatchSoToWarehouse</span>, dan mutasi Delivery Order — memblokir aksi terlarang di layer service (bukan hanya menyembunyikan tombol UI).
@@ -3864,17 +4304,40 @@ export const SuperAdminModule: React.FC = () => {
                   showToast('Akses ditolak: Perubahan profil entitas hanya untuk otoritas OWNER.', 'error');
                   return;
                 }
+                if (preflightEvaluation.hasFail) {
+                  showToast(
+                    `Aktivasi dikunci (Preflight FAIL): ${preflightEvaluation.failedChecks.map((c) => c.key).join(', ')}`,
+                    'error'
+                  );
+                  return;
+                }
+                if (preflightEvaluation.hasWarn && !auditOverrideChecked) {
+                  showToast(
+                    `Centang AUDIT_OVERRIDE untuk menyetujui warning non-fatal (${preflightEvaluation.warnChecks.map((c) => c.key).join(', ')}).`,
+                    'warning'
+                  );
+                  return;
+                }
                 setIsSavingProfile(true);
                 const clean = (val?: string) => (!val || val.trim() === '') ? '-' : val.trim();
 
                 const effectiveTopology: OperationalTopologyMode = 'NON_BLOCKING_ERP';
-                const effectiveUnits = Math.max(
-                  1,
-                  Math.min(
-                    10,
-                    Number(activeCashierQuota ?? activeDomainConfig.activeStationCount ?? profileForm.posUnitCount ?? 2) || 2
-                  )
-                );
+                const effectiveUnits =
+                  selectedPresetId === 'B2B_NO_POS'
+                    ? 0
+                    : Math.max(
+                        1,
+                        Math.min(
+                          10,
+                          Number(
+                            activePresetNamespace.quotaLoket ??
+                              activeCashierQuota ??
+                              activeDomainConfig.activeStationCount ??
+                              profileForm.posUnitCount ??
+                              2
+                          ) || 2
+                        )
+                      );
                 const cleanedName = clean(profileForm.name);
 
                 const canonicalSector = resolveCanonicalSector(activeDomainConfig);
@@ -3890,6 +4353,7 @@ export const SuperAdminModule: React.FC = () => {
                   ...profileForm,
                   name: cleanedName,
                   businessName: cleanedName,
+                  companyName: cleanedName,
                   category: activeModelDef.categoryValue,
                   businessType: activeModelDef.id,
                   activeSector: canonicalSector,
@@ -3916,13 +4380,16 @@ export const SuperAdminModule: React.FC = () => {
                   },
                 });
 
-                const terminalConfigs = generateTerminalConfigs(
-                  effectiveUnits,
-                  cleanedProfile.cashierArchitecture,
-                  cleanedProfile.category,
-                  cleanedProfile.terminalConfigs,
-                  effectiveTopology
-                );
+                const terminalConfigs =
+                  effectiveUnits === 0
+                    ? []
+                    : generateTerminalConfigs(
+                        effectiveUnits,
+                        cleanedProfile.cashierArchitecture,
+                        cleanedProfile.category,
+                        cleanedProfile.terminalConfigs,
+                        effectiveTopology
+                      );
 
                 const effectiveThermalWidth =
                   profileForm.thermalPaperWidth === '58mm' || profileForm.thermalPaperWidth === '80mm'
@@ -3940,13 +4407,16 @@ export const SuperAdminModule: React.FC = () => {
                     ? profileForm.showAutoWhatsAppReceiptButton
                     : loadWhatsAppSettings(businessProfile).showAutoWhatsAppReceiptButton;
 
-                const syncedTermProfiles = syncTerminalProfiles(
-                  effectiveUnits,
-                  profileForm.terminalProfiles?.length ? profileForm.terminalProfiles : loadTerminalProfilesFromStorage(),
-                  activeModelDef.id,
-                  lockedActivePosTypes,
-                  { isHybridMultiUnit: Boolean(activeDomainConfig.isHybridMultiUnit) }
-                );
+                const syncedTermProfiles =
+                  effectiveUnits === 0
+                    ? []
+                    : syncTerminalProfiles(
+                        effectiveUnits,
+                        profileForm.terminalProfiles?.length ? profileForm.terminalProfiles : loadTerminalProfilesFromStorage(),
+                        activeModelDef.id,
+                        lockedActivePosTypes,
+                        { isHybridMultiUnit: Boolean(activeDomainConfig.isHybridMultiUnit) }
+                      );
                 saveTerminalProfilesToStorage(syncedTermProfiles);
 
                 const finalProfile: BusinessEntityProfile = normalizeBusinessProfileDomain({
@@ -3980,6 +4450,22 @@ export const SuperAdminModule: React.FC = () => {
                   ownerWhatsapp: effectiveOwnerWhatsapp,
                   showAutoWhatsAppReceiptButton: effectiveShowAutoWaReceipt,
                 });
+                updateActivePresetNamespace(selectedPresetId, (curr) => ({
+                  ...curr,
+                  activePreset: selectedPresetId,
+                  activeRoute: OPERATIONAL_PRESETS[selectedPresetId].entryRoute,
+                  isActivePreset: true,
+                  entityProfileActivated: true,
+                  entityName:
+                    cleanedName && cleanedName !== '-'
+                      ? cleanedName
+                      : selectedPresetId === 'B2B_NO_POS'
+                      ? 'Pure B2B Distribution'
+                      : curr.entityName || '',
+                  activatedAt: new Date().toISOString(),
+                  quotaLoket: effectiveUnits,
+                }));
+                setOperationalPreset(selectedPresetId);
                 setProfileForm(finalProfile);
                 updateBusinessProfile(finalProfile, { silent: true });
 
@@ -3995,6 +4481,33 @@ export const SuperAdminModule: React.FC = () => {
                   payloadAfter: finalProfile,
                 });
 
+                if (preflightEvaluation.hasWarn && auditOverrideChecked) {
+                  const overriddenKeys = preflightEvaluation.warnChecks
+                    .map((c) => `${c.key}: ${c.detail}`)
+                    .join(' | ');
+                  addAuditLog(
+                    'PREFLIGHT_AUDIT_OVERRIDE',
+                    `AUDIT_OVERRIDE diaktifkan oleh ${effectiveUser?.name || 'Super Admin'} untuk warning non-fatal: ${overriddenKeys}`,
+                    'WARNING'
+                  );
+                  recordAudit({
+                    traceId: `AUDIT-OVERRIDE-${Date.now()}`,
+                    userId: effectiveUser?.id || 'super-admin',
+                    userName: effectiveUser?.name || 'Super Admin',
+                    userRole: effectiveUser?.role || 'Super Admin',
+                    module: 'SUPER_ADMIN',
+                    action: 'CONFIG_CHANGE',
+                    severity: 'WARN',
+                    entityId: finalProfile.name,
+                    payloadAfter: {
+                      override: 'AUDIT_OVERRIDE',
+                      presetId: selectedPresetId,
+                      warnings: preflightEvaluation.warnChecks.map((c) => ({ key: c.key, detail: c.detail })),
+                    },
+                  });
+                }
+
+                setAuditOverrideChecked(false);
                 setIsSavingProfile(false);
                 showToast(`✅ Profil Entitas Bisnis (${activeModelDef.label}) Berhasil Disimpan & Diterapkan ke Seluruh Modul!`);
                 setIsFirstRunSetup(false);
@@ -4047,25 +4560,223 @@ export const SuperAdminModule: React.FC = () => {
                 </div>
 
                 <div className="sm:col-span-2 space-y-3.5">
-                  <div>
-                    <label className={`block font-medium text-xs mb-1 ${isLight ? 'text-slate-800' : 'text-gray-300'}`}>
-                      Jenis Usaha Utama: <span className="text-rose-400">*</span>
-                    </label>
-                    <select
-                      value={activeDomainConfig.primaryBusinessModel}
-                      onChange={(e) => handleSelectPrimaryBusinessModel(e.target.value as BusinessModelId)}
-                      className={`w-full p-2.5 rounded-xl border font-medium cursor-pointer ${
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className={`block font-medium text-xs ${isLight ? 'text-slate-800' : 'text-gray-300'}`}>
+                        Preset Operasional Teruji: <span className="text-rose-400">*</span>
+                      </label>
+                      <span
+                        className={`font-mono text-[10px] px-2 py-0.5 rounded border ${
+                          isLight
+                            ? 'bg-slate-100 border-slate-300 text-slate-700'
+                            : 'bg-[#0d1117] border-gray-700 text-cyan-300'
+                        }`}
+                      >
+                        {operationalPresetConfig.entryRoute} · hasPos={String(operationalPresetConfig.hasPos)} · {operationalPresetConfig.configVersion}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                      {PRESET_CARDS.map((card) => {
+                        const meta = OPERATIONAL_PRESETS[card.id];
+                        const isActive = selectedPresetId === card.id;
+                        return (
+                          <button
+                            key={card.id}
+                            type="button"
+                            onClick={() => handleSelectOperationalPreset(card.id)}
+                            className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer space-y-1.5 ${
+                              isActive
+                                ? isLight
+                                  ? 'bg-cyan-50/90 border-cyan-500 text-slate-900 shadow-[0_0_12px_rgba(6,182,212,0.16)]'
+                                  : 'bg-cyan-500/15 border-cyan-400/70 text-cyan-100'
+                                : isLight
+                                ? 'bg-slate-50 border-slate-300 text-slate-800 hover:border-cyan-400'
+                                : 'bg-[#0d1117] border-gray-800 text-gray-300 hover:border-cyan-500/40'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-xs">{card.title}</span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase border ${
+                                  isActive
+                                    ? isLight
+                                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                                    : isLight
+                                    ? 'bg-slate-200 text-slate-600 border-slate-300'
+                                    : 'bg-gray-800 text-gray-400 border-gray-700'
+                                }`}
+                              >
+                                {card.badgeLabel}
+                              </span>
+                            </div>
+                            <p className={`text-[10px] leading-snug ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
+                              {card.summary}
+                            </p>
+                            <div className={`pt-1 font-mono text-[10px] flex items-center justify-between ${isLight ? 'text-slate-500' : 'text-gray-400'}`}>
+                              <span>{meta.entryRoute}</span>
+                              <span>hasPos={String(meta.hasPos)}</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Selector Eksplisit Tipe Bisnis (Terikat Ketat ke Preset Aktif) */}
+                    <div
+                      className={`p-3.5 rounded-xl border space-y-2.5 ${
                         isLight
-                          ? 'bg-slate-50 border-slate-300 text-slate-900'
-                          : 'bg-[#0d1117] border-gray-700 text-white'
+                          ? 'bg-white border-cyan-500/45 text-slate-900'
+                          : 'bg-[#0d1117] border-cyan-500/35 text-slate-100'
                       }`}
                     >
-                      {BUSINESS_MODEL_DEFINITIONS.map((model) => (
-                        <option key={model.id} value={model.id}>
-                          {model.label}
-                        </option>
-                      ))}
-                    </select>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="select-business-model-by-preset"
+                          className={`text-[11px] font-semibold flex items-center gap-1.5 ${
+                            isLight ? 'text-slate-900' : 'text-white'
+                          }`}
+                        >
+                          <Building2 className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+                          <span>Tipe Bisnis (Terikat Preset {selectedPresetId}):</span>
+                        </label>
+                        <span
+                          className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold border ${
+                            !effectivePresetHasPos
+                              ? isLight
+                                ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                              : isLight
+                              ? 'bg-cyan-50 text-cyan-800 border-cyan-300'
+                              : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                          }`}
+                        >
+                          {domainPresentation.badgeLabel} • {activeModelDef.shortLabel}
+                        </span>
+                      </div>
+
+                      <select
+                        id="select-business-model-by-preset"
+                        value={activeDomainConfig.primaryBusinessModel}
+                        onChange={(e) => handleSelectPrimaryBusinessModel(e.target.value as BusinessModelId)}
+                        className={`w-full p-2.5 rounded-lg border text-xs font-medium outline-none cursor-pointer ${
+                          isLight
+                            ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-cyan-500'
+                            : 'bg-[#161b22] border-gray-700 text-white focus:border-cyan-500'
+                        }`}
+                      >
+                        {BUSINESS_MODEL_DEFINITIONS.map((model) => {
+                          const compatible = isBusinessModelCompatibleWithPreset(
+                            selectedPresetId,
+                            model.id
+                          );
+                          return (
+                            <option
+                              key={model.id}
+                              value={model.id}
+                              disabled={!compatible}
+                            >
+                              {model.label}
+                              {compatible
+                                ? ''
+                                : ` — [Tidak kompatibel dengan ${selectedPresetId}]`}
+                            </option>
+                          );
+                        })}
+                      </select>
+
+                      <p className={`text-[10px] leading-snug ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
+                        {selectedPresetId === 'B2B_NO_POS'
+                          ? 'B2B_NO_POS mengunci pilihan ke Distributor B2B / Depo & Distributor / Grosir Besar (hasPos=false, quotaLoket=0). Tipe POS Retail / Supermarket dinonaktifkan.'
+                          : selectedPresetId === 'RETAIL_POS'
+                          ? 'RETAIL_POS mengizinkan model ritel/POS aktif dan mengunci Distributor B2B (khusus B2B_NO_POS / HYBRID_CONTROLLED).'
+                          : 'HYBRID_CONTROLLED mengizinkan seluruh tipe bisnis lintas rumpun dengan pemisahan lane POS: vs B2B:.'}
+                      </p>
+                    </div>
+
+                    {/* Toggle Add-On Kompatibel */}
+                    <div
+                      className={`p-3.5 rounded-xl border space-y-2.5 ${
+                        isLight
+                          ? 'bg-slate-50/80 border-slate-300 text-slate-900'
+                          : 'bg-[#0d1117] border-gray-800 text-slate-100'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className={`text-[11px] font-semibold ${isLight ? 'text-slate-800' : 'text-gray-200'}`}>
+                          Toggle Add-On Kompatibel ({selectedPresetId})
+                        </span>
+                        <span className={`text-[10px] font-mono ${isLight ? 'text-slate-500' : 'text-gray-400'}`}>
+                          NS: {getPresetNamespaceKey(selectedPresetId)}
+                        </span>
+                      </div>
+                      <div className={`flex flex-wrap items-center gap-2 text-[10px] font-mono ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                        <span className={`px-2 py-0.5 rounded border ${isLight ? 'bg-white border-slate-300' : 'bg-[#161b22] border-gray-700'}`}>
+                          Prefix: {activePresetNamespace.docPrefixes.invoice} / {activePresetNamespace.docPrefixes.do} / {activePresetNamespace.docPrefixes.creditNote}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded border ${isLight ? 'bg-white border-slate-300' : 'bg-[#161b22] border-gray-700'}`}>
+                          quotaLoket={activePresetNamespace.quotaLoket}
+                        </span>
+                        {selectedPresetId === 'HYBRID_CONTROLLED' && (
+                          <span className={`px-2 py-0.5 rounded border ${isLight ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-amber-500/10 border-amber-500/40 text-amber-300'}`}>
+                            Lane Key: {buildScopedIdempotencyKey('HYBRID_CONTROLLED', 'POS', '001')} | {buildScopedIdempotencyKey('HYBRID_CONTROLLED', 'B2B', '001')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {PRESET_ADDONS.map((addOn) => {
+                          const isCompatible = addOn.compatiblePresets.includes(selectedPresetId);
+                          const isChecked = isCompatible && enabledPresetAddOns.includes(addOn.id);
+                          const lockedReason = addOn.lockedReasonByPreset?.[selectedPresetId];
+                          return (
+                            <label
+                              key={addOn.id}
+                              title={!isCompatible ? lockedReason || 'Tidak kompatibel dengan preset aktif' : addOn.description}
+                              className={`p-2.5 rounded-lg border flex items-start gap-2.5 transition ${
+                                !isCompatible
+                                  ? isLight
+                                    ? 'bg-slate-100 border-slate-200 text-slate-400 opacity-65 cursor-not-allowed'
+                                    : 'bg-[#12161d] border-gray-800 text-gray-500 opacity-55 cursor-not-allowed'
+                                  : isChecked
+                                  ? isLight
+                                    ? 'bg-emerald-50 border-emerald-400 text-slate-900 cursor-pointer'
+                                    : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-100 cursor-pointer'
+                                  : isLight
+                                  ? 'bg-white border-slate-300 text-slate-800 hover:border-cyan-400 cursor-pointer'
+                                  : 'bg-[#161b22] border-gray-700 text-gray-300 hover:border-cyan-500/40 cursor-pointer'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                disabled={!isCompatible}
+                                onChange={() => handleTogglePresetAddOn(addOn.id)}
+                                className={`mt-0.5 accent-emerald-500 w-4 h-4 shrink-0 ${
+                                  !isCompatible ? 'cursor-not-allowed' : 'cursor-pointer'
+                                }`}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                                  <span className="font-mono font-semibold text-[10px]">{addOn.label}</span>
+                                  {!isCompatible && (
+                                    <span className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-semibold uppercase ${
+                                      isLight ? 'bg-slate-200 text-slate-600' : 'bg-gray-800 text-gray-400'
+                                    }`}>
+                                      Nonaktif Lintas-Mode
+                                    </span>
+                                  )}
+                                </div>
+                                <p className={`text-[10px] mt-0.5 leading-snug ${isLight ? 'text-slate-600' : 'text-gray-400'}`}>
+                                  {!isCompatible && lockedReason ? lockedReason : addOn.description}
+                                </p>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div className="mt-2 flex items-center gap-2">
                       <input
                         type="checkbox"
@@ -4075,7 +4786,7 @@ export const SuperAdminModule: React.FC = () => {
                         className="accent-cyan-500 cursor-pointer"
                       />
                       <label htmlFor="use-presets" className={`text-[11px] font-medium tracking-wide cursor-pointer ${isLight ? 'text-slate-600' : 'text-cyan-400/80'}`}>
-                        Gunakan Template Bawaan Rumpun Usaha (Slogan, Footer Struk &amp; Unit Kasir)
+                        Gunakan Template Bawaan Preset (Slogan, Footer Struk &amp; Unit Kasir)
                       </label>
                     </div>
                   </div>
@@ -4098,7 +4809,11 @@ export const SuperAdminModule: React.FC = () => {
                       </div>
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium border ${
-                          activeDomainConfig.isHybridMultiUnit
+                          !effectivePresetHasPos
+                            ? isLight
+                              ? 'bg-amber-50 text-amber-800 border-amber-300'
+                              : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                            : activeDomainConfig.isHybridMultiUnit
                             ? isLight
                               ? 'bg-amber-50 text-amber-800 border-amber-300'
                               : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
@@ -4107,13 +4822,15 @@ export const SuperAdminModule: React.FC = () => {
                             : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
                         }`}
                       >
-                        {activeDomainConfig.isHybridMultiUnit ? (
+                        {effectivePresetHasPos && activeDomainConfig.isHybridMultiUnit ? (
                           <Unlock className="w-3 h-3 shrink-0" />
                         ) : (
                           <Lock className="w-3 h-3 shrink-0" />
                         )}
                         <span>
-                          {activeDomainConfig.isHybridMultiUnit
+                          {!effectivePresetHasPos
+                            ? 'NONAKTIF (B2B_NO_POS • hasPos=false)'
+                            : activeDomainConfig.isHybridMultiUnit
                             ? 'Hybrid Multi-Unit · Override Manual Aktif'
                             : 'Terkunci Otomatis oleh Jenis Usaha'}
                         </span>
@@ -4122,13 +4839,18 @@ export const SuperAdminModule: React.FC = () => {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                       {ACTIVE_POS_TYPE_OPTIONS.map((posOpt) => {
-                        const isPrimaryPos = activeModelDef.defaultPosType === posOpt.id;
-                        const isHybrid = Boolean(activeDomainConfig.isHybridMultiUnit);
-                        const isChecked = isPrimaryPos
+                        const isPosDisabledByPreset = !effectivePresetHasPos;
+                        const isPrimaryPos =
+                          !isPosDisabledByPreset && activeModelDef.defaultPosType === posOpt.id;
+                        const isHybrid =
+                          !isPosDisabledByPreset && Boolean(activeDomainConfig.isHybridMultiUnit);
+                        const isChecked = isPosDisabledByPreset
+                          ? false
+                          : isPrimaryPos
                           ? true
                           : isHybrid && (activeDomainConfig.activePosTypes || []).includes(posOpt.id);
-                        const isLockedOther = !isHybrid && !isPrimaryPos;
-                        const isDisabled = isLockedOther || isPrimaryPos;
+                        const isLockedOther = isPosDisabledByPreset || (!isHybrid && !isPrimaryPos);
+                        const isDisabled = isPosDisabledByPreset || isLockedOther || isPrimaryPos;
                         return (
                           <label
                             key={posOpt.id}
@@ -4349,11 +5071,16 @@ export const SuperAdminModule: React.FC = () => {
                         <button
                           type="button"
                           role="switch"
+                          disabled={selectedPresetId !== 'HYBRID_CONTROLLED'}
                           aria-checked={activeDomainConfig.isHybridMultiUnit}
                           onClick={() => {
+                            if (selectedPresetId !== 'HYBRID_CONTROLLED') {
+                              showToast('Mode Hybrid Multi-Unit hanya dapat diaktifkan pada preset HYBRID_CONTROLLED.', 'warning');
+                              return;
+                            }
                             const nextVal = !activeDomainConfig.isHybridMultiUnit;
                             const current = getEffectiveBusinessDomainConfig(profileForm);
-                            const primaryDef = getBusinessModelDefinition(current.primaryBusinessModel);
+                            const primaryDef = getBusinessModelDefinition(activeDomainConfig.primaryBusinessModel);
                             applyImmediateDomainConfig({
                               ...current,
                               isHybridMultiUnit: nextVal,
@@ -4368,7 +5095,9 @@ export const SuperAdminModule: React.FC = () => {
                                 : `Mode Hybrid Multi-Unit dinonaktifkan — Tipe POS dikunci kembali ke ${getActivePosTypeOption(primaryDef.defaultPosType).label}.`
                             );
                           }}
-                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
+                          className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
+                            selectedPresetId !== 'HYBRID_CONTROLLED' ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+                          } ${
                             activeDomainConfig.isHybridMultiUnit
                               ? 'bg-cyan-500'
                               : isLight
@@ -4481,8 +5210,26 @@ export const SuperAdminModule: React.FC = () => {
                     3) PO belum dikonfirmasi, selisih stok, atau jurnal Finance belum diposting tidak menghambat buka/tutup shift kasir.
                   </div>
 
-                  {/* Input Jumlah Kuota Loket Kasir Aktif (Khusus SuperAdmin + Konfirmasi PIN Master) */}
-                  {(() => {
+                  {/* Input Jumlah Kuota Loket Kasir Aktif (Disembunyikan saat B2B_NO_POS aktif) */}
+                  {isB2bNoPosActive ? (
+                    <div
+                      className={`p-3.5 rounded-xl border flex items-start gap-3 ${
+                        isLight
+                          ? 'bg-amber-50/80 border-amber-300 text-amber-950'
+                          : 'bg-amber-500/10 border-amber-500/40 text-amber-200'
+                      }`}
+                    >
+                      <Lock className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                      <div className="space-y-1 text-xs">
+                        <div className="font-semibold">
+                          Kontrol Loket PC Kasir Dinonaktifkan (B2B_NO_POS)
+                        </div>
+                        <p className="text-[11px] font-mono leading-relaxed">
+                          hasPos=false • quotaLoket=0 • entryRoute=/b2b/dashboard • Prefix: INV-B2B / DO-B2B / CN-B2B.
+                        </p>
+                      </div>
+                    </div>
+                  ) : (() => {
                     const currentStationCount = Math.max(
                       1,
                       Math.min(
@@ -5093,43 +5840,84 @@ export const SuperAdminModule: React.FC = () => {
                   )}
                 </div>
 
-                <div className="sm:col-span-2">
-                  <label className={`block font-medium text-xs mb-1 flex items-center justify-between ${isLight ? 'text-slate-800' : 'text-gray-300'}`}>
-                    <span>Slogan / Subjudul Kop Dokumen &amp; Struk:</span>
-                    <span className="text-[10px] text-cyan-500 font-normal">Opsional</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={profileForm.headerNote || ''}
-                    onChange={(e) => setProfileForm({ ...profileForm, headerNote: e.target.value })}
-                    placeholder="Contoh: Slogan bisnis"
-                    className={`w-full p-2.5 rounded-xl border ${
+                {!effectivePresetHasPos ? (
+                  <div
+                    className={`sm:col-span-2 p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
                       isLight
-                        ? 'bg-slate-50 border-slate-300 text-slate-900'
-                        : 'bg-[#0d1117] border-gray-700 text-white'
+                        ? 'bg-slate-50 border-slate-300 text-slate-700'
+                        : 'bg-[#0d1117] border-gray-800 text-slate-300'
                     }`}
-                  />
-                </div>
+                  >
+                    <div className="flex items-center gap-2 text-xs">
+                      <Lock className="w-4 h-4 text-amber-500 shrink-0" />
+                      <span>
+                        Kop Struk Kasir POS (slogan &amp; footer struk belanja) dinonaktifkan pada preset <strong>B2B_NO_POS</strong> (<span className="font-mono">hasPos=false</span>).
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">
+                      B2B_NO_POS
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="sm:col-span-2">
+                      <label className={`block font-medium text-xs mb-1 flex items-center justify-between ${isLight ? 'text-slate-800' : 'text-gray-300'}`}>
+                        <span>Slogan / Subjudul Kop Dokumen &amp; Struk:</span>
+                        <span className="text-[10px] text-cyan-500 font-normal">Opsional</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={profileForm.headerNote || ''}
+                        onChange={(e) => setProfileForm({ ...profileForm, headerNote: e.target.value })}
+                        placeholder="Contoh: Slogan bisnis"
+                        className={`w-full p-2.5 rounded-xl border ${
+                          isLight
+                            ? 'bg-slate-50 border-slate-300 text-slate-900'
+                            : 'bg-[#0d1117] border-gray-700 text-white'
+                        }`}
+                      />
+                    </div>
 
-                <div className="sm:col-span-2">
-                  <label className={`block font-medium text-xs mb-1 flex items-center justify-between ${isLight ? 'text-slate-800' : 'text-gray-300'}`}>
-                    <span>Pesan Footer Penutup Struk Belanja POS:</span>
-                    <span className="text-[10px] text-cyan-500 font-normal">Opsional</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={profileForm.footerNote || ''}
-                    onChange={(e) => setProfileForm({ ...profileForm, footerNote: e.target.value })}
-                    placeholder="Contoh: Terima kasih atas kunjungan Anda"
-                    className={`w-full p-2.5 rounded-xl border ${
+                    <div className="sm:col-span-2">
+                      <label className={`block font-medium text-xs mb-1 flex items-center justify-between ${isLight ? 'text-slate-800' : 'text-gray-300'}`}>
+                        <span>Pesan Footer Penutup Struk Belanja POS:</span>
+                        <span className="text-[10px] text-cyan-500 font-normal">Opsional</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={profileForm.footerNote || ''}
+                        onChange={(e) => setProfileForm({ ...profileForm, footerNote: e.target.value })}
+                        placeholder="Contoh: Terima kasih atas kunjungan Anda"
+                        className={`w-full p-2.5 rounded-xl border ${
+                          isLight
+                            ? 'bg-slate-50 border-slate-300 text-slate-900'
+                            : 'bg-[#0d1117] border-gray-700 text-white'
+                        }`}
+                      />
+                    </div>
+                  </>
+                )}
+
+                {/* Pengaturan Default Printer Struk Thermal POS (Disembunyikan saat B2B_NO_POS aktif) */}
+                {isB2bNoPosActive ? (
+                  <div
+                    className={`sm:col-span-2 p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
                       isLight
-                        ? 'bg-slate-50 border-slate-300 text-slate-900'
-                        : 'bg-[#0d1117] border-gray-700 text-white'
+                        ? 'bg-slate-50 border-slate-300 text-slate-700'
+                        : 'bg-[#0d1117] border-gray-800 text-slate-300'
                     }`}
-                  />
-                </div>
-
-                {/* Pengaturan Default Printer Struk Thermal POS (58mm / 80mm & Auto-Print) */}
+                  >
+                    <div className="flex items-center gap-2 text-xs">
+                      <Lock className="w-4 h-4 text-amber-500 shrink-0" />
+                      <span>
+                        Pengaturan printer thermal POS dinonaktifkan pada preset <strong>B2B_NO_POS</strong> (dokumen resmi: <span className="font-mono">INV-B2B / DO-B2B / CN-B2B</span>).
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">
+                      quotaLoket=0
+                    </span>
+                  </div>
+                ) : (
                 <div
                   className={`sm:col-span-2 p-4 rounded-xl border space-y-3 ${
                     isLight
@@ -5236,8 +6024,28 @@ export const SuperAdminModule: React.FC = () => {
                     </div>
                   </div>
                 </div>
+                )}
 
-                {/* Pengaturan WhatsApp Struk Digital & Z-Report Owner */}
+                {/* Pengaturan WhatsApp Struk Digital & Z-Report Owner (Disembunyikan saat B2B_NO_POS aktif) */}
+                {!effectivePresetHasPos ? (
+                  <div
+                    className={`sm:col-span-2 p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
+                      isLight
+                        ? 'bg-slate-50 border-slate-300 text-slate-700'
+                        : 'bg-[#0d1117] border-gray-800 text-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 text-xs">
+                      <Lock className="w-4 h-4 text-amber-500 shrink-0" />
+                      <span>
+                        Panel <strong>WhatsApp Struk Digital &amp; Z-Report Owner</strong> dinonaktifkan pada preset <strong>B2B_NO_POS</strong> (<span className="font-mono">hasPos=false • quotaLoket=0</span>).
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">
+                      B2B_NO_POS • NS Terisolasi
+                    </span>
+                  </div>
+                ) : (
                 <div
                   className={`sm:col-span-2 p-4 rounded-xl border space-y-3 ${
                     isLight
@@ -5355,15 +6163,142 @@ export const SuperAdminModule: React.FC = () => {
                     </div>
                   </div>
                 </div>
+                )}
+              </div>
+
+              {/* Evaluator Preflight Otomatis di atas tombol simpan */}
+              <div
+                className={`p-4 rounded-xl border space-y-3 ${
+                  preflightEvaluation.hasFail
+                    ? isLight
+                      ? 'bg-rose-50/80 border-rose-300 text-rose-950'
+                      : 'bg-rose-500/10 border-rose-500/40 text-rose-100'
+                    : preflightEvaluation.hasWarn
+                    ? isLight
+                      ? 'bg-amber-50/80 border-amber-300 text-amber-950'
+                      : 'bg-amber-500/10 border-amber-500/40 text-amber-100'
+                    : isLight
+                    ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950'
+                    : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-100'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    {preflightEvaluation.hasFail ? (
+                      <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                    ) : preflightEvaluation.hasWarn ? (
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                    ) : (
+                      <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                    )}
+                    <span>Evaluator Preflight Aktivasi Profil</span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold border ${
+                      preflightEvaluation.hasFail
+                        ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
+                        : preflightEvaluation.hasWarn
+                        ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
+                        : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                    }`}
+                  >
+                    {preflightEvaluation.overallStatus === 'FAIL'
+                      ? 'FAIL — AKTIVASI DIKUNCI'
+                      : preflightEvaluation.overallStatus === 'WARN'
+                      ? 'WARN — BUTUH AUDIT_OVERRIDE'
+                      : 'PASS — SIAP SIMPAN'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                  {preflightEvaluation.checks.map((chk) => (
+                    <div
+                      key={chk.key}
+                      className={`p-2.5 rounded-lg border flex items-start gap-2 ${
+                        chk.status === 'FAIL'
+                          ? isLight
+                            ? 'bg-white border-rose-300 text-rose-900'
+                            : 'bg-[#0d1117] border-rose-500/40 text-rose-200'
+                          : chk.status === 'WARN'
+                          ? isLight
+                            ? 'bg-white border-amber-300 text-amber-900'
+                            : 'bg-[#0d1117] border-amber-500/40 text-amber-200'
+                          : isLight
+                          ? 'bg-white border-emerald-300 text-emerald-900'
+                          : 'bg-[#0d1117] border-emerald-500/35 text-emerald-200'
+                      }`}
+                    >
+                      {chk.status === 'FAIL' ? (
+                        <XCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                      ) : chk.status === 'WARN' ? (
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-mono font-bold text-[10px]">
+                          {chk.key} · {chk.status}
+                        </div>
+                        <p className="text-[10px] opacity-85 mt-0.5 leading-snug">{chk.detail}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {!preflightEvaluation.hasFail && preflightEvaluation.hasWarn && (
+                  <label
+                    className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer text-[11px] ${
+                      auditOverrideChecked
+                        ? isLight
+                          ? 'bg-amber-100/90 border-amber-500 text-amber-950'
+                          : 'bg-amber-500/20 border-amber-400/60 text-amber-100'
+                        : isLight
+                        ? 'bg-white border-amber-300 text-amber-900'
+                        : 'bg-[#0d1117] border-amber-500/35 text-amber-200'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={auditOverrideChecked}
+                      onChange={(e) => setAuditOverrideChecked(e.target.checked)}
+                      className="mt-0.5 accent-amber-500 w-4 h-4 shrink-0 cursor-pointer"
+                    />
+                    <span>
+                      <strong className="font-mono">AUDIT_OVERRIDE</strong> — Saya menyetujui override{' '}
+                      <strong>{preflightEvaluation.warnChecks.length} peringatan non-fatal</strong>{' '}
+                      ({preflightEvaluation.warnChecks.map((w) => w.key).join(', ')}) dan mencatatnya ke Audit Log.
+                    </span>
+                  </label>
+                )}
+
+                {preflightEvaluation.hasFail && (
+                  <div className={`text-[10px] font-medium flex items-center gap-1.5 ${isLight ? 'text-rose-800' : 'text-rose-300'}`}>
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Aktivasi dikunci keras karena terdapat status <strong>FAIL</strong>. Opsi <code className="font-mono">AUDIT_OVERRIDE</code> tidak tersedia untuk kegagalan fatal.
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className={`flex flex-wrap items-center gap-3 pt-3 border-t ${isLight ? 'border-slate-200' : 'border-gray-700/50'}`}>
                 <button
                   type="submit"
-                  disabled={isSavingProfile}
-                  className="px-6 py-3 rounded-xl font-medium text-xs bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(0,242,254,0.3)] cursor-pointer transition active:scale-95 disabled:opacity-50"
+                  disabled={isSavingProfile || preflightEvaluation.isBlocked}
+                  title={
+                    preflightEvaluation.hasFail
+                      ? 'Aktivasi dikunci: perbaiki item preflight berstatus FAIL'
+                      : preflightEvaluation.hasWarn && !auditOverrideChecked
+                      ? 'Centang AUDIT_OVERRIDE untuk melanjutkan warning non-fatal'
+                      : 'Simpan & Terapkan Profil Entitas Bisnis'
+                  }
+                  className="px-6 py-3 rounded-xl font-medium text-xs bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(0,242,254,0.3)] cursor-pointer transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <CheckCircle2 className="w-4 h-4" />
+                  {preflightEvaluation.isBlocked ? (
+                    <Lock className="w-4 h-4" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
                   <span>{isSavingProfile ? 'Menyimpan Profil...' : 'Simpan & Terapkan Profil Entitas Bisnis'}</span>
                 </button>
                 <button
@@ -5396,8 +6331,50 @@ export const SuperAdminModule: React.FC = () => {
               </div>
             </form>
 
-            {/* Live Preview Kop Dokumen Struk */}
+            {/* Live Preview Kop Dokumen (Mode B2B vs Struk POS) */}
             <div className="space-y-4">
+              {isB2bNoPosActive ? (
+                <div className={`p-5 rounded-2xl border space-y-3 ${
+                  isLight
+                    ? 'bg-white border-amber-400/70 text-slate-900'
+                    : 'bg-[#161b22] border-amber-500/35 text-slate-100'
+                }`}>
+                  <div className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${isLight ? 'border-slate-200' : 'border-gray-700/50'}`}>
+                    <div className="flex items-center gap-2">
+                      <Lock className="w-4 h-4 text-amber-500" />
+                      <h4 className="font-medium text-xs tracking-wide">Ringkasan Dokumen B2B (Tanpa Struk POS)</h4>
+                    </div>
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 border border-amber-500/30 font-mono text-[10px] font-bold">
+                      B2B_NO_POS
+                    </span>
+                  </div>
+                  <div className="text-xs font-mono space-y-1.5">
+                    <div className="flex justify-between gap-2">
+                      <span className={isLight ? 'text-slate-600' : 'text-slate-400'}>Faktur B2B:</span>
+                      <span className="font-semibold">INV-B2B-2026-0001</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className={isLight ? 'text-slate-600' : 'text-slate-400'}>Surat Jalan (DO):</span>
+                      <span className="font-semibold">DO-B2B-2026-0001</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className={isLight ? 'text-slate-600' : 'text-slate-400'}>Nota Kredit:</span>
+                      <span className="font-semibold">CN-B2B-2026-0001</span>
+                    </div>
+                    <div className="flex justify-between gap-2 pt-1.5 border-t border-dashed border-gray-700/40">
+                      <span className={isLight ? 'text-slate-600' : 'text-slate-400'}>Entry Route:</span>
+                      <span className="font-semibold text-cyan-400">/b2b/dashboard</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className={isLight ? 'text-slate-600' : 'text-slate-400'}>Kuota Loket POS:</span>
+                      <span className="font-semibold">0 (hasPos=false)</span>
+                    </div>
+                  </div>
+                  <p className={`text-[11px] leading-snug ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                    Preview struk kasir thermal disembunyikan karena preset B2B_NO_POS tidak mengaktifkan loket POS.
+                  </p>
+                </div>
+              ) : (
               <div className={`p-5 rounded-2xl border space-y-3 transition-all duration-200 ${
                 isLight
                   ? 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.18)] hover:border-cyan-500 hover:shadow-[0_0_22px_rgba(6,182,212,0.32)]'
@@ -5504,6 +6481,7 @@ export const SuperAdminModule: React.FC = () => {
                   )}
                 </div>
               </div>
+              )}
 
               <div className={`p-4 rounded-2xl border text-xs space-y-2.5 transition-all duration-200 ${
                 isLight
@@ -5538,24 +6516,37 @@ export const SuperAdminModule: React.FC = () => {
                   </div>
                   <div className="space-y-1">
                     <span className={`block ${isLight ? 'text-slate-500' : 'text-gray-400'}`}>Tipe POS Aktif:</span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(activeDomainConfig.activePosTypes || []).map((posType) => {
-                        const opt = getActivePosTypeOption(posType);
-                        return (
-                          <span
-                            key={posType}
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
-                              isLight
-                                ? 'bg-cyan-50 text-cyan-800 border-cyan-300'
-                                : 'bg-cyan-500/15 text-cyan-200 border-cyan-500/35'
-                            }`}
-                          >
-                            <span>{opt.emoji}</span>
-                            <span>{opt.label}</span>
-                          </span>
-                        );
-                      })}
-                    </div>
+                    {!effectivePresetHasPos ? (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${
+                          isLight
+                            ? 'bg-amber-50 text-amber-800 border-amber-300'
+                            : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                        }`}
+                      >
+                        <Lock className="w-3 h-3" />
+                        <span>NONAKTIF (B2B_NO_POS • hasPos=false)</span>
+                      </span>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {(activeDomainConfig.activePosTypes || []).map((posType) => {
+                          const opt = getActivePosTypeOption(posType);
+                          return (
+                            <span
+                              key={posType}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
+                                isLight
+                                  ? 'bg-cyan-50 text-cyan-800 border-cyan-300'
+                                  : 'bg-cyan-500/15 text-cyan-200 border-cyan-500/35'
+                              }`}
+                            >
+                              <span>{opt.emoji}</span>
+                              <span>{opt.label}</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className={isLight ? 'text-slate-500' : 'text-gray-400'}>Arsitektur ERP:</span>
@@ -5565,8 +6556,8 @@ export const SuperAdminModule: React.FC = () => {
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className={isLight ? 'text-slate-500' : 'text-gray-400'}>Loket / PC Kasir Aktif:</span>
-                    <span className="font-mono font-semibold text-right">
-                      {Math.max(1, Math.min(10, Number(activeDomainConfig.activeStationCount ?? profileForm.posUnitCount ?? 1) || 1))} PC
+                    <span className={`font-mono font-semibold text-right ${!effectivePresetHasPos ? 'text-amber-500' : ''}`}>
+                      {effectivePresetQuotaLoket} PC{!effectivePresetHasPos ? ' (hasPos=false)' : ''}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
@@ -5596,7 +6587,11 @@ export const SuperAdminModule: React.FC = () => {
                   <span>Otomatis Tersinkron ke Modul:</span>
                 </div>
                 <ul className={`space-y-1.5 list-disc list-inside font-normal ${isLight ? 'text-slate-700 text-xs' : 'text-[11px] text-gray-400'}`}>
-                  <li><span className="font-medium">Kop Struk Kasir POS:</span> Struk belanja kertas &amp; struk WhatsApp.</li>
+                  {!effectivePresetHasPos ? (
+                    <li><span className="font-medium">Dokumen B2B (Non-POS):</span> <span className="font-mono">INV-B2B / DO-B2B / CN-B2B</span> (tanpa struk kasir POS).</li>
+                  ) : (
+                    <li><span className="font-medium">Kop Struk Kasir POS:</span> Struk belanja kertas &amp; struk WhatsApp.</li>
+                  )}
                   <li><span className="font-medium">Slip Gaji Karyawan:</span> Identitas resmi pemberi kerja pada payroll HR.</li>
                   <li><span className="font-medium">Kop Faktur PO Pengadaan:</span> Lembar pesanan resmi ke vendor supplier.</li>
                   <li><span className="font-medium">Laporan Keuangan:</span> Header resmi pada neraca &amp; laba rugi.</li>
@@ -5991,17 +6986,19 @@ export const SuperAdminModule: React.FC = () => {
                 </span>{' '}
                 •{' '}
                 <span className="font-mono font-bold">
-                  {Math.max(1, Math.min(10, Number(businessDomainConfig.activeStationCount ?? businessProfile?.posUnitCount ?? 1) || 1))} PC Loket (POS-01..POS-{String(Math.max(1, Math.min(10, Number(businessDomainConfig.activeStationCount ?? businessProfile?.posUnitCount ?? 1) || 1))).padStart(2, '0')})
+                  {!effectivePresetHasPos
+                    ? '0 PC Loket (hasPos=false • B2B_NO_POS)'
+                    : `${effectivePresetQuotaLoket} PC Loket (POS-01..POS-${String(effectivePresetQuotaLoket).padStart(2, '0')})`}
                 </span>
               </div>
-              {localBoundInfo && (
+              {effectivePresetHasPos && localBoundInfo && (
                 <div className="text-[11px] font-mono">
                   Perangkat browser ini terkunci pada loket: <strong>{localBoundInfo.stationCode}</strong>
                 </div>
               )}
             </div>
             <div className="flex items-center gap-2">
-              {localBoundInfo && (
+              {effectivePresetHasPos && localBoundInfo && (
                 <button
                   type="button"
                   onClick={() => {
@@ -6020,10 +7017,36 @@ export const SuperAdminModule: React.FC = () => {
                 onClick={() => setSuperAdminTab('legality')}
                 className="px-3 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs cursor-pointer transition"
               >
-                Atur Topologi &amp; Loket POS
+                Atur Topologi &amp; Preset
               </button>
             </div>
           </div>
+          {!effectivePresetHasPos ? (
+            <div
+              className={`p-5 rounded-2xl border space-y-2 ${
+                isLight
+                  ? 'bg-amber-50/80 border-amber-300 text-amber-950'
+                  : 'bg-amber-500/10 border-amber-500/40 text-amber-100'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  <Lock className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>Manajemen Station Bind POS-01 / POS-02 Dinonaktifkan</span>
+                </div>
+                <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/35 font-mono text-[10px] font-bold">
+                  B2B_NO_POS
+                </span>
+              </div>
+              <p className="text-xs font-mono leading-relaxed">
+                hasPos=false • quotaLoket=0 • entryRoute=/b2b/dashboard • NS: {getPresetNamespaceKey('B2B_NO_POS')} • Prefix: INV-B2B / DO-B2B / CN-B2B.
+              </p>
+              <p className={`text-xs ${isLight ? 'text-amber-900/80' : 'text-amber-200/80'}`}>
+                Kontrol kunci perangkat browser (station bind), sakelar massal kasir, dan formulir tambah terminal disembunyikan karena preset aktif tidak memiliki loket POS. Namespace RETAIL_POS &amp; HYBRID_CONTROLLED tetap terisolasi.
+              </p>
+            </div>
+          ) : (
+          <>
           <div className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 transition-all duration-200 ${
             isLight
               ? 'bg-white border-cyan-500/70 shadow-[0_0_16px_rgba(6,182,212,0.18)] hover:border-cyan-500 hover:shadow-[0_0_22px_rgba(6,182,212,0.32)]'
@@ -6217,6 +7240,8 @@ export const SuperAdminModule: React.FC = () => {
               </div>
             </div>
           </div>
+          </>
+          )}
         </div>
         );
       })()}
@@ -6862,9 +7887,23 @@ export const SuperAdminModule: React.FC = () => {
                           : 'bg-[#161b22] border-gray-800 text-slate-300'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-[10px] uppercase tracking-widest opacity-70">Digest Aktif</span>
-                        <span className="text-[10px] text-emerald-500 font-medium">● Terenkripsi</span>
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                            !hashRecord?.updatedBy || hashRecord?.updatedBy === 'System Default'
+                              ? isLight
+                                ? 'bg-amber-50 border-amber-300 text-amber-800'
+                                : 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                              : isLight
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                              : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                          }`}
+                        >
+                          {!hashRecord?.updatedBy || hashRecord?.updatedBy === 'System Default'
+                            ? 'DEFAULT: 1234'
+                            : 'PIN KUSTOM'}
+                        </span>
                       </div>
                       <div className="truncate font-medium">
                         {hashStr ? `${hashStr.slice(0, 14)}...${hashStr.slice(-6)}` : 'Menghitung hash...'}
@@ -7155,10 +8194,18 @@ export const SuperAdminModule: React.FC = () => {
               <div className="space-y-0.5">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
                   <span>
-                    Kuota Loket Kasir Aktif: {activeCashierQuota} Loket (Kasir 01 s/d Kasir {String(activeCashierQuota).padStart(2, '0')})
+                    {!effectivePresetHasPos
+                      ? 'Kuota Loket Kasir Aktif: 0 Loket (hasPos=false • B2B_NO_POS)'
+                      : `Kuota Loket Kasir Aktif: ${effectivePresetQuotaLoket} Loket (Kasir 01 s/d Kasir ${String(effectivePresetQuotaLoket).padStart(2, '0')})`}
                   </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                    Selaras [0 / {activeCashierQuota} Kasir Online]
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                    !effectivePresetHasPos
+                      ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                      : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                  }`}>
+                    {!effectivePresetHasPos
+                      ? 'NONAKTIF (B2B_NO_POS)'
+                      : `Selaras [0 / ${effectivePresetQuotaLoket} Kasir Online]`}
                   </span>
                 </div>
                 <p className={`text-[11px] ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>

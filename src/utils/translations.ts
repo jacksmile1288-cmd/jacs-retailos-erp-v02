@@ -206,6 +206,69 @@ export const APP_TRANSLATIONS: Record<Language, Record<string, string>> = {
     division_locked_tooltip: 'Divisi Terkunci • Klik Keluar untuk Pindah Divisi',
     lang_switched_id: 'Bahasa diubah ke Bahasa Indonesia (ID)',
     lang_switched_en: 'Language switched to English (EN)',
+    'nav.title': 'Pure B2B Distribution',
+    'nav.sop': 'SOP',
+    'nav.logout': 'Logout',
+    'div.manager.title': 'Manager',
+    'div.manager.desc': 'Kontrol 5 divisi B2B, Sales/CRM B2B & approval CN/retur',
+    'div.hr.title': 'HR',
+    'div.hr.desc': 'SDM, absensi, shift & penggajian entitas B2B',
+    'div.warehouse.title': 'Warehouse',
+    'div.warehouse.desc': 'Gudang & integrasi DO-B2B, armada, ePOD & karantina GRN',
+    'div.finance.title': 'Finance',
+    'div.finance.desc': 'Buku besar & integrasi GL, AR/AP, serta Re-Run GL',
+    'div.pos.title': 'POS Kasir',
+    'div.pos.badge': 'Terkunci / Nonaktif',
+    'div.pos.desc': 'Terkunci / nonaktif pada B2B_NO_POS (tanpa kontrol loket & printer thermal)',
+    'div.purchasing.title': 'Purchasing',
+    'div.purchasing.desc': 'Integrasi PO prinsipal, pengadaan supplier & Sales/CRM B2B',
+    'action.privacyMode': 'Privacy Mode',
+    'action.auditLog': 'Audit Log',
+    'pin.title': 'PIN Divisi',
+    'pin.lockout': 'Terkunci 30 detik',
+    'manager.askAi': 'Ask AI',
+    nav_sop_label: 'SOP',
+    nav_sop_title: 'Buka Pusat Panduan SOP Operasional (Owner, Manager & Divisi)',
+    nav_portal_6div: 'Portal 6 Divisi',
+    nav_back_portal_6div: 'Kembali ke Portal 6 Divisi',
+    nav_portal_ops: 'Portal',
+    nav_back_portal_ops: 'Kembali ke Portal Operasional',
+    hub_privacy_mode: 'Privacy Mode',
+    hub_privacy_on: 'Privacy Mode (ON)',
+    hub_audit_log: 'Audit Log',
+    hub_locked_disabled: 'Terkunci / Nonaktif',
+    hub_card_manager_title: 'Manager',
+    hub_card_manager_sub: 'Kontrol 5 divisi B2B, Sales/CRM B2B & approval CN/retur',
+    hub_card_hr_title: 'HR',
+    hub_card_hr_sub: 'SDM, absensi, shift & penggajian entitas B2B',
+    hub_card_warehouse_title: 'Warehouse',
+    hub_card_warehouse_sub: 'Gudang & integrasi DO-B2B, armada, ePOD & karantina GRN',
+    hub_card_finance_title: 'Finance',
+    hub_card_finance_sub: 'Buku besar & integrasi GL, AR/AP, serta Re-Run GL',
+    hub_card_pos_locked_title: 'POS Kasir',
+    hub_card_pos_locked_sub: 'Terkunci / nonaktif pada B2B_NO_POS (tanpa kontrol loket & printer thermal)',
+    hub_card_purchasing_title: 'Purchasing',
+    hub_card_purchasing_sub: 'Integrasi PO prinsipal, pengadaan supplier & Sales/CRM B2B',
+    hub_audit_header: 'Audit Log',
+    hub_audit_desc: 'Riwayat preflight, aktivasi preset, exit guard & perubahan hak akses.',
+    pin_modal_title: 'PIN Divisi',
+    pin_modal_lockout: 'Terkunci 30 detik',
+    pin_modal_demo_label: 'Mode Standar / Demo aktif:',
+    pin_modal_demo_desc: 'PIN default adalah 1234. Dapat diubah per entitas/divisi di menu SuperAdmin.',
+    pin_modal_custom_label: 'PIN Kustom Aktif:',
+    pin_modal_custom_desc: 'Divisi ini memakai PIN khusus (SHA-256) yang diatur di SuperAdmin.',
+    pin_modal_input_label: 'Masukkan PIN Akses',
+    pin_modal_cancel: 'Batal',
+    pin_modal_unlock: 'Buka Divisi',
+    b2b_live_sync: 'LIVE SYNC STORE',
+    b2b_workspace_manager: 'Workspace Manager',
+    b2b_ask_ai_btn: 'Ask AI',
+    b2b_ask_ai_title: 'Ask AI — Kontrol Eksekutif Manager',
+    b2b_ask_ai_sub: 'Terkunci eksklusif untuk Manager — terhubung ke KPI lintas-divisi, antrean approval CN/retur, risiko AR-AP, anomali GRN/DO-B2B & Audit Log.',
+    b2b_ask_ai_fallback_badge: 'Fallback Lokal: API Key / Layanan AI Belum Aktif',
+    b2b_ask_ai_placeholder: 'Tanyakan analisis KPI, approval CN, AR overdue, GRN/DO, atau audit log...',
+    b2b_ask_ai_submit: 'Analisis Manager',
+    b2b_ask_ai_thinking: 'Menganalisis...',
   },
   en: {
     ...COMMON_TRANSLATIONS.en,
@@ -230,6 +293,69 @@ export const APP_TRANSLATIONS: Record<Language, Record<string, string>> = {
     division_locked_tooltip: 'Division Locked • Click Logout to Switch Division',
     lang_switched_id: 'Bahasa diubah ke Bahasa Indonesia (ID)',
     lang_switched_en: 'Language switched to English (EN)',
+    'nav.title': 'Pure B2B Distribution',
+    'nav.sop': 'SOP',
+    'nav.logout': 'Logout',
+    'div.manager.title': 'Manager',
+    'div.manager.desc': 'Control 5 B2B divisions, Sales/CRM B2B & CN/return approvals',
+    'div.hr.title': 'HR',
+    'div.hr.desc': 'HR, attendance, shifts & B2B entity payroll',
+    'div.warehouse.title': 'Warehouse',
+    'div.warehouse.desc': 'Warehouse & DO-B2B, fleet, ePOD & GRN quarantine integration',
+    'div.finance.title': 'Finance',
+    'div.finance.desc': 'Ledger & GL, AR/AP, and Re-Run GL integration',
+    'div.pos.title': 'POS Cashier',
+    'div.pos.badge': 'Locked / Inactive',
+    'div.pos.desc': 'Locked/inactive on B2B_NO_POS (no counter & thermal printer control)',
+    'div.purchasing.title': 'Purchasing',
+    'div.purchasing.desc': 'Principal PO integration, supplier procurement & Sales/CRM B2B',
+    'action.privacyMode': 'Privacy Mode',
+    'action.auditLog': 'Audit Log',
+    'pin.title': 'Division PIN',
+    'pin.lockout': 'Locked for 30s',
+    'manager.askAi': 'Ask AI',
+    nav_sop_label: 'SOP',
+    nav_sop_title: 'Open Operational SOP Guide Center (Owner, Manager & Divisions)',
+    nav_portal_6div: '6-Division Portal',
+    nav_back_portal_6div: 'Back to 6-Division Portal',
+    nav_portal_ops: 'Portal',
+    nav_back_portal_ops: 'Back to Operations Portal',
+    hub_privacy_mode: 'Privacy Mode',
+    hub_privacy_on: 'Privacy Mode (ON)',
+    hub_audit_log: 'Audit Log',
+    hub_locked_disabled: 'Locked / Inactive',
+    hub_card_manager_title: 'Manager',
+    hub_card_manager_sub: 'Control 5 B2B divisions, Sales/CRM B2B & CN/return approvals',
+    hub_card_hr_title: 'HR',
+    hub_card_hr_sub: 'HR, attendance, shifts & B2B entity payroll',
+    hub_card_warehouse_title: 'Warehouse',
+    hub_card_warehouse_sub: 'Warehouse & DO-B2B, fleet, ePOD & GRN quarantine integration',
+    hub_card_finance_title: 'Finance',
+    hub_card_finance_sub: 'Ledger & GL, AR/AP, and Re-Run GL integration',
+    hub_card_pos_locked_title: 'POS Cashier',
+    hub_card_pos_locked_sub: 'Locked/inactive on B2B_NO_POS (no counter & thermal printer control)',
+    hub_card_purchasing_title: 'Purchasing',
+    hub_card_purchasing_sub: 'Principal PO integration, supplier procurement & Sales/CRM B2B',
+    hub_audit_header: 'Audit Log',
+    hub_audit_desc: 'Preflight history, preset activation, exit guard & access control changes.',
+    pin_modal_title: 'Division PIN',
+    pin_modal_lockout: 'Locked for 30s',
+    pin_modal_demo_label: 'Standard / Demo Mode Active:',
+    pin_modal_demo_desc: 'Default PIN is 1234. Configurable per entity/division in SuperAdmin.',
+    pin_modal_custom_label: 'Custom PIN Active:',
+    pin_modal_custom_desc: 'This division uses a custom SHA-256 PIN configured in SuperAdmin.',
+    pin_modal_input_label: 'Enter Access PIN',
+    pin_modal_cancel: 'Cancel',
+    pin_modal_unlock: 'Unlock Division',
+    b2b_live_sync: 'LIVE SYNC STORE',
+    b2b_workspace_manager: 'Manager Workspace',
+    b2b_ask_ai_btn: 'Ask AI',
+    b2b_ask_ai_title: 'Ask AI — Executive Manager Control',
+    b2b_ask_ai_sub: 'Locked exclusively for Manager — connected to cross-division KPIs, CN/return approvals, AR-AP credit risk, GRN/DO-B2B anomalies & Audit Log.',
+    b2b_ask_ai_fallback_badge: 'Local Fallback: API Key / AI Service Inactive',
+    b2b_ask_ai_placeholder: 'Ask about KPIs, CN approvals, overdue AR, GRN/DO, or audit trail...',
+    b2b_ask_ai_submit: 'Analyze (Manager)',
+    b2b_ask_ai_thinking: 'Analyzing...',
   },
 };
 
@@ -243,11 +369,16 @@ const HUMANIZE_FALLBACK_MAP_ID: Record<string, string> = {
   'admin.title': 'Konsol SuperAdmin',
 };
 
+function normalizeNonEmptyI18nValue(val: unknown): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed === 'undefined' || trimmed === 'null') return undefined;
+  return trimmed;
+}
+
 /**
- * Mengambil teks terjemahan sesuai bahasa aktif (ID / EN) dengan proteksi fallback otomatis:
- * 1. Kamus bahasa aktif (EN / ID)
- * 2. Fallback wajib ke kamus Bahasa Indonesia (ID) jika kunci EN belum terdaftar atau kosong
- * 3. Normalisasi human-readable jika kunci tidak ada di kamus agar tidak pernah menampilkan kode key mentah atau string kosong
+ * Resolves a translation key cleanly using deterministic fallback order:
+ * active language -> id -> en -> key (never returns empty string or "undefined").
  */
 export function getTranslatedText(
   lang: Language | string | undefined,
@@ -255,51 +386,64 @@ export function getTranslatedText(
   params?: Record<string, any>,
   defaultIdFallback?: string
 ): string {
-  const safeKey = String(key || '').trim();
-  if (!safeKey) return defaultIdFallback || 'Teks';
-
+  const safeKey = normalizeNonEmptyI18nValue(key) || normalizeNonEmptyI18nValue(defaultIdFallback) || 'text_key';
   const normalizedLang: Language = String(lang || 'id').toLowerCase() === 'en' ? 'en' : 'id';
   const normalizedUnderscoreKey = safeKey.replace(/\./g, '_');
 
-  const candidateActive =
+  const candidateActive = normalizeNonEmptyI18nValue(
     APP_TRANSLATIONS[normalizedLang]?.[safeKey] ||
-    APP_TRANSLATIONS[normalizedLang]?.[normalizedUnderscoreKey] ||
-    COMMON_TRANSLATIONS[normalizedLang]?.[safeKey];
+      APP_TRANSLATIONS[normalizedLang]?.[normalizedUnderscoreKey] ||
+      COMMON_TRANSLATIONS[normalizedLang]?.[safeKey]
+  );
 
-  const candidateIdFallback =
+  const candidateIdFallback = normalizeNonEmptyI18nValue(
     APP_TRANSLATIONS.id?.[safeKey] ||
-    APP_TRANSLATIONS.id?.[normalizedUnderscoreKey] ||
-    COMMON_TRANSLATIONS.id?.[safeKey] ||
-    HUMANIZE_FALLBACK_MAP_ID[safeKey] ||
-    defaultIdFallback;
+      APP_TRANSLATIONS.id?.[normalizedUnderscoreKey] ||
+      COMMON_TRANSLATIONS.id?.[safeKey] ||
+      HUMANIZE_FALLBACK_MAP_ID[safeKey] ||
+      defaultIdFallback
+  );
 
+  const candidateEnFallback = normalizeNonEmptyI18nValue(
+    APP_TRANSLATIONS.en?.[safeKey] ||
+      APP_TRANSLATIONS.en?.[normalizedUnderscoreKey] ||
+      COMMON_TRANSLATIONS.en?.[safeKey]
+  );
+
+  // Strict fallback order: active -> id -> en -> key
   let resolved =
-    (typeof candidateActive === 'string' && candidateActive.trim().length > 0
-      ? candidateActive
-      : undefined) ||
-    (typeof candidateIdFallback === 'string' && candidateIdFallback.trim().length > 0
-      ? candidateIdFallback
-      : undefined);
-
-  if (!resolved) {
-    // Jika input sudah berupa kalimat biasa (mengandung spasi), gunakan langsung; jika berupa kode key mentah (pos.title / nav_pos), ubah jadi teks rapi
-    if (safeKey.includes(' ')) {
-      resolved = safeKey;
-    } else {
-      resolved = safeKey
-        .replace(/^(nav_|btn_|pos_|col_|tab_|stat_)/i, '')
-        .replace(/[._-]+/g, ' ')
-        .replace(/\b\w/g, (char) => char.toUpperCase());
-    }
-  }
+    candidateActive ||
+    candidateIdFallback ||
+    candidateEnFallback ||
+    safeKey;
 
   if (params && typeof params === 'object') {
     Object.keys(params).forEach((pKey) => {
-      resolved = (resolved as string).replace(new RegExp(`\\{${pKey}\\}`, 'g'), String(params[pKey] ?? ''));
+      resolved = resolved.replace(new RegExp(`\\{${pKey}\\}`, 'g'), String(params[pKey] ?? ''));
     });
   }
 
-  return resolved;
+  return normalizeNonEmptyI18nValue(resolved) || safeKey;
+}
+
+/**
+ * Direct inline bilingual helper with strict fallback chain:
+ * active -> id -> en -> key (guarantees non-empty string on reload).
+ */
+export function resolveI18nPair(
+  lang: Language | string | undefined,
+  idText: string | undefined,
+  enText: string | undefined,
+  key: string
+): string {
+  const normalizedLang: Language = String(lang || 'id').toLowerCase() === 'en' ? 'en' : 'id';
+  const cleanId = normalizeNonEmptyI18nValue(idText);
+  const cleanEn = normalizeNonEmptyI18nValue(enText);
+  const cleanKey = normalizeNonEmptyI18nValue(key) || 'i18n_key';
+  if (normalizedLang === 'en') {
+    return cleanEn || cleanId || cleanKey;
+  }
+  return cleanId || cleanEn || cleanKey;
 }
 
 export function getDivisionTranslation(
@@ -310,25 +454,29 @@ export function getDivisionTranslation(
   const normalizedLang: Language = String(lang || 'id').toLowerCase() === 'en' ? 'en' : 'id';
   const activeEntry = DIVISIONS_TRANSLATIONS[normalizedLang]?.[divisionId];
   const idFallbackEntry = DIVISIONS_TRANSLATIONS.id?.[divisionId];
+  const enFallbackEntry = DIVISIONS_TRANSLATIONS.en?.[divisionId];
 
   return {
     id: divisionId,
-    code: activeEntry?.code || idFallbackEntry?.code || fallback?.code || '00',
+    code: activeEntry?.code || idFallbackEntry?.code || enFallbackEntry?.code || fallback?.code || '00',
     name:
-      (activeEntry?.name && activeEntry.name.trim()) ||
-      (idFallbackEntry?.name && idFallbackEntry.name.trim()) ||
-      fallback?.name ||
+      normalizeNonEmptyI18nValue(activeEntry?.name) ||
+      normalizeNonEmptyI18nValue(idFallbackEntry?.name) ||
+      normalizeNonEmptyI18nValue(enFallbackEntry?.name) ||
+      normalizeNonEmptyI18nValue(fallback?.name) ||
       divisionId.toUpperCase(),
     sub:
-      (activeEntry?.sub && activeEntry.sub.trim()) ||
-      (idFallbackEntry?.sub && idFallbackEntry.sub.trim()) ||
-      fallback?.sub ||
+      normalizeNonEmptyI18nValue(activeEntry?.sub) ||
+      normalizeNonEmptyI18nValue(idFallbackEntry?.sub) ||
+      normalizeNonEmptyI18nValue(enFallbackEntry?.sub) ||
+      normalizeNonEmptyI18nValue(fallback?.sub) ||
       'Modul Operasional ERP',
     desc:
-      (activeEntry?.desc && activeEntry.desc.trim()) ||
-      (idFallbackEntry?.desc && idFallbackEntry.desc.trim()) ||
-      fallback?.desc ||
-      'Modul operasional terintegrasi RetailOS ERP.',
+      normalizeNonEmptyI18nValue(activeEntry?.desc) ||
+      normalizeNonEmptyI18nValue(idFallbackEntry?.desc) ||
+      normalizeNonEmptyI18nValue(enFallbackEntry?.desc) ||
+      normalizeNonEmptyI18nValue(fallback?.desc) ||
+      'Modul operasional terintegrasi JacS ERP.',
   };
 }
 

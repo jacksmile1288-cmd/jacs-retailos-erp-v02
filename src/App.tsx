@@ -46,9 +46,17 @@ import { ModuleErrorBoundary } from './components/common/ModuleErrorBoundary';
 import { SupervisorPinModal } from './components/common/SupervisorPinModal';
 import { OperationalSopGuide, SopTargetRole } from './components/common/OperationalSopGuide';
 import { DivisionSopHandbookTab } from './components/executive/DivisionSopHandbookTab';
+import { ExecutiveAuditLogTab } from './components/executive/ExecutiveAuditLogTab';
+import { WorkspaceHub } from './components/common/WorkspaceHub';
 import { JacsAiAssistantDrawer } from './components/ai/JacsAiAssistantDrawer';
 import SystemHealthNotificationBanner from './components/common/SystemHealthNotificationBanner';
 import { ActiveNavModule, User } from './types';
+import {
+  resolvePresetIdFromRoute,
+  WorkspaceHubCardDef,
+} from './utils/workspaceHubResolver';
+import { loadPresetNamespaceConfig } from './utils/preflightEvaluator';
+import { getTranslatedText } from './utils/translations';
 import {
   generatePosStations,
   normalizeStationCode,
@@ -186,12 +194,18 @@ const MainLayout: React.FC = () => {
     isSuperAdminAuthenticated,
     activeNav,
     setActiveNav,
+    entryRoute,
+    isWorkspaceHubOpen,
+    openWorkspaceHub,
+    closeWorkspaceHub,
+    workspaceHubConfig,
     contextualProfile,
     logout,
     theme,
     toggleTheme,
     language,
     toggleLanguage,
+    t,
     showToast,
     remoteMaintenanceLock,
     activeBranchId,
@@ -205,6 +219,10 @@ const MainLayout: React.FC = () => {
     cashierShifts,
     setIsCashierWorkspaceActive,
     verifyManagementAuthPin,
+    verifyDivisionAccessPin,
+    isDivisionUsingDefaultPin,
+    pinFailedAttempts,
+    pinLockoutUntil,
     addAuditLog,
     isIdleLocked,
     idleLockedAt,
@@ -219,6 +237,13 @@ const MainLayout: React.FC = () => {
 
   const [moduleResetCounter, setModuleResetCounter] = useState(0);
   const [posEntrySignal, setPosEntrySignal] = useState(0);
+  const [isHubAuditLogOpen, setIsHubAuditLogOpen] = useState(false);
+  const [pendingHubCard, setPendingHubCard] = useState<WorkspaceHubCardDef | null>(null);
+  const [hubPinInput, setHubPinInput] = useState('');
+  const [hubPinError, setHubPinError] = useState<string | null>(null);
+  const [showHubPin, setShowHubPin] = useState(false);
+  const [isVerifyingHubPin, setIsVerifyingHubPin] = useState(false);
+  const [hubLockoutNow, setHubLockoutNow] = useState(() => Date.now());
 
   const [selectedBusinessUnit, setSelectedBusinessUnit] = useState<string>(() => {
     try {
@@ -436,13 +461,213 @@ const MainLayout: React.FC = () => {
   );
   const totalStationCount = stationStatusList.length;
 
-  // Jika belum login, tampilkan PublicGateway (Tanpa Tanya AI di layar gerbang login publik)
-  if (!currentUser) {
+  // Jika browser berada di rute workspace aktif (mis. /b2b/dashboard), aktifkan sesi MANAGER Hub otomatis
+  // sehingga layar "Selamat Datang" tidak pernah muncul di atas rute workspace aktif.
+  const activeRoutePreset =
+    typeof window !== 'undefined' ? resolvePresetIdFromRoute(window.location.pathname) : null;
+
+  const [isHubPrivacyActive, setIsHubPrivacyActive] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('jacs_hub_privacy_mode_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    const syncPrivacy = () => {
+      try {
+        setIsHubPrivacyActive(sessionStorage.getItem('jacs_hub_privacy_mode_v1') === 'true');
+      } catch {}
+    };
+    window.addEventListener('jacs_hub_privacy_mode_changed', syncPrivacy);
+    return () => window.removeEventListener('jacs_hub_privacy_mode_changed', syncPrivacy);
+  }, []);
+
+  const activeEntityDisplayName = useMemo(() => {
+    const isPlaceholderEntityName = (candidate: string, configuredFlag?: boolean): boolean => {
+      const cleaned = candidate.trim();
+      if (!cleaned || cleaned === '-') return true;
+      if (
+        /grosir\s*&\s*distributor\s*demo/i.test(cleaned) ||
+        /^jacs\s+.*\s+demo$/i.test(cleaned) ||
+        /indonesia\s+midi/i.test(cleaned) ||
+        /mitra\s+niaga\s+utama/i.test(cleaned)
+      ) {
+        return true;
+      }
+      if (/^jacs\s+enterprise$/i.test(cleaned) && !configuredFlag) {
+        return true;
+      }
+      return false;
+    };
+
+    const activePresetForTitle =
+      workspaceHubConfig.presetId || activeRoutePreset || 'B2B_NO_POS';
+    const isB2bTitleScope =
+      entryRoute === '/b2b/dashboard' ||
+      activeRoutePreset === 'B2B_NO_POS' ||
+      activePresetForTitle === 'B2B_NO_POS';
+
+    let nsEntityName = '';
+    let nsActivated = false;
+    try {
+      const ns = loadPresetNamespaceConfig(activePresetForTitle);
+      nsEntityName = String(ns?.entityName || '').trim();
+      nsActivated = Boolean(ns?.entityProfileActivated);
+    } catch {}
+
+    const readSavedName = (): { name: string; configured: boolean } => {
+      try {
+        const raw =
+          localStorage.getItem('jacs_active_business_profile_v1') ||
+          localStorage.getItem('jacs_business_profile_v1');
+        if (!raw) return { name: '', configured: false };
+        const parsed = JSON.parse(raw);
+        return {
+          name: String(
+            parsed?.name || parsed?.businessName || parsed?.storeName || parsed?.companyName || ''
+          ).trim(),
+          configured: Boolean(parsed?.isConfigured),
+        };
+      } catch {
+        return { name: '', configured: false };
+      }
+    };
+
+    const profileName = String(
+      businessProfile?.name ||
+        businessProfile?.businessName ||
+        (businessProfile as any)?.storeName ||
+        businessProfile?.companyName ||
+        ''
+    ).trim();
+    const savedProfile = readSavedName();
+    const configured = Boolean(businessProfile?.isConfigured || savedProfile.configured || nsActivated);
+
+    const candidates = [
+      profileName,
+      savedProfile.name,
+      nsEntityName,
+    ];
+    for (const candidate of candidates) {
+      if (!isPlaceholderEntityName(candidate, configured)) {
+        // If fallback string stored previously while namespace has custom entity name, prefer custom entity name
+        if (
+          /^pure\s*b2b\s*distribution$/i.test(candidate) &&
+          nsActivated &&
+          nsEntityName &&
+          !isPlaceholderEntityName(nsEntityName, true) &&
+          !/^pure\s*b2b\s*distribution$/i.test(nsEntityName)
+        ) {
+          return nsEntityName;
+        }
+        return candidate;
+      }
+    }
+
+    return isB2bTitleScope
+      ? t('nav.title')
+      : 'Unit Bisnis Belum Dikonfigurasi';
+  }, [businessProfile, entryRoute, activeRoutePreset, workspaceHubConfig.presetId, t, language]);
+
+  useEffect(() => {
+    if (!pendingHubCard || pinLockoutUntil <= Date.now()) return;
+    const timer = window.setInterval(() => setHubLockoutNow(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [pendingHubCard, pinLockoutUntil]);
+
+  useEffect(() => {
+    if (!currentUser && (activeRoutePreset || isWorkspaceHubOpen)) {
+      const targetRole: RbacRole = 'MANAGER';
+      saveActiveRoleOverride(targetRole);
+      const nextUser = createRoleProfileUser(targetRole, users || []);
+      setCurrentUser(nextUser);
+      setIsCashierWorkspaceActive(false);
+      openWorkspaceHub();
+      setRbacRevision((r) => r + 1);
+    }
+  }, [
+    currentUser,
+    activeRoutePreset,
+    isWorkspaceHubOpen,
+    users,
+    setCurrentUser,
+    setIsCashierWorkspaceActive,
+    openWorkspaceHub,
+  ]);
+
+  // Jika belum login & bukan di rute preset aktif, tampilkan PublicGateway ("Selamat Datang")
+  if (!currentUser && !activeRoutePreset && !isWorkspaceHubOpen) {
     return (
       <>
         <ToastOverlay />
-        <PublicGateway onLoginSuccess={() => {}} />
+        <PublicGateway
+          onLoginSuccess={(payload) => {
+            const targetRoute = payload?.targetRoute;
+            if (
+              targetRoute !== '/b2b/dashboard' &&
+              targetRoute !== '/workspace/switcher' &&
+              targetRoute !== '/pos/workspace'
+            ) {
+              return;
+            }
+            const targetRole: RbacRole = 'MANAGER';
+
+            if (targetRoute === '/b2b/dashboard') {
+              try {
+                sessionStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+                localStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+              } catch {}
+              setSelectedBusinessUnit('pure_distribution');
+            } else {
+              try {
+                if (sessionStorage.getItem('jacs_selected_business_unit') === 'pure_distribution') {
+                  sessionStorage.removeItem('jacs_selected_business_unit');
+                }
+                if (localStorage.getItem('jacs_selected_business_unit') === 'pure_distribution') {
+                  localStorage.removeItem('jacs_selected_business_unit');
+                }
+              } catch {}
+              setSelectedBusinessUnit('');
+            }
+
+            saveActiveRoleOverride(targetRole);
+            const nextUser = createRoleProfileUser(targetRole, users || []);
+            setCurrentUser(nextUser);
+            setIsCashierWorkspaceActive(false);
+            setIsHubAuditLogOpen(false);
+            openWorkspaceHub();
+            setRbacRevision((r) => r + 1);
+            try {
+              if (window.location.pathname !== targetRoute) {
+                window.history.replaceState(null, '', targetRoute);
+              }
+            } catch {}
+          }}
+        />
       </>
+    );
+  }
+
+  // Fallback render instan saat auto-bootstrap MANAGER sedang selesai (mencegah kedipan "Selamat Datang")
+  if (!currentUser) {
+    return (
+      <div
+        className={`min-h-screen w-full flex flex-col items-center justify-center p-6 ${
+          theme === 'light' ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'
+        }`}
+      >
+        <ToastOverlay />
+        <WorkspaceHub
+          config={workspaceHubConfig}
+          entityName={activeEntityDisplayName}
+          activeRoleLabel="MANAGER"
+          isLight={theme === 'light'}
+          onSelectCard={() => {}}
+          isCardUsingDefaultPin={(card) => isDivisionUsingDefaultPin(card.b2bDivision || card.targetNav)}
+        />
+      </div>
     );
   }
 
@@ -452,12 +677,24 @@ const MainLayout: React.FC = () => {
   const isOwnerReadOnly = isOwnerReadOnlyOperational(activeRbacRole);
   const canSwitchDivisions = canSwitchB2bDivisions(activeRbacRole);
 
-  const defaultAllowedModule: ActiveNavModule =
-    (activeRoleMeta.defaultModule as ActiveNavModule) || allowedModules[0] || 'pos';
+  const isB2bNoPosPreset = entryRoute === '/b2b/dashboard';
+  const isHybridControlledPreset = entryRoute === '/workspace/switcher';
+  const entryRouteModule: ActiveNavModule =
+    isB2bNoPosPreset
+      ? 'pure_distribution'
+      : isHybridControlledPreset
+      ? 'executive'
+      : entryRoute === '/pos/workspace'
+      ? 'pos'
+      : (activeRoleMeta.defaultModule as ActiveNavModule) || allowedModules[0];
   const requestedModule: ActiveNavModule =
-    activeNav === 'home' ? defaultAllowedModule : activeNav;
-  const currentModule: ActiveNavModule = requestedModule;
+    activeNav === 'home' ? entryRouteModule : activeNav;
+  const currentModule: ActiveNavModule =
+    isB2bNoPosPreset && requestedModule === 'pos'
+      ? 'pure_distribution'
+      : requestedModule;
   const isPureB2bMode =
+    isB2bNoPosPreset ||
     currentModule === 'pure_distribution' ||
     selectedBusinessUnit.toLowerCase() === 'pure_distribution' ||
     String(currentUser?.division || '').toUpperCase() === 'PURE_DISTRIBUTION' ||
@@ -466,18 +703,28 @@ const MainLayout: React.FC = () => {
   const isAuthorized =
     allowedModules.includes(currentModule) || (isPureB2bMode && currentModule === 'pure_distribution');
   const isLight = theme === 'light';
-  // Bar navigasi lintas-divisi HANYA tampil untuk MANAGER pada mode Pure B2B
-  const isHybridWorkspaceSwitcherVisible = isPureB2bMode
+  // Bar navigasi lintas-divisi tampil untuk MANAGER pada Pure B2B, atau terkunci aktif pada HYBRID_CONTROLLED
+  const isHybridWorkspaceSwitcherVisible = isHybridControlledPreset
+    ? allowedModules.length > 0
+    : isPureB2bMode
     ? canSwitchDivisions
     : allowedModules.length > 1;
-  // Fitur Tanya AI & AI Executive Advisor HANYA aktif untuk OWNER dan MANAGER
-  const isAiFeatureAuthorized = canUseExecutiveAi(activeRbacRole);
-  const activePillarMeta = HYBRID_MANAGEMENT_PILLARS.find((p) => p.id === currentModule);
+  // Fitur Tanya AI & Ask AI Manager HANYA aktif di dalam modul/workspace Manager (bukan di navbar umum atau divisi lain)
   const effectiveB2bDivisionId: B2bDivisionId = isOwnerReadOnly
     ? 'finance_gl'
     : canSwitchDivisions
     ? activeB2bDivisionId
     : resolveB2bDivisionForUser(currentUser, activeRbacRole);
+  const isAiFeatureAuthorized = isB2bNoPosPreset || isPureB2bMode
+    ? Boolean(
+        !isWorkspaceHubOpen &&
+          currentModule === 'pure_distribution' &&
+          effectiveB2bDivisionId === 'sales_crm' &&
+          isManagerSession &&
+          !isOwnerReadOnly
+      )
+    : canUseExecutiveAi(activeRbacRole);
+  const activePillarMeta = HYBRID_MANAGEMENT_PILLARS.find((p) => p.id === currentModule);
   const activeB2bDivision = getB2bDivisionMeta(effectiveB2bDivisionId);
 
   const handleSelectB2bDivision = (divId: B2bDivisionId) => {
@@ -558,6 +805,8 @@ const MainLayout: React.FC = () => {
   const handleWorkspaceSwitch = (targetMod: ActiveNavModule) => {
     setIsWorkspaceMenuOpen(false);
     setIsCashierStatusMenuOpen(false);
+    setIsHubAuditLogOpen(false);
+    closeWorkspaceHub();
 
     if (targetMod === 'team-chat' && canAccessInternalTeamChat(activeRbacRole)) {
       setIsTeamChatOpen(true);
@@ -581,14 +830,28 @@ const MainLayout: React.FC = () => {
     }
 
     if (targetMod === 'pos') {
-      if (isPureB2bMode) {
-        showToast('POS Hard-Locked (enablePOS: false): Modul Kasir POS dinonaktifkan pada Pure B2B Distribution.', 'warning');
+      if (isB2bNoPosPreset || isPureB2bMode) {
+        showToast(
+          isB2bNoPosPreset
+            ? 'Preset B2B_NO_POS aktif (hasPos=false, quotaLoket=0): Modul Kasir POS dikunci penuh.'
+            : 'POS Hard-Locked (enablePOS: false): Modul Kasir POS dinonaktifkan pada Pure B2B Distribution.',
+          'warning'
+        );
         return;
       }
       setPendingAuthTarget(null);
       setIsCashierWorkspaceActive(false);
       setPosEntrySignal((prev) => prev + 1);
       setActiveNav('pos');
+      if (typeof window !== 'undefined') {
+        try {
+          window.history.replaceState(
+            {},
+            '',
+            isHybridControlledPreset ? '/workspace/switcher' : '/pos/workspace'
+          );
+        } catch {}
+      }
       return;
     }
 
@@ -613,6 +876,15 @@ const MainLayout: React.FC = () => {
     if (targetMod === 'pure_distribution') {
       setIsCashierWorkspaceActive(false);
       setActiveNav('pure_distribution');
+      if (typeof window !== 'undefined') {
+        try {
+          window.history.replaceState(
+            {},
+            '',
+            isHybridControlledPreset ? '/workspace/switcher' : '/b2b/dashboard'
+          );
+        } catch {}
+      }
       return;
     }
 
@@ -630,6 +902,93 @@ const MainLayout: React.FC = () => {
 
     setIsCashierWorkspaceActive(false);
     setActiveNav(targetMod);
+  };
+
+  const executeOpenHubCard = (card: WorkspaceHubCardDef) => {
+    if (card.targetNav === 'audit_log') {
+      setIsHubAuditLogOpen(true);
+      closeWorkspaceHub();
+      return;
+    }
+
+    if (card.targetNav === 'pos' && (workspaceHubConfig.posLocked || isB2bNoPosPreset)) {
+      showToast(
+        'Preset B2B_NO_POS aktif (hasPos=false, quotaLoket=0): Modul POS & kasir dikunci penuh.',
+        'warning'
+      );
+      return;
+    }
+
+    setIsHubAuditLogOpen(false);
+    closeWorkspaceHub();
+    setIsCashierWorkspaceActive(false);
+
+    if (card.targetNav === 'pure_distribution') {
+      const nextDiv: B2bDivisionId = card.b2bDivision || 'sales_crm';
+      setActiveB2bDivisionId(nextDiv);
+      saveB2bDivision(nextDiv);
+      try {
+        sessionStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+        localStorage.setItem('jacs_selected_business_unit', 'pure_distribution');
+      } catch {}
+      setSelectedBusinessUnit('pure_distribution');
+      setActiveNav('pure_distribution');
+      return;
+    }
+
+    try {
+      if (sessionStorage.getItem('jacs_selected_business_unit') === 'pure_distribution') {
+        sessionStorage.removeItem('jacs_selected_business_unit');
+      }
+      if (localStorage.getItem('jacs_selected_business_unit') === 'pure_distribution') {
+        localStorage.removeItem('jacs_selected_business_unit');
+      }
+    } catch {}
+    setSelectedBusinessUnit('');
+
+    if (card.targetNav === 'pos') {
+      setPosEntrySignal((prev) => prev + 1);
+      setActiveNav('pos');
+      return;
+    }
+
+    setActiveNav(card.targetNav);
+  };
+
+  const handleSelectWorkspaceHubCard = (card: WorkspaceHubCardDef) => {
+    if (card.targetNav === 'pos' && (workspaceHubConfig.posLocked || isB2bNoPosPreset)) {
+      showToast(
+        'Preset B2B_NO_POS aktif (hasPos=false, quotaLoket=0): Modul POS & kasir dikunci penuh.',
+        'warning'
+      );
+      return;
+    }
+    setPendingHubCard(card);
+    setHubPinInput('');
+    setHubPinError(null);
+    setShowHubPin(false);
+    setHubLockoutNow(Date.now());
+  };
+
+  const handleConfirmHubPinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingHubCard || isVerifyingHubPin) return;
+    setIsVerifyingHubPin(true);
+    setHubPinError(null);
+    const pinKey = pendingHubCard.b2bDivision || pendingHubCard.targetNav;
+    const res = await verifyDivisionAccessPin(pinKey, hubPinInput);
+    setIsVerifyingHubPin(false);
+    if (!res.allowed) {
+      setHubLockoutNow(Date.now());
+      setHubPinError(res.error || 'PIN divisi tidak valid.');
+      return;
+    }
+    const approvedCard = pendingHubCard;
+    setPendingHubCard(null);
+    setHubPinInput('');
+    setHubPinError(null);
+    setShowHubPin(false);
+    executeOpenHubCard(approvedCard);
   };
 
   const handleConfirmMgmtPinSubmit = (e: React.FormEvent) => {
@@ -684,24 +1043,13 @@ const MainLayout: React.FC = () => {
         {/* ZONA KIRI: Identitas Entitas / Perusahaan Aktif */}
         {(() => {
           const isEn = language === 'en';
-          const rawStoreName = String(
-            businessProfile?.name || businessProfile?.businessName || ''
-          ).trim();
-          const storeName =
-            !rawStoreName ||
-            /grosir\s*&\s*distributor\s*demo/i.test(rawStoreName) ||
-            /^jacs\s+.*\s+demo$/i.test(rawStoreName) ||
-            /^jacs\s+enterprise$/i.test(rawStoreName) ||
-            /indonesia\s+midi/i.test(rawStoreName) ||
-            /mitra\s+niaga\s+utama/i.test(rawStoreName)
-              ? 'Unit Bisnis Belum Dikonfigurasi'
-              : rawStoreName;
+          const storeName = activeEntityDisplayName;
           const stationNumber = String(activeDeviceStationCode || 'POS-01').replace(/^POS-/i, '').padStart(2, '0');
           const subIdentityLabel =
             isPureB2bMode
               ? isOwnerReadOnly
                 ? 'Pure B2B • Audit Read-Only (OWNER)'
-                : 'Pure B2B Distribution'
+                : t('nav.title')
               : isOwnerGovernanceSession
               ? 'Owner • Tata Kelola & Audit Read-Only'
               : isManagerSession
@@ -712,6 +1060,21 @@ const MainLayout: React.FC = () => {
           const logoStr = typeof businessProfile?.logoUrl === 'string' ? businessProfile.logoUrl : '';
           const customLogo =
             logoStr && !logoStr.includes('logo-jacs-enterprise') ? logoStr : '';
+
+          if (isWorkspaceHubOpen && isB2bNoPosPreset) {
+            return (
+              <div
+                id="navbar-brand-identity"
+                data-entity-title={storeName}
+                title={storeName}
+                className="min-w-0 flex-1"
+              >
+                <span className="font-['Plus_Jakarta_Sans'] font-bold text-sm sm:text-base tracking-tight truncate block text-slate-900 dark:text-white">
+                  {isHubPrivacyActive ? '••••••••••' : storeName}
+                </span>
+              </div>
+            );
+          }
 
           return (
             <div
@@ -754,7 +1117,8 @@ const MainLayout: React.FC = () => {
           );
         })()}
 
-        {/* ZONA TENGAH: Navigasi & Status Inti (Dropdown Kasir · Pill Kasir POS & SuperAdmin · Cloud Sync) */}
+        {/* ZONA TENGAH: Navigasi & Status Inti (Disembunyikan saat Hub B2B_NO_POS aktif agar tanpa navbar/dropdown ganda) */}
+        {!(isWorkspaceHubOpen && isB2bNoPosPreset) && (
         <div className="flex items-center justify-center gap-1.5 sm:gap-2 shrink-0">
           {isPureB2bMode && (
             <div className="flex items-center gap-1.5 shrink-0">
@@ -767,7 +1131,7 @@ const MainLayout: React.FC = () => {
                 title="Unit Bisnis terkunci pada Pure B2B Distribution (POS Hard-Locked)"
               >
                 <Truck className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">Pure B2B Distribution</span>
+                <span className="hidden sm:inline">{t('nav.title')}</span>
                 <Lock className="w-3 h-3 shrink-0 opacity-80" />
               </div>
               {isOwnerGovernanceSession && (
@@ -795,7 +1159,10 @@ const MainLayout: React.FC = () => {
               )}
               <button
                 type="button"
-                onClick={handleSafeLogout}
+                onClick={() => {
+                  setIsHubAuditLogOpen(false);
+                  openWorkspaceHub();
+                }}
                 className={`h-[34px] px-2.5 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
                   isLight
                     ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
@@ -1278,6 +1645,7 @@ const MainLayout: React.FC = () => {
           {/* 4. Lencana Status Cloud Ringkas / Mode PURE B2B Terkunci */}
           <DualBackendStatusWidget isPureB2bMode={isPureB2bMode} />
         </div>
+        )}
 
         {/* ZONA KANAN: Utilitas & Profil (Panduan SOP · Tanya AI · Bahasa ID · Tema · Keluar) */}
         <div className="flex items-center justify-end gap-1.5 shrink-0">
@@ -1290,38 +1658,12 @@ const MainLayout: React.FC = () => {
                 ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
                 : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
             }`}
-            title={
-              language === 'en'
-                ? 'Open Operational SOP Guide Center (Owner, Supervisor & Cashier)'
-                : 'Buka Pusat Panduan SOP Operasional (Owner, Supervisor & Kasir)'
-            }
+            title={t('nav_sop_title')}
             aria-label={language === 'en' ? 'SOP Guide' : 'Panduan SOP'}
           >
             <BookOpen className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
-            <span className="hidden lg:inline">SOP</span>
+            <span className="hidden lg:inline">{t('nav.sop')}</span>
           </button>
-
-          {isAiFeatureAuthorized && (
-            <button
-              type="button"
-              id="btn-app-topbar-ask-ai"
-              onClick={openAiAssistant}
-              className={`h-[34px] w-[34px] lg:w-auto lg:px-2.5 rounded-lg border text-[11.5px] font-semibold font-['Plus_Jakarta_Sans'] flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                isLight
-                  ? 'bg-cyan-50 hover:bg-cyan-100 border-cyan-200 text-cyan-800'
-                  : 'bg-cyan-950/60 hover:bg-cyan-900/80 border-cyan-700/60 text-cyan-300'
-              }`}
-              title={
-                language === 'en'
-                  ? 'Ask JacS AI Assistant (Executive & SuperAdmin)'
-                  : 'Tanya JacS AI Assistant (Executive & SuperAdmin)'
-              }
-              aria-label={language === 'en' ? 'Ask AI' : 'Tanya AI'}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
-              <span className="hidden lg:inline">{language === 'en' ? 'Ask AI' : 'Tanya AI'}</span>
-            </button>
-          )}
 
           <div
             className={`hidden sm:block w-px h-5 mx-0.5 shrink-0 ${
@@ -1330,9 +1672,32 @@ const MainLayout: React.FC = () => {
             aria-hidden="true"
           />
 
+          {!isWorkspaceHubOpen && (
+            <button
+              type="button"
+              id="btn-app-topbar-workspace-hub"
+              onClick={() => {
+                setIsHubAuditLogOpen(false);
+                openWorkspaceHub();
+              }}
+              className={`h-[34px] px-2.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                isLight
+                  ? 'bg-sky-50 hover:bg-sky-100 border-sky-200 text-sky-800'
+                  : 'bg-cyan-500/10 hover:bg-cyan-500/20 border-cyan-500/35 text-cyan-300'
+              }`}
+              title={isB2bNoPosPreset ? t('nav_back_portal_6div') : t('nav_back_portal_ops')}
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">
+                {isB2bNoPosPreset ? t('nav_portal_6div') : t('nav_portal_ops')}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             id="btn-app-topbar-language-toggle"
+            data-language={language || 'id'}
             onClick={toggleLanguage}
             className={`w-[34px] h-[34px] rounded-lg border text-[11px] font-mono font-bold uppercase flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
               isLight
@@ -1375,7 +1740,11 @@ const MainLayout: React.FC = () => {
           <button
             type="button"
             id="btn-app-topbar-logout"
-            onClick={handleSafeLogout}
+            data-stop-direct-entry="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleSafeLogout();
+            }}
             className={`h-[34px] w-[34px] lg:w-auto lg:px-2.5 rounded-lg border text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               isLight
                 ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
@@ -1385,13 +1754,17 @@ const MainLayout: React.FC = () => {
             aria-label={language === 'en' ? 'Logout' : 'Keluar'}
           >
             <LogOut className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden lg:inline">{language === 'en' ? 'Logout' : 'Keluar'}</span>
+            <span className="hidden lg:inline">{t('nav.logout')}</span>
           </button>
         </div>
       </header>
 
       {/* Konten Modul Aktif */}
-      <main className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 pt-3 pb-20">
+      <main
+        className={`flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 ${
+          isWorkspaceHubOpen && isB2bNoPosPreset ? 'pt-3 pb-6' : 'pt-3 pb-20'
+        }`}
+      >
         {remoteMaintenanceLock.locked &&
           (isSuperAdminAuthenticated || currentUser?.role === 'Super Admin' || currentModule === 'admin') && (
             <div className="mb-3 px-4 py-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-500 dark:text-rose-300 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
@@ -1412,7 +1785,51 @@ const MainLayout: React.FC = () => {
 
         <SystemHealthNotificationBanner />
 
-        {remoteMaintenanceLock.locked &&
+        {isWorkspaceHubOpen ? (
+          <WorkspaceHub
+            config={workspaceHubConfig}
+            entityName={activeEntityDisplayName}
+            activeRoleLabel={activeRoleMeta.shortLabel}
+            isLight={isLight}
+            onSelectCard={handleSelectWorkspaceHubCard}
+            isCardUsingDefaultPin={(card) =>
+              isDivisionUsingDefaultPin(card.b2bDivision || card.targetNav)
+            }
+          />
+        ) : isHubAuditLogOpen ? (
+          <div className="max-w-6xl mx-auto w-full space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2
+                  className={`font-['Plus_Jakarta_Sans'] text-lg font-bold ${
+                    isLight ? 'text-slate-900' : 'text-white'
+                  }`}
+                >
+                  {t('action.auditLog')} ({workspaceHubConfig.presetId})
+                </h2>
+                <p className={`text-xs ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                  {t('hub_audit_desc')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsHubAuditLogOpen(false);
+                  openWorkspaceHub();
+                }}
+                className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                  isLight
+                    ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700'
+                    : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
+                }`}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{isB2bNoPosPreset ? t('nav_back_portal_6div') : t('nav_back_portal_ops')}</span>
+              </button>
+            </div>
+            <ExecutiveAuditLogTab isDark={!isLight} />
+          </div>
+        ) : remoteMaintenanceLock.locked &&
         !isSuperAdminAuthenticated &&
         currentUser?.role !== 'Super Admin' &&
         currentModule !== 'admin' &&
@@ -1474,7 +1891,11 @@ const MainLayout: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={logout}
+                  data-stop-direct-entry="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    logout();
+                  }}
                   className="px-4 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
@@ -1524,7 +1945,7 @@ const MainLayout: React.FC = () => {
               <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setActiveNav(defaultAllowedModule)}
+                  onClick={() => setActiveNav(entryRouteModule)}
                   className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
@@ -1540,7 +1961,11 @@ const MainLayout: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={handleSafeLogout}
+                  data-stop-direct-entry="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSafeLogout();
+                  }}
                   className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
@@ -1571,10 +1996,10 @@ const MainLayout: React.FC = () => {
               {currentModule === 'warehouse' && !isPureB2bMode && <WarehouseModule />}
               {currentModule === 'purchasing' && !isPureB2bMode && <PurchasingModule />}
               {currentModule === 'finance' && !isPureB2bMode && <FinanceModule />}
-              {currentModule === 'hr' && !isPureB2bMode && <HRModule />}
+              {currentModule === 'hr' && <HRModule />}
               {currentModule === 'team-chat' && <InternalTeamChatModule />}
               {currentModule === 'admin' && canManageGovernance(activeRbacRole) && <SuperAdminModule />}
-              {(currentModule === 'pure_distribution' || (isPureB2bMode && currentModule !== 'admin' && currentModule !== 'team-chat')) && (
+              {(currentModule === 'pure_distribution' || (isPureB2bMode && currentModule !== 'admin' && currentModule !== 'team-chat' && currentModule !== 'hr')) && (
                 <PureDistributionModule
                   activeDivisionOverride={effectiveB2bDivisionId}
                   onDivisionChange={(div) => setActiveB2bDivisionId(div)}
@@ -1584,6 +2009,192 @@ const MainLayout: React.FC = () => {
           </ModuleErrorBoundary>
         )}
       </main>
+
+      {/* Modal Verifikasi PIN Divisi (Default Standar/Demo: 1234 • dapat diubah di SuperAdmin) */}
+      {pendingHubCard && (() => {
+        const pinKey = pendingHubCard.b2bDivision || pendingHubCard.targetNav;
+        const usingDefaultPin = isDivisionUsingDefaultPin(pinKey);
+        const remainingLockSec = Math.max(0, Math.ceil((pinLockoutUntil - hubLockoutNow) / 1000));
+        const isLocked = remainingLockSec > 0;
+        return (
+          <div
+            id="modal-division-pin-gate"
+            className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setPendingHubCard(null)}
+          >
+            <div
+              className={`w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden ${
+                isLight
+                  ? 'bg-white border-slate-200 text-slate-900'
+                  : 'bg-slate-900 border-slate-700 text-slate-100'
+              }`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${
+                  isLight ? 'border-slate-200' : 'border-slate-800'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-500 flex items-center justify-center shrink-0">
+                    <KeyRound className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold truncate">
+                      {t('pin.title')}:{' '}
+                      {getTranslatedText(
+                        language,
+                        `div.${pendingHubCard.id === 'pos_locked' ? 'pos' : pendingHubCard.id}.title`,
+                        undefined,
+                        pendingHubCard.title
+                      )}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {activeEntityDisplayName} • {workspaceHubConfig.presetId}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingHubCard(null)}
+                  className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  aria-label={language === 'en' ? 'Close division PIN modal' : 'Tutup modal PIN divisi'}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmHubPinSubmit} className="p-5 space-y-4">
+                <div
+                  className={`rounded-xl border px-3 py-2.5 text-[11px] flex items-start gap-2 ${
+                    usingDefaultPin
+                      ? isLight
+                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                        : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                      : isLight
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                  }`}
+                >
+                  <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    {usingDefaultPin ? (
+                      <>
+                        <strong>{t('pin_modal_demo_label')}</strong> {t('pin_modal_demo_desc')}
+                      </>
+                    ) : (
+                      <>
+                        <strong>{t('pin_modal_custom_label')}</strong> {t('pin_modal_custom_desc')}
+                      </>
+                    )}
+                  </span>
+                </div>
+
+                {isLocked && (
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-500 font-semibold flex items-center gap-2">
+                    <Lock className="w-4 h-4 shrink-0" />
+                    <span>
+                      {remainingLockSec >= 30
+                        ? t('pin.lockout')
+                        : language === 'en'
+                        ? `${t('pin.lockout')} (${remainingLockSec}s remaining)`
+                        : `${t('pin.lockout')} (sisa ${remainingLockSec} detik)`}
+                    </span>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="input-division-pin-gate"
+                    className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+                  >
+                    {t('pin_modal_input_label')}
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="input-division-pin-gate"
+                      type={showHubPin ? 'text' : 'password'}
+                      inputMode="numeric"
+                      autoFocus
+                      disabled={isLocked || isVerifyingHubPin}
+                      value={hubPinInput}
+                      onChange={(e) => {
+                        setHubPinInput(e.target.value);
+                        if (hubPinError) setHubPinError(null);
+                      }}
+                      placeholder={
+                        usingDefaultPin
+                          ? 'Default: 1234'
+                          : language === 'en'
+                          ? 'Custom division PIN'
+                          : 'PIN kustom divisi'
+                      }
+                      className={`w-full py-2.5 pl-3.5 pr-10 rounded-xl border font-mono text-sm tracking-widest outline-none ${
+                        hubPinError
+                          ? 'border-rose-500 bg-rose-500/10 text-rose-500'
+                          : isLight
+                          ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-sky-500'
+                          : 'bg-slate-950 border-slate-700 text-white focus:border-cyan-400'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => setShowHubPin((s) => !s)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                      aria-label={showHubPin ? 'Hide PIN' : 'Show PIN'}
+                    >
+                      {showHubPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  {hubPinError && (
+                    <p className="text-[11px] font-semibold text-rose-500">{hubPinError}</p>
+                  )}
+                  {!isLocked && pinFailedAttempts > 0 && !hubPinError && (
+                    <p className="text-[11px] text-amber-500 font-mono">
+                      {language === 'en'
+                        ? `Failed attempts: ${pinFailedAttempts}/5`
+                        : `Percobaan gagal: ${pinFailedAttempts}/5`}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPendingHubCard(null)}
+                    className={`px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      isLight
+                        ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700'
+                        : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                    }`}
+                  >
+                    {t('pin_modal_cancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isLocked || isVerifyingHubPin || !hubPinInput.trim()}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
+                      isLocked || isVerifyingHubPin || !hubPinInput.trim()
+                        ? 'bg-slate-500/40 text-slate-300 cursor-not-allowed'
+                        : 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'
+                    }`}
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>
+                      {isVerifyingHubPin
+                        ? language === 'en'
+                          ? 'Verifying...'
+                          : 'Memverifikasi...'
+                        : t('pin_modal_unlock')}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal Verifikasi PIN Otorisasi Manajemen (6 Digit) saat keluar dari Kasir POS ke 6 Pilar Manajemen */}
       {pendingAuthTarget && (
