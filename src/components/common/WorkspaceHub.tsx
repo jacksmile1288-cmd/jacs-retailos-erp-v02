@@ -1,11 +1,9 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   ArrowRight,
   Briefcase,
   ChevronRight,
   CreditCard,
-  Eye,
-  EyeOff,
   FileSearch,
   Layers,
   Lock,
@@ -22,6 +20,7 @@ import {
 } from '../../utils/workspaceHubResolver';
 import { useApp } from '../../context/AppContext';
 import { getTranslatedText } from '../../utils/translations';
+import { useFinancialPrivacyMask } from '../../utils/privacyMask';
 
 interface WorkspaceHubProps {
   config: WorkspaceHubConfig;
@@ -32,8 +31,6 @@ interface WorkspaceHubProps {
   isCardUsingDefaultPin?: (card: WorkspaceHubCardDef) => boolean;
   canAccessPos?: boolean;
 }
-
-const HUB_PRIVACY_STORAGE_KEY = 'jacs_hub_privacy_mode_v1';
 
 const NEON_BAR_STYLES: Record<
   WorkspaceHubCardDef['accent'],
@@ -146,24 +143,7 @@ export const WorkspaceHub: React.FC<WorkspaceHubProps> = ({
 }) => {
   const { language, businessProfile } = useApp();
   const entityAddress = businessProfile?.address || (businessProfile as any)?.store_address || 'Jl. Raya Industri Utama No. 88, Kawasan Niaga Terpadu, Jakarta';
-  const [isPrivacyMode, setIsPrivacyMode] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem(HUB_PRIVACY_STORAGE_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
-
-  const togglePrivacyMode = () => {
-    setIsPrivacyMode((prev) => {
-      const next = !prev;
-      try {
-        sessionStorage.setItem(HUB_PRIVACY_STORAGE_KEY, next ? 'true' : 'false');
-        window.dispatchEvent(new Event('jacs_hub_privacy_mode_changed'));
-      } catch {}
-      return next;
-    });
-  };
+  const { isMasked: isPrivacyMode } = useFinancialPrivacyMask();
 
   if (config.layout === 'six_division_bars') {
     return (
@@ -365,23 +345,6 @@ export const WorkspaceHub: React.FC<WorkspaceHubProps> = ({
             {config.title} — {config.subtitle}
           </p>
         </div>
-        <button
-          type="button"
-          id="btn-hub-privacy-mode-toggle"
-          onClick={togglePrivacyMode}
-          className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
-            isPrivacyMode
-              ? isLight
-                ? 'bg-amber-50 border-amber-300 text-amber-800'
-                : 'bg-amber-500/15 border-amber-500/35 text-amber-300'
-              : isLight
-              ? 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
-              : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300'
-          }`}
-        >
-          {isPrivacyMode ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-          <span>{isPrivacyMode ? 'Privacy: ON' : 'Privacy Mode'}</span>
-        </button>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

@@ -33,6 +33,7 @@ import {
   downloadB2bDocumentPdf,
   shareB2bDocumentWhatsApp,
 } from './B2bDocumentPrintModal';
+import { useFinancialPrivacyMask } from '../../utils/privacyMask';
 
 export interface B2bProcurementApTabProps {
   forcedSubTab?: 'po_prinsipal' | 'ap';
@@ -44,6 +45,8 @@ export const B2bProcurementApTab: React.FC<B2bProcurementApTabProps> = ({
   hideSubTabSwitcher = false,
 }) => {
   const { showToast } = useApp();
+  const { maskIdr } = useFinancialPrivacyMask();
+  const maskedIdr = (value: number) => maskIdr(value, formatIDR);
   const { state, createPrincipalPo, paySupplierPayable } = usePureB2b();
 
   const [internalSubTab, setInternalSubTab] = useState<'po_prinsipal' | 'ap'>(
@@ -274,7 +277,7 @@ export const B2bProcurementApTab: React.FC<B2bProcurementApTabProps> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Sisa Utang Prinsipal (AP)</p>
             <h3 className="text-xl font-bold font-mono tabular-nums mt-1 text-rose-600 dark:text-rose-400">
-              {formatIDR(apSummary.totalRemaining)}
+              {maskedIdr(apSummary.totalRemaining)}
             </h3>
             <span className="text-[11px] text-rose-500 font-semibold mt-1 block">
               {apSummary.unpaidCount} Faktur AP belum lunas
@@ -289,10 +292,10 @@ export const B2bProcurementApTab: React.FC<B2bProcurementApTabProps> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Total Pelunasan AP</p>
             <h3 className="text-xl font-bold font-mono tabular-nums mt-1 text-cyan-600 dark:text-cyan-400">
-              {formatIDR(apSummary.totalPaid)}
+              {maskedIdr(apSummary.totalPaid)}
             </h3>
             <span className="text-[11px] text-slate-500 mt-1 block">
-              Dari total tagihan {formatIDR(apSummary.totalBilled)}
+              Dari total tagihan {maskedIdr(apSummary.totalBilled)}
             </span>
           </div>
           <div className="w-12 h-12 rounded-xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-500">

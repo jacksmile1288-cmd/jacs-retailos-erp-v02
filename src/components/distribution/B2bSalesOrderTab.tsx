@@ -49,6 +49,7 @@ import {
   canOverrideB2bCreditLimit,
   canSwitchB2bDivisions,
 } from '../../utils/rbacPermissions';
+import { useFinancialPrivacyMask } from '../../utils/privacyMask';
 
 export interface B2bSalesOrderTabProps {
   preselectedOutletId?: string | null;
@@ -62,6 +63,8 @@ export const B2bSalesOrderTab: React.FC<B2bSalesOrderTabProps> = ({
   onNavigateToWarehouse,
 }) => {
   const { showToast, currentUser, isSuperAdminAuthenticated } = useApp();
+  const { maskIdr } = useFinancialPrivacyMask();
+  const maskedIdr = (value: number) => maskIdr(value, formatIDR);
   const activeRbacRole = resolveRbacRole(currentUser, isSuperAdminAuthenticated);
   const canOverrideCreditLimit = canOverrideB2bCreditLimit(activeRbacRole);
   const canSwitchDivisions = canSwitchB2bDivisions(activeRbacRole);
@@ -395,7 +398,7 @@ export const B2bSalesOrderTab: React.FC<B2bSalesOrderTabProps> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Nilai SO Menunggu Approval</p>
             <h3 className="text-xl font-bold font-mono tabular-nums mt-1 text-amber-600 dark:text-amber-400">
-              {formatIDR(kpi.pendingApprovalValue)}
+              {maskedIdr(kpi.pendingApprovalValue)}
             </h3>
             <span className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold mt-1 block">
               {kpi.pendingApprovalCount} SO Draft / Credit Locked

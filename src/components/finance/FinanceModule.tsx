@@ -51,6 +51,10 @@ import {
   resolveRbacRole,
 } from '../../utils/rbacPermissions';
 import { resolveModuleHeaderSpec } from '../../utils/moduleHeaderConfig';
+import {
+  getFinanceSensitiveActionPolicy,
+  useFinancialPrivacyMask,
+} from '../../utils/privacyMask';
 
 export const FinanceModule: React.FC = () => {
   const {
@@ -120,6 +124,35 @@ export const FinanceModule: React.FC = () => {
   const effectiveUser = currentUser || activeUser;
   const activeRbacRole = resolveRbacRole(effectiveUser, isSuperAdminAuthenticated);
   const isOwnerReadOnly = isOwnerReadOnlyOperational(activeRbacRole);
+  const financePolicy = getFinanceSensitiveActionPolicy(activeRbacRole);
+  const { isMasked, maskIdr } = useFinancialPrivacyMask();
+
+  React.useEffect(() => {
+    const onOpenManual = () => {
+      if (!financePolicy.canCreateManualJournal) {
+        showToast('Akses Ditolak: Buat Jurnal Manual khusus MANAGER / FINANCE.', 'warning');
+        return;
+      }
+      setShowJournalModal(true);
+    };
+    const onOpenExport = () => {
+      if (!financePolicy.canExportGl) {
+        showToast('Akses Ditolak: Ekspor laporan di luar hak akses.', 'warning');
+        return;
+      }
+      if (isMasked) {
+        showToast('Privacy Mask ON: buka PIN 6 digit sebelum ekspor laporan.', 'warning');
+        return;
+      }
+      setShowExportMenu(true);
+    };
+    window.addEventListener('jacs_open_manual_journal', onOpenManual);
+    window.addEventListener('jacs_open_gl_export', onOpenExport);
+    return () => {
+      window.removeEventListener('jacs_open_manual_journal', onOpenManual);
+      window.removeEventListener('jacs_open_gl_export', onOpenExport);
+    };
+  }, [financePolicy.canCreateManualJournal, financePolicy.canExportGl, isMasked, showToast]);
 
   const t = {
     header: isEn ? 'FINANCIAL CENTER & GENERAL LEDGER' : 'PUSAT KEUANGAN & BUKU BESAR',
@@ -720,50 +753,55 @@ export const FinanceModule: React.FC = () => {
                 <span>Audit Read-Only (OWNER)</span>
               </span>
             )}
-            <button
-              type="button"
-              disabled={isOwnerReadOnly}
-              onClick={() => {
-                if (isOwnerReadOnly) {
-                  showToast('Mode Audit Read-Only (OWNER): Pencatatan kas masuk/keluar hanya untuk Finance / Manager.', 'warning');
-                  return;
-                }
-                setShowCashEntryModal(true);
-              }}
-              className="px-3.5 py-2 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 rounded-xl text-sm font-medium hover:bg-emerald-100 dark:hover:bg-emerald-900/55 transition-all duration-150 cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-[0.99] disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <Wallet className="w-4 h-4" />
-              {t.btnCash}
-            </button>
-            <button
-              type="button"
-              disabled={isOwnerReadOnly}
-              onClick={() => {
-                if (isOwnerReadOnly) {
-                  showToast('Mode Audit Read-Only (OWNER): Pembuatan jurnal koreksi hanya untuk Finance / Manager.', 'warning');
-                  return;
-                }
-                setShowJournalModal(true);
-              }}
-              className="px-3.5 py-2 border border-cyan-500/40 text-cyan-700 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-950/40 rounded-xl text-sm font-medium hover:bg-cyan-100 dark:hover:bg-cyan-900/55 transition-all duration-150 cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-[0.99] disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <CreditCard className="w-4 h-4" />
-              {t.btnJournal}
-            </button>
+            {financePolicy.canCreateManualJournal && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowCashEntryModal(true)}
+                  className="px-3.5 py-2 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 rounded-xl text-sm font-medium hover:bg-emerald-100 dark:hover:bg-emerald-900/55 transition-all duration-150 cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-[0.99]"
+                >
+                  <Wallet className="w-4 h-4" />
+                  {t.btnCash}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowJournalModal(true)}
+                  className="px-3.5 py-2 border border-cyan-500/40 text-cyan-700 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-950/40 rounded-xl text-sm font-medium hover:bg-cyan-100 dark:hover:bg-cyan-900/55 transition-all duration-150 cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-[0.99]"
+                >
+                  <CreditCard className="w-4 h-4" />
+                  {t.btnJournal}
+                </button>
+              </>
+            )}
 
-            {/* Dropdown Menu Cetak / Export Sesuai Tab Aktif */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowExportMenu((prev) => !prev)}
-                className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700/80 font-medium shadow-sm rounded-xl text-sm transition-all duration-150 cursor-pointer flex items-center gap-1.5 active:scale-[0.99]"
-              >
-                <Printer className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-                <span>{t.btnPrint}</span>
-                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showExportMenu ? 'rotate-180' : ''}`} />
-              </button>
+            {/* Dropdown Menu Cetak / Export (terikat RBAC & Privacy Mask) */}
+            {financePolicy.canExportGl && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isMasked) {
+                      showToast('Privacy Mask ON: buka PIN 6 digit di navbar sebelum cetak/ekspor laporan.', 'warning');
+                      return;
+                    }
+                    setShowExportMenu((prev) => !prev);
+                  }}
+                  className={`px-3.5 py-2 border font-medium shadow-sm rounded-xl text-sm transition-all duration-150 flex items-center gap-1.5 active:scale-[0.99] ${
+                    isMasked
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-300 dark:border-slate-700 cursor-not-allowed'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700/80 cursor-pointer'
+                  }`}
+                >
+                  {isMasked ? (
+                    <Lock className="w-4 h-4 text-amber-500" />
+                  ) : (
+                    <Printer className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                  )}
+                  <span>{t.btnPrint}</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showExportMenu ? 'rotate-180' : ''}`} />
+                </button>
 
-              {showExportMenu && (
+                {showExportMenu && !isMasked && (
                 <div
                   className={`absolute right-0 mt-2 w-80 rounded-xl border shadow-2xl z-50 p-2 ${
                     isLight
@@ -818,8 +856,9 @@ export const FinanceModule: React.FC = () => {
                     </button>
                   </div>
                 </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -848,7 +887,7 @@ export const FinanceModule: React.FC = () => {
               </div>
             </div>
             <div className={`text-lg leading-7 font-mono font-semibold ${liquidCashBalance < 0 ? 'text-rose-600 dark:text-rose-400 animate-pulse' : 'text-emerald-600 dark:text-emerald-400'}`}>
-              Rp {liquidCashBalance.toLocaleString('id-ID')}
+              {maskIdr(liquidCashBalance)}
             </div>
             <div className="text-sm leading-5 font-normal text-slate-500 dark:text-slate-400 mt-1">
               Kas Aktif & Rekening Giro
@@ -869,7 +908,7 @@ export const FinanceModule: React.FC = () => {
               </div>
             </div>
             <div className="text-lg leading-7 font-mono font-semibold text-blue-600 dark:text-blue-400">
-              Rp {realGrossProfit.toLocaleString('id-ID')}
+              {maskIdr(realGrossProfit)}
             </div>
             <div className="text-sm leading-5 font-normal text-slate-500 dark:text-slate-400 mt-1">
               Total Omzet dikurangi HPP
@@ -897,7 +936,7 @@ export const FinanceModule: React.FC = () => {
               </div>
             </div>
             <div className="text-lg leading-7 font-mono font-semibold text-amber-600 dark:text-amber-400">
-              Rp {totalInvoicesDue.toLocaleString('id-ID')}
+              {maskIdr(totalInvoicesDue)}
             </div>
             <div className="text-sm leading-5 font-normal text-slate-500 dark:text-slate-400 mt-1">
               Tagihan Supplier Belum Lunas
@@ -918,7 +957,7 @@ export const FinanceModule: React.FC = () => {
               </div>
             </div>
             <div className={`text-lg leading-7 font-mono font-semibold ${dailyCashFlow >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-              {dailyCashFlow >= 0 ? '+' : '-'}Rp {Math.abs(dailyCashFlow).toLocaleString('id-ID')}
+              {isMasked ? 'Rp ••••••' : `${dailyCashFlow >= 0 ? '+' : '-'}Rp ${Math.abs(dailyCashFlow).toLocaleString('id-ID')}`}
             </div>
             <div className="text-sm leading-5 font-normal text-slate-500 dark:text-slate-400 mt-1">
               Net Arus Masuk/Keluar Hari Ini

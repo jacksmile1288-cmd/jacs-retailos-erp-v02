@@ -50,6 +50,10 @@ import {
   canManageClosingPeriod,
   isOwnerReadOnlyOperational,
 } from '../../utils/rbacPermissions';
+import {
+  getFinanceSensitiveActionPolicy,
+  useFinancialPrivacyMask,
+} from '../../utils/privacyMask';
 
 const ACCOUNTING_PERIODS: Array<{ id: B2bAccountingPeriod; label: string }> = [
   { id: 'DES_2026', label: 'Desember 2026' },
@@ -71,6 +75,9 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
   const canReverseJournal = canReverseB2bJournal(activeRbacRole);
   const canToggleClosing = canManageClosingPeriod(activeRbacRole);
   const isOwnerReadOnly = isOwnerReadOnlyOperational(activeRbacRole);
+  const financePolicy = getFinanceSensitiveActionPolicy(activeRbacRole);
+  const { isMasked, maskIdr } = useFinancialPrivacyMask();
+  const maskedIdr = (value: number) => maskIdr(value, formatIDR);
   const {
     state,
     liveCoaAccounts,
@@ -100,14 +107,51 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
 
   React.useEffect(() => {
     const onOpenRerun = () => {
+      if (!financePolicy.canRunGlReRun) {
+        showToast('Akses Ditolak: Re-Run GL khusus MANAGER / FINANCE.', 'warning');
+        return;
+      }
       try {
         sessionStorage.removeItem('jacs_b2b_gl_focus_tab');
       } catch {}
       setOverrideToRerun(true);
     };
+    const onOpenManual = () => {
+      if (!financePolicy.canCreateManualJournal) {
+        showToast('Akses Ditolak: Buat Jurnal Manual khusus MANAGER / FINANCE.', 'warning');
+        return;
+      }
+      setOverrideToRerun(false);
+      setShowManualModal(true);
+    };
+    const onOpenExport = () => {
+      if (!financePolicy.canExportGl) {
+        showToast('Akses Ditolak: Ekspor Laporan GL di luar hak akses.', 'warning');
+        return;
+      }
+      if (isMasked) {
+        showToast('Privacy Mask ON: buka PIN 6 digit sebelum ekspor laporan.', 'warning');
+        return;
+      }
+      setShowExportMenu(true);
+    };
+    const onFocusClosing = () => {
+      document.getElementById('b2b-closing-period-panel')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    };
     window.addEventListener('jacs_open_b2b_rerun_gl', onOpenRerun);
-    return () => window.removeEventListener('jacs_open_b2b_rerun_gl', onOpenRerun);
-  }, []);
+    window.addEventListener('jacs_open_manual_journal', onOpenManual);
+    window.addEventListener('jacs_open_gl_export', onOpenExport);
+    window.addEventListener('jacs_focus_closing_period', onFocusClosing);
+    return () => {
+      window.removeEventListener('jacs_open_b2b_rerun_gl', onOpenRerun);
+      window.removeEventListener('jacs_open_manual_journal', onOpenManual);
+      window.removeEventListener('jacs_open_gl_export', onOpenExport);
+      window.removeEventListener('jacs_focus_closing_period', onFocusClosing);
+    };
+  }, [financePolicy.canRunGlReRun, financePolicy.canCreateManualJournal, financePolicy.canExportGl, isMasked, showToast]);
 
   const [coaOverridesByDraft, setCoaOverridesByDraft] = useState<
     Record<string, { debitAccountCode: string; creditAccountCode: string }>
@@ -212,8 +256,13 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
 
   const handleSubmitManualJournal = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isOwnerReadOnly) {
-      showToast('Mode Audit Read-Only (OWNER): Posting jurnal manual hanya dapat dilakukan oleh Finance / Manager.', 'error');
+    if (!financePolicy.canCreateManualJournal) {
+      showToast(
+        isOwnerReadOnly
+          ? 'Mode Audit Read-Only (OWNER): Posting jurnal manual hanya dapat dilakukan oleh Finance / Manager.'
+          : `Akses Ditolak: Peran ${activeRbacRole} tidak memiliki izin Buat Jurnal Manual.`,
+        'error'
+      );
       return;
     }
     if (!journalForm.description.trim()) {
@@ -243,6 +292,14 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
     );
 
   const handleExportCsv = () => {
+    if (!financePolicy.canExportGl) {
+      showToast(`Akses Ditolak: Peran ${activeRbacRole} tidak memiliki hak Ekspor Laporan GL.`, 'warning');
+      return;
+    }
+    if (isMasked) {
+      showToast('Privacy Mask ON: buka PIN 6 digit sebelum mengekspor data finansial.', 'warning');
+      return;
+    }
     const rows = [
       ['No Jurnal', 'Tanggal', 'Periode', 'Referensi', 'Sumber', 'Keterangan', 'Akun Debit', 'Akun Kredit', 'Nominal', 'Status'],
       ...filteredJournals.map((j) => [
@@ -285,119 +342,139 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => setOverrideToRerun((prev) => !prev)}
-            className={`px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 border transition cursor-pointer ${
-              activeSubTab === 'rerun_gl'
-                ? 'bg-amber-500 text-slate-950 border-amber-400 shadow'
-                : totalGlActionRequired > 0
-                ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border-amber-500/40'
-                : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-            }`}
-          >
-            {activeSubTab === 'rerun_gl' ? (
-              <>
-                <ArrowLeft className="w-4 h-4" />
-                <span>Kembali ke Buku Besar</span>
-              </>
-            ) : (
-              <>
-                <RotateCcw className="w-4 h-4" />
-                <span>Re-Run GL ({totalGlActionRequired})</span>
-              </>
-            )}
-          </button>
-
-          {/* Ekspor Laporan GL Dropdown (CSV + Cetak/PDF Resmi P&L + Neraca + COA + WA) */}
-          <div className="relative">
+          {financePolicy.canRunGlReRun ? (
             <button
               type="button"
-              onClick={() => setShowExportMenu((prev) => !prev)}
-              className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+              onClick={() => setOverrideToRerun((prev) => !prev)}
+              className={`px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 border transition cursor-pointer ${
+                activeSubTab === 'rerun_gl'
+                  ? 'bg-amber-500 text-slate-950 border-amber-400 shadow'
+                  : totalGlActionRequired > 0
+                  ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                  : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+              }`}
             >
-              <Download className="w-4 h-4 text-cyan-500" />
-              <span>Ekspor Laporan GL</span>
-              <ChevronDown className="w-3.5 h-3.5" />
+              {activeSubTab === 'rerun_gl' ? (
+                <>
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Kembali ke Buku Besar</span>
+                </>
+              ) : (
+                <>
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Re-Run GL ({totalGlActionRequired})</span>
+                </>
+              )}
             </button>
+          ) : financePolicy.isReadOnlyAudit ? (
+            <button
+              type="button"
+              disabled
+              className="px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 border bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-400 cursor-not-allowed"
+              title="Re-Run GL terkunci pada Mode Audit Read-Only (OWNER)"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Re-Run GL</span>
+            </button>
+          ) : null}
 
-            {showExportMenu && (
-              <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-2 z-40 space-y-1 text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPrintDoc(buildOfficialGlReport());
-                    setShowExportMenu(false);
-                  }}
-                  className="w-full px-3 py-2.5 rounded-xl hover:bg-cyan-500/10 text-left font-bold flex items-center gap-2.5 text-slate-800 dark:text-slate-100 cursor-pointer"
-                >
-                  <Printer className="w-4 h-4 text-cyan-500 shrink-0" />
-                  <div>
-                    <div>Cetak / Print Preview Resmi</div>
-                    <div className="text-[10px] font-normal text-slate-500">
-                      P&amp;L + Neraca + Ringkasan COA + Jurnal (A4)
+          {/* Ekspor Laporan GL Dropdown (terikat RBAC & Privacy Mask) */}
+          {financePolicy.canExportGl && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isMasked) {
+                    showToast('Privacy Mask ON: buka PIN 6 digit di navbar sebelum ekspor laporan GL.', 'warning');
+                    return;
+                  }
+                  setShowExportMenu((prev) => !prev);
+                }}
+                className={`px-4 py-2.5 rounded-xl border font-bold text-xs flex items-center gap-1.5 transition ${
+                  isMasked
+                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-300 dark:border-slate-700 cursor-not-allowed'
+                    : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700 cursor-pointer'
+                }`}
+                title={isMasked ? 'Privacy Mask ON — buka PIN 6 digit untuk ekspor' : 'Ekspor Laporan GL'}
+              >
+                {isMasked ? <Lock className="w-4 h-4 text-amber-500" /> : <Download className="w-4 h-4 text-cyan-500" />}
+                <span>Ekspor Laporan GL</span>
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+
+              {showExportMenu && !isMasked && (
+                <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-2 z-40 space-y-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrintDoc(buildOfficialGlReport());
+                      setShowExportMenu(false);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-cyan-500/10 text-left font-bold flex items-center gap-2.5 text-slate-800 dark:text-slate-100 cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4 text-cyan-500 shrink-0" />
+                    <div>
+                      <div>Cetak / Print Preview Resmi</div>
+                      <div className="text-[10px] font-normal text-slate-500">
+                        P&amp;L + Neraca + Ringkasan COA + Jurnal (A4)
+                      </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    downloadB2bDocumentPdf(buildOfficialGlReport(), 'A4');
-                    setShowExportMenu(false);
-                    showToast('PDF Laporan Keuangan Resmi (P&L + Neraca + COA) berhasil diunduh.', 'success');
-                  }}
-                  className="w-full px-3 py-2.5 rounded-xl hover:bg-indigo-500/10 text-left font-bold flex items-center gap-2.5 text-slate-800 dark:text-slate-100 cursor-pointer"
-                >
-                  <Download className="w-4 h-4 text-indigo-500 shrink-0" />
-                  <div>
-                    <div>Download PDF Laporan Resmi</div>
-                    <div className="text-[10px] font-normal text-slate-500">
-                      Berkop Entitas Toko Aktif &amp; Stempel Balance
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadB2bDocumentPdf(buildOfficialGlReport(), 'A4');
+                      setShowExportMenu(false);
+                      showToast('PDF Laporan Keuangan Resmi (P&L + Neraca + COA) berhasil diunduh.', 'success');
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-indigo-500/10 text-left font-bold flex items-center gap-2.5 text-slate-800 dark:text-slate-100 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-indigo-500 shrink-0" />
+                    <div>
+                      <div>Download PDF Laporan Resmi</div>
+                      <div className="text-[10px] font-normal text-slate-500">
+                        Berkop Entitas Toko Aktif &amp; Stempel Balance
+                      </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={handleExportCsv}
-                  className="w-full px-3 py-2.5 rounded-xl hover:bg-emerald-500/10 text-left font-bold flex items-center gap-2.5 text-slate-800 dark:text-slate-100 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-500 shrink-0" />
-                  <div>
-                    <div>Ekspor Data Jurnal (CSV)</div>
-                    <div className="text-[10px] font-normal text-slate-500">
-                      Format Excel / Spreadsheet ({filteredJournals.length} jurnal)
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-emerald-500/10 text-left font-bold flex items-center gap-2.5 text-slate-800 dark:text-slate-100 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-500 shrink-0" />
+                    <div>
+                      <div>Ekspor Data Jurnal (CSV)</div>
+                      <div className="text-[10px] font-normal text-slate-500">
+                        Format Excel / Spreadsheet ({filteredJournals.length} jurnal)
+                      </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    shareB2bDocumentWhatsApp(buildOfficialGlReport(), showToast);
-                    setShowExportMenu(false);
-                  }}
-                  className="w-full px-3 py-2.5 rounded-xl hover:bg-emerald-500/10 text-left font-bold flex items-center gap-2.5 text-slate-800 dark:text-slate-100 cursor-pointer"
-                >
-                  <MessageCircle className="w-4 h-4 text-emerald-500 shrink-0" />
-                  <div>
-                    <div>Kirim Ringkasan GL via WhatsApp</div>
-                    <div className="text-[10px] font-normal text-slate-500">
-                      Kirim Omzet, Kas, AR &amp; Laba Bersih
+                  <button
+                    type="button"
+                    onClick={() => {
+                      shareB2bDocumentWhatsApp(buildOfficialGlReport(), showToast);
+                      setShowExportMenu(false);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-emerald-500/10 text-left font-bold flex items-center gap-2.5 text-slate-800 dark:text-slate-100 cursor-pointer"
+                  >
+                    <MessageCircle className="w-4 h-4 text-emerald-500 shrink-0" />
+                    <div>
+                      <div>Kirim Ringkasan GL via WhatsApp</div>
+                      <div className="text-[10px] font-normal text-slate-500">
+                        Kirim Omzet, Kas, AR &amp; Laba Bersih
+                      </div>
                     </div>
-                  </div>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {isOwnerReadOnly ? (
-            <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-700 dark:text-amber-300 font-bold text-xs flex items-center gap-1.5">
-              <Lock className="w-4 h-4" />
-              <span>Audit Read-Only (OWNER) — Pencatatan Jurnal Dinonaktifkan</span>
+                  </button>
+                </div>
+              )}
             </div>
-          ) : (
+          )}
+
+          {financePolicy.canCreateManualJournal ? (
             <button
               type="button"
               onClick={() => setShowManualModal(true)}
@@ -406,7 +483,12 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
               <Plus className="w-4 h-4" />
               <span>+ Buat Jurnal Manual</span>
             </button>
-          )}
+          ) : financePolicy.isReadOnlyAudit ? (
+            <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-700 dark:text-amber-300 font-bold text-xs flex items-center gap-1.5">
+              <Lock className="w-4 h-4" />
+              <span>Audit Read-Only (OWNER)</span>
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -416,10 +498,10 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Total Pendapatan B2B (Omzet)</p>
             <h3 className="text-xl font-bold font-mono tabular-nums mt-1 text-cyan-600 dark:text-cyan-400">
-              {formatIDR(financialSummary.netRevenue)}
+              {maskedIdr(financialSummary.netRevenue)}
             </h3>
             <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-1 block">
-              Gross Margin {financialSummary.grossMarginPct.toFixed(1)}%
+              Gross Margin {isMasked ? '••%' : `${financialSummary.grossMarginPct.toFixed(1)}%`}
             </span>
           </div>
           <div className="w-12 h-12 rounded-xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-500">
@@ -431,7 +513,7 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Saldo Kas &amp; Bank Resmi</p>
             <h3 className="text-xl font-bold font-mono tabular-nums mt-1 text-emerald-600 dark:text-emerald-400">
-              {formatIDR(financialSummary.cashAndBanks)}
+              {maskedIdr(financialSummary.cashAndBanks)}
             </h3>
             <span className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold mt-1 block">
               Kas + BCA + Mandiri + BNI
@@ -446,10 +528,10 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Total Piutang Dagang (AR + PDC)</p>
             <h3 className="text-xl font-bold font-mono tabular-nums mt-1 text-amber-600 dark:text-amber-400">
-              {formatIDR(financialSummary.totalArAndGiro)}
+              {maskedIdr(financialSummary.totalArAndGiro)}
             </h3>
             <span className="text-[11px] text-purple-600 dark:text-purple-400 font-semibold mt-1 block">
-              Klaim Prinsipal: {formatIDR(financialSummary.principalClaim)}
+              Klaim Prinsipal: {maskedIdr(financialSummary.principalClaim)}
             </span>
           </div>
           <div className="w-12 h-12 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-500">
@@ -461,10 +543,10 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Laba Bersih Berjalan</p>
             <h3 className="text-xl font-bold font-mono tabular-nums mt-1 text-indigo-600 dark:text-indigo-400">
-              {formatIDR(financialSummary.netProfit)}
+              {maskedIdr(financialSummary.netProfit)}
             </h3>
             <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-1 block">
-              Net Margin {financialSummary.netMarginPct.toFixed(1)}% • {financialSummary.isBalanced ? 'Neraca Seimbang' : 'Cek Balance'}
+              Net Margin {isMasked ? '••%' : `${financialSummary.netMarginPct.toFixed(1)}%`} • {financialSummary.isBalanced ? 'Neraca Seimbang' : 'Cek Balance'}
             </span>
           </div>
           <div className="w-12 h-12 rounded-xl bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-center text-indigo-500">
@@ -474,7 +556,10 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
       </div>
 
       {/* PANEL KONTROL PERIODE TUTUP BUKU (CLOSING PERIOD) & IMUTABILITAS JURNAL */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-4">
+      <div
+        id="b2b-closing-period-panel"
+        className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-4"
+      >
         <div className="flex items-start gap-2.5 max-w-xl">
           <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0 mt-0.5">
             <ShieldAlert className="w-5 h-5" />
@@ -689,7 +774,7 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
                       </td>
 
                       <td className="py-3.5 px-3 text-right font-mono font-bold whitespace-nowrap">
-                        {formatIDR(j.amount)}
+                        {maskedIdr(j.amount)}
                       </td>
 
                       <td className="py-3.5 px-3 text-center whitespace-nowrap">
@@ -847,7 +932,7 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
                       {acc.normalBalance}
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 dark:text-white">
-                      {formatIDR(acc.balance)}
+                      {maskedIdr(acc.balance)}
                     </td>
                   </tr>
                 ))}
@@ -867,25 +952,40 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
             <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
+                disabled={!financePolicy.canExportGl || isMasked}
                 onClick={() => setPrintDoc(buildOfficialGlReport())}
-                className="px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                className={`px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 ${
+                  !financePolicy.canExportGl || isMasked
+                    ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                    : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 cursor-pointer'
+                }`}
               >
                 <Printer className="w-3.5 h-3.5" /> Cetak / Print Preview
               </button>
               <button
                 type="button"
+                disabled={!financePolicy.canExportGl || isMasked}
                 onClick={() => {
                   downloadB2bDocumentPdf(buildOfficialGlReport(), 'A4');
                   showToast('PDF Laporan Keuangan Resmi (P&L + Neraca + COA) berhasil diunduh.', 'success');
                 }}
-                className="px-3.5 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500 text-indigo-700 dark:text-indigo-300 hover:text-white border border-indigo-500/35 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                className={`px-3.5 py-2 rounded-xl border font-bold text-xs flex items-center gap-1.5 transition ${
+                  !financePolicy.canExportGl || isMasked
+                    ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 border-slate-300 dark:border-slate-700 cursor-not-allowed'
+                    : 'bg-indigo-500/15 hover:bg-indigo-500 text-indigo-700 dark:text-indigo-300 hover:text-white border-indigo-500/35 cursor-pointer'
+                }`}
               >
                 <Download className="w-3.5 h-3.5" /> Download PDF Resmi
               </button>
               <button
                 type="button"
+                disabled={!financePolicy.canExportGl || isMasked}
                 onClick={() => shareB2bDocumentWhatsApp(buildOfficialGlReport(), showToast)}
-                className="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500 text-emerald-700 dark:text-emerald-300 hover:text-slate-950 border border-emerald-500/35 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                className={`px-3.5 py-2 rounded-xl border font-bold text-xs flex items-center gap-1.5 transition ${
+                  !financePolicy.canExportGl || isMasked
+                    ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 border-slate-300 dark:border-slate-700 cursor-not-allowed'
+                    : 'bg-emerald-500/15 hover:bg-emerald-500 text-emerald-700 dark:text-emerald-300 hover:text-slate-950 border-emerald-500/35 cursor-pointer'
+                }`}
               >
                 <MessageCircle className="w-3.5 h-3.5" /> Kirim WA
               </button>
@@ -903,47 +1003,47 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
                 <p className="text-[11px] text-slate-500">Kalkulasi real-time dari buku besar transaksi</p>
               </div>
               <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono text-[11px] font-bold">
-                Net Margin {financialSummary.netMarginPct.toFixed(1)}%
+                Net Margin {isMasked ? '••%' : `${financialSummary.netMarginPct.toFixed(1)}%`}
               </span>
             </div>
 
             <div className="space-y-2.5 text-xs">
               <div className="flex justify-between py-1">
                 <span className="text-slate-600 dark:text-slate-300">Pendapatan Penjualan B2B Bruto (4101)</span>
-                <span className="font-mono font-bold">{formatIDR(financialSummary.grossRevenue)}</span>
+                <span className="font-mono font-bold">{maskedIdr(financialSummary.grossRevenue)}</span>
               </div>
               <div className="flex justify-between py-1 text-rose-500">
                 <span>Potongan Trade Promo &amp; Retur (4102)</span>
-                <span className="font-mono font-bold">-{formatIDR(financialSummary.promoAndReturn)}</span>
+                <span className="font-mono font-bold">-{maskedIdr(financialSummary.promoAndReturn)}</span>
               </div>
               <div className="flex justify-between py-2 border-y border-slate-200 dark:border-slate-800 font-bold text-cyan-700 dark:text-cyan-300">
                 <span>Pendapatan Bersih B2B</span>
-                <span className="font-mono">{formatIDR(financialSummary.netRevenue)}</span>
+                <span className="font-mono">{maskedIdr(financialSummary.netRevenue)}</span>
               </div>
 
               <div className="flex justify-between py-1 text-rose-500">
                 <span>Harga Pokok Penjualan / HPP FEFO (5101)</span>
-                <span className="font-mono font-bold">-{formatIDR(financialSummary.cogs)}</span>
+                <span className="font-mono font-bold">-{maskedIdr(financialSummary.cogs)}</span>
               </div>
               <div className="flex justify-between py-2 border-y border-slate-200 dark:border-slate-800 font-bold">
-                <span>Laba Kotor (Gross Profit • {financialSummary.grossMarginPct.toFixed(1)}%)</span>
+                <span>Laba Kotor (Gross Profit • {isMasked ? '••%' : `${financialSummary.grossMarginPct.toFixed(1)}%`})</span>
                 <span className="font-mono text-emerald-600 dark:text-emerald-400">
-                  {formatIDR(financialSummary.grossProfit)}
+                  {maskedIdr(financialSummary.grossProfit)}
                 </span>
               </div>
 
               <div className="flex justify-between py-1 text-slate-600 dark:text-slate-400">
                 <span>Beban Armada, BBM &amp; Pengiriman (6101)</span>
-                <span className="font-mono">-{formatIDR(financialSummary.fleetExpense)}</span>
+                <span className="font-mono">-{maskedIdr(financialSummary.fleetExpense)}</span>
               </div>
               <div className="flex justify-between py-1 text-slate-600 dark:text-slate-400">
                 <span>Beban Gudang, Salesman &amp; Operasional (6102)</span>
-                <span className="font-mono">-{formatIDR(financialSummary.opsExpense)}</span>
+                <span className="font-mono">-{maskedIdr(financialSummary.opsExpense)}</span>
               </div>
 
               <div className="flex justify-between p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 font-extrabold text-sm text-emerald-800 dark:text-emerald-300 mt-2">
                 <span>LABA BERSIH BERJALAN</span>
-                <span className="font-mono">{formatIDR(financialSummary.netProfit)}</span>
+                <span className="font-mono">{maskedIdr(financialSummary.netProfit)}</span>
               </div>
             </div>
           </div>
@@ -975,27 +1075,27 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
               </div>
               <div className="flex justify-between">
                 <span>Kas &amp; 3 Rekening Bank Resmi Distributor</span>
-                <span className="font-mono font-bold">{formatIDR(financialSummary.cashAndBanks)}</span>
+                <span className="font-mono font-bold">{maskedIdr(financialSummary.cashAndBanks)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Piutang Dagang (AR) &amp; Giro Mundur (PDC)</span>
-                <span className="font-mono font-bold">{formatIDR(financialSummary.totalArAndGiro)}</span>
+                <span className="font-mono font-bold">{maskedIdr(financialSummary.totalArAndGiro)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Piutang Klaim Prinsipal &amp; Rebate</span>
-                <span className="font-mono font-bold">{formatIDR(financialSummary.principalClaim)}</span>
+                <span className="font-mono font-bold">{maskedIdr(financialSummary.principalClaim)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Persediaan Barang Dagang Multi-Gudang</span>
-                <span className="font-mono font-bold">{formatIDR(financialSummary.totalInventory)}</span>
+                <span className="font-mono font-bold">{maskedIdr(financialSummary.totalInventory)}</span>
               </div>
               <div className="flex justify-between">
                 <span>PPN Masukan (1401)</span>
-                <span className="font-mono font-bold">{formatIDR(financialSummary.ppnMasukan)}</span>
+                <span className="font-mono font-bold">{maskedIdr(financialSummary.ppnMasukan)}</span>
               </div>
               <div className="flex justify-between p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 font-extrabold text-cyan-800 dark:text-cyan-300">
                 <span>TOTAL ASET</span>
-                <span className="font-mono">{formatIDR(financialSummary.totalAssets)}</span>
+                <span className="font-mono">{maskedIdr(financialSummary.totalAssets)}</span>
               </div>
 
               <div className="text-[11px] font-bold uppercase text-indigo-600 dark:text-indigo-400 pt-2">
@@ -1003,21 +1103,21 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
               </div>
               <div className="flex justify-between">
                 <span>Total Liabilitas (AP, PPN &amp; Deposit CN)</span>
-                <span className="font-mono font-bold">{formatIDR(financialSummary.totalLiabilities)}</span>
+                <span className="font-mono font-bold">{maskedIdr(financialSummary.totalLiabilities)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Modal Disetor &amp; Laba Ditahan</span>
-                <span className="font-mono font-bold">{formatIDR(financialSummary.baseEquity)}</span>
+                <span className="font-mono font-bold">{maskedIdr(financialSummary.baseEquity)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Laba Bersih Periode Berjalan</span>
                 <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                  {formatIDR(financialSummary.netProfit)}
+                  {maskedIdr(financialSummary.netProfit)}
                 </span>
               </div>
               <div className="flex justify-between p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 font-extrabold text-indigo-800 dark:text-indigo-300">
                 <span>TOTAL LIABILITAS + EKUITAS</span>
-                <span className="font-mono">{formatIDR(financialSummary.totalLiabAndEquity)}</span>
+                <span className="font-mono">{maskedIdr(financialSummary.totalLiabAndEquity)}</span>
               </div>
             </div>
           </div>
@@ -1074,7 +1174,7 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
                             {item.doNumber} • {item.invoiceNo}
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            {item.outletName || 'Outlet B2B'} • Nilai: {formatIDR(item.amount)}
+                            {item.outletName || 'Outlet B2B'} • Nilai: {maskedIdr(item.amount)}
                           </div>
                         </div>
                         <span
@@ -1165,10 +1265,10 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
                       <div className="flex justify-end">
                         <button
                           type="button"
-                          disabled={isOwnerReadOnly}
+                          disabled={!financePolicy.canRunGlReRun}
                           onClick={() => reRunBlockedGlItem(item.id, coaOverridesByDraft)}
                           className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
-                            isOwnerReadOnly
+                            !financePolicy.canRunGlReRun
                               ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
                               : 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer shadow'
                           }`}
@@ -1214,7 +1314,7 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
               <div className="p-3.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex justify-between items-center">
                 <span className="font-bold">Saldo Akhir Berjalan ({selectedLedgerCoa.normalBalance})</span>
                 <span className="font-mono text-base font-extrabold text-cyan-700 dark:text-cyan-300">
-                  {formatIDR(selectedLedgerCoa.balance)}
+                  {maskedIdr(selectedLedgerCoa.balance)}
                 </span>
               </div>
 
@@ -1240,7 +1340,7 @@ export const B2bFinanceGlTab: React.FC<B2bFinanceGlTabProps> = ({
                         <div className="text-right font-mono font-bold whitespace-nowrap">
                           <span className={isDebit ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}>
                             {isDebit ? 'Dr ' : 'Cr '}
-                            {formatIDR(j.amount)}
+                            {maskedIdr(j.amount)}
                           </span>
                         </div>
                       </div>

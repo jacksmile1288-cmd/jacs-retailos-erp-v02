@@ -48,6 +48,7 @@ import {
   resolveRbacRole,
   canApproveB2bCreditNote,
 } from '../../utils/rbacPermissions';
+import { useFinancialPrivacyMask } from '../../utils/privacyMask';
 
 export interface B2bBillingQrisGiroTabProps {
   forcedSubTab?: 'invoices' | 'giro_recon' | 'returns';
@@ -59,6 +60,8 @@ export const B2bBillingQrisGiroTab: React.FC<B2bBillingQrisGiroTabProps> = ({
   hideSubTabSwitcher = false,
 }) => {
   const { showToast, currentUser, isSuperAdminAuthenticated } = useApp();
+  const { maskIdr } = useFinancialPrivacyMask();
+  const maskedIdr = (value: number) => maskIdr(value, formatIDR);
   const canApproveCn = canApproveB2bCreditNote(
     resolveRbacRole(currentUser, isSuperAdminAuthenticated)
   );
@@ -360,7 +363,7 @@ export const B2bBillingQrisGiroTab: React.FC<B2bBillingQrisGiroTabProps> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Total Piutang Faktur (AR)</p>
             <h3 className="text-xl font-bold font-mono tabular-nums mt-1 text-slate-900 dark:text-white">
-              {formatIDR(kpi.totalAr)}
+              {maskedIdr(kpi.totalAr)}
             </h3>
             <span className="text-[11px] text-cyan-600 dark:text-cyan-400 font-semibold mt-1 block">
               {kpi.unpaidCount} Faktur belum lunas
@@ -375,7 +378,7 @@ export const B2bBillingQrisGiroTab: React.FC<B2bBillingQrisGiroTabProps> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Tagihan Jatuh Tempo (Overdue)</p>
             <h3 className="text-xl font-bold font-mono tabular-nums mt-1 text-rose-500">
-              {formatIDR(kpi.overdueVal)}
+              {maskedIdr(kpi.overdueVal)}
             </h3>
             <span className="text-[11px] text-rose-500 font-semibold mt-1 block">
               {kpi.overdueCount} Faktur melewati TOP
@@ -390,7 +393,7 @@ export const B2bBillingQrisGiroTab: React.FC<B2bBillingQrisGiroTabProps> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Giro Mundur Pending (PDC)</p>
             <h3 className="text-xl font-bold font-mono tabular-nums mt-1 text-amber-600 dark:text-amber-400">
-              {formatIDR(kpi.pendingGiroVal)}
+              {maskedIdr(kpi.pendingGiroVal)}
             </h3>
             <span className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold mt-1 block">
               {kpi.pendingGiroCount} Bilyet menunggu kliring
@@ -405,7 +408,7 @@ export const B2bBillingQrisGiroTab: React.FC<B2bBillingQrisGiroTabProps> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Dana Masuk Bank/QRIS Hari Ini</p>
             <h3 className="text-xl font-bold font-mono tabular-nums mt-1 text-emerald-600 dark:text-emerald-400">
-              {formatIDR(kpi.todayPaidVal)}
+              {maskedIdr(kpi.todayPaidVal)}
             </h3>
             <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-1 block">
               Terverifikasi di 3 Rekening Resmi

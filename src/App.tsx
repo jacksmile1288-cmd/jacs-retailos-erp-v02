@@ -32,6 +32,9 @@ import {
   BookOpen,
   MessageSquare,
   Truck,
+  Plus,
+  RotateCcw,
+  Download,
 } from 'lucide-react';
 import { AuditProvider } from './AuditProvider';
 import { AppProvider, useApp } from './context/AppContext';
@@ -49,8 +52,13 @@ import { OperationalSopGuide, SopTargetRole } from './components/common/Operatio
 import { DivisionSopHandbookTab } from './components/executive/DivisionSopHandbookTab';
 import { ExecutiveAuditLogTab } from './components/executive/ExecutiveAuditLogTab';
 import { WorkspaceHub } from './components/common/WorkspaceHub';
+import { PrivacyMaskPinModal } from './components/common/PrivacyMaskPinModal';
 import { JacsAiAssistantDrawer } from './components/ai/JacsAiAssistantDrawer';
 import SystemHealthNotificationBanner from './components/common/SystemHealthNotificationBanner';
+import {
+  resetPrivacyMaskToLocked,
+  useFinancialPrivacyMask,
+} from './utils/privacyMask';
 import { ActiveNavModule, User } from './types';
 import {
   resolvePresetIdFromRoute,
@@ -65,11 +73,9 @@ import {
 import {
   ACCESS_DENIED_HEADLINE,
   TEAM_CHAT_ACCESS_DENIED_HEADLINE,
-  B2B_DIVISIONS_META,
   B2B_DIVISION_UPDATED_EVENT,
   B2bDivisionId,
   RBAC_POLICY_UPDATED_EVENT,
-  RBAC_ROLE_LIST,
   RBAC_ROLE_META,
   RbacRole,
   SupervisorApprovalResult,
@@ -80,7 +86,6 @@ import {
   canManageGovernance,
   canSwitchB2bDivisions,
   canUseExecutiveAi,
-  canUseRoleSwitcher,
   createRoleProfileUser,
   getAllowedModulesForRbacRole,
   getB2bDivisionMeta,
@@ -88,11 +93,11 @@ import {
   isManagerAuthority,
   isOwnerReadOnlyOperational,
   loadSavedB2bDivision,
-  requiresRoleEscalationPin,
   resolveB2bDivisionForUser,
   resolveRbacRole,
   saveActiveRoleOverride,
   saveB2bDivision,
+  verifySupervisorAuthorizationPin,
 } from './utils/rbacPermissions';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -260,9 +265,7 @@ const MainLayout: React.FC = () => {
   const [activeB2bDivisionId, setActiveB2bDivisionId] = useState<B2bDivisionId>(() => {
     return loadSavedB2bDivision() || 'sales_crm';
   });
-  const [isWorkspaceMenuOpen, setIsWorkspaceMenuOpen] = useState(false);
   const [isCashierStatusMenuOpen, setIsCashierStatusMenuOpen] = useState(false);
-  const [isRoleSwitcherOpen, setIsRoleSwitcherOpen] = useState(false);
   const [isSopModalOpen, setIsSopModalOpen] = useState(false);
   const [isTeamChatOpen, setIsTeamChatOpen] = useState(false);
   const [globalSopTab, setGlobalSopTab] = useState<'features' | 'divisions'>('features');
@@ -282,8 +285,6 @@ const MainLayout: React.FC = () => {
   const [isUnlockingIdle, setIsUnlockingIdle] = useState(false);
 
   const cashierStatusMenuRef = useRef<HTMLDivElement>(null);
-  const workspaceMenuRef = useRef<HTMLDivElement>(null);
-  const roleSwitcherMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onPolicyUpdate = () => setRbacRevision((r) => r + 1);
@@ -353,24 +354,10 @@ const MainLayout: React.FC = () => {
       ) {
         setIsCashierStatusMenuOpen(false);
       }
-      if (
-        isWorkspaceMenuOpen &&
-        workspaceMenuRef.current &&
-        !workspaceMenuRef.current.contains(target)
-      ) {
-        setIsWorkspaceMenuOpen(false);
-      }
-      if (
-        isRoleSwitcherOpen &&
-        roleSwitcherMenuRef.current &&
-        !roleSwitcherMenuRef.current.contains(target)
-      ) {
-        setIsRoleSwitcherOpen(false);
-      }
     };
     document.addEventListener('mousedown', handleOutsideClick);
     return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [isCashierStatusMenuOpen, isWorkspaceMenuOpen, isRoleSwitcherOpen]);
+  }, [isCashierStatusMenuOpen]);
 
   const activeRbacRole = useMemo<RbacRole>(
     () => resolveRbacRole(currentUser, isSuperAdminAuthenticated),
@@ -467,23 +454,62 @@ const MainLayout: React.FC = () => {
   const activeRoutePreset =
     typeof window !== 'undefined' ? resolvePresetIdFromRoute(window.location.pathname) : null;
 
-  const [isHubPrivacyActive, setIsHubPrivacyActive] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('jacs_hub_privacy_mode_v1') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const {
+    isMasked: isFinancialMasked,
+    setMasked: setFinancialMasked,
+  } = useFinancialPrivacyMask();
+  const [isPrivacyPinModalOpen, setIsPrivacyPinModalOpen] = useState(false);
 
-  useEffect(() => {
-    const syncPrivacy = () => {
-      try {
-        setIsHubPrivacyActive(sessionStorage.getItem('jacs_hub_privacy_mode_v1') === 'true');
-      } catch {}
-    };
-    window.addEventListener('jacs_hub_privacy_mode_changed', syncPrivacy);
-    return () => window.removeEventListener('jacs_hub_privacy_mode_changed', syncPrivacy);
-  }, []);
+  const handleToggleGlobalPrivacyMask = () => {
+    if (isFinancialMasked) {
+      setIsPrivacyPinModalOpen(true);
+      return;
+    }
+    setFinancialMasked(true);
+    addAuditLog(
+      'PRIVACY_MASK_LOCKED',
+      `Privacy Mask finansial dikunci kembali (ON) oleh ${currentUser?.name || activeRbacRole}.`,
+      'INFO'
+    );
+    showToast(
+      language === 'en'
+        ? 'Privacy Mask ON — financial amounts & balances are masked.'
+        : 'Privacy Mask ON — nominal finansial & saldo disamarkan.',
+      'info'
+    );
+  };
+
+  const handleVerifyPrivacyMaskPin = (pinInput: string): { valid: boolean; error?: string } => {
+    const check = verifySupervisorAuthorizationPin(pinInput, users || []);
+    const mgmtOk = verifyManagementAuthPin(pinInput);
+    if (!check.valid && !mgmtOk) {
+      addAuditLog(
+        'PRIVACY_MASK_UNLOCK_FAILED',
+        `Gagal membuka Privacy Mask finansial (PIN 6 digit tidak valid) oleh ${currentUser?.name || activeRbacRole}.`,
+        'WARNING'
+      );
+      return {
+        valid: false,
+        error:
+          language === 'en'
+            ? 'Invalid 6-digit Supervisor PIN. Balances remain masked.'
+            : 'PIN Supervisor 6 digit salah. Saldo tetap disamarkan.',
+      };
+    }
+    setFinancialMasked(false);
+    addAuditLog(
+      'PRIVACY_MASK_UNLOCKED',
+      `Privacy Mask finansial dibuka (OFF) untuk sesi aktif oleh ${check.approverName || currentUser?.name || activeRbacRole}.`,
+      'INFO'
+    );
+    showToast(
+      language === 'en'
+        ? 'Privacy Mask OFF — financial balances visible for this session.'
+        : 'Privacy Mask OFF — nominal finansial terbuka untuk sesi ini.',
+      'success'
+    );
+    return { valid: true };
+  };
 
   const activeEntityDisplayName = useMemo(() => {
     const isPlaceholderEntityName = (candidate: string, configuredFlag?: boolean): boolean => {
@@ -711,12 +737,6 @@ const MainLayout: React.FC = () => {
   const isAuthorized =
     allowedModules.includes(currentModule) || (isPureB2bMode && currentModule === 'pure_distribution');
   const isLight = theme === 'light';
-  // Bar navigasi lintas-divisi tampil untuk MANAGER pada Pure B2B, atau terkunci aktif pada HYBRID_CONTROLLED
-  const isHybridWorkspaceSwitcherVisible = isHybridControlledPreset
-    ? allowedModules.length > 0
-    : isPureB2bMode
-    ? canSwitchDivisions
-    : allowedModules.length > 1;
   // Fitur Tanya AI & Ask AI Manager HANYA aktif di dalam modul/workspace Manager (bukan di navbar umum, Hub, atau POS Kasir)
   const effectiveB2bDivisionId: B2bDivisionId = isOwnerReadOnly
     ? 'finance_gl'
@@ -750,7 +770,6 @@ const MainLayout: React.FC = () => {
     if (currentModule !== 'pure_distribution') {
       setActiveNav('pure_distribution');
     }
-    setIsWorkspaceMenuOpen(false);
     showToast(`Berpindah ke Divisi ${getB2bDivisionMeta(divId).label} (Pure B2B Distribution).`, 'info');
   };
 
@@ -770,8 +789,6 @@ const MainLayout: React.FC = () => {
         ? 'pure_distribution'
         : (RBAC_ROLE_META[targetRole].defaultModule as ActiveNavModule)
     );
-    setIsRoleSwitcherOpen(false);
-    setIsWorkspaceMenuOpen(false);
     setIsCashierStatusMenuOpen(false);
     setRbacRevision((r) => r + 1);
 
@@ -795,23 +812,13 @@ const MainLayout: React.FC = () => {
     );
   };
 
-  const handleRequestRoleSwitch = (targetRole: RbacRole) => {
-    setIsRoleSwitcherOpen(false);
-    if (targetRole === activeRbacRole) return;
-    if (requiresRoleEscalationPin(activeRbacRole, targetRole)) {
-      setPendingRoleEscalation(targetRole);
-      return;
-    }
-    executeRoleSwitch(targetRole);
-  };
-
   const handleSafeLogout = () => {
+    resetPrivacyMaskToLocked();
     saveActiveRoleOverride(null);
     logout();
   };
 
   const handleWorkspaceSwitch = (targetMod: ActiveNavModule) => {
-    setIsWorkspaceMenuOpen(false);
     setIsCashierStatusMenuOpen(false);
     setIsHubAuditLogOpen(false);
     closeWorkspaceHub();
@@ -1085,10 +1092,12 @@ const MainLayout: React.FC = () => {
           const subIdentityLabel =
             isPureB2bMode
               ? isOwnerReadOnly
-                ? 'Pure B2B • Audit Read-Only (OWNER)'
-                : t('nav.title')
+                ? 'Pure B2B • Audit Read-Only'
+                : isWorkspaceHubOpen
+                ? t('nav.title')
+                : activeB2bDivision.label
               : isOwnerGovernanceSession
-              ? 'Owner • Tata Kelola & Audit Read-Only'
+              ? 'Owner • Tata Kelola & Audit'
               : isManagerSession
               ? 'Manager Operasional'
               : currentModule === 'pos'
@@ -1098,25 +1107,11 @@ const MainLayout: React.FC = () => {
           const customLogo =
             logoStr && !logoStr.includes('logo-jacs-enterprise') ? logoStr : '';
 
-          if (isWorkspaceHubOpen && isB2bNoPosPreset) {
-            return (
-              <div
-                id="navbar-brand-identity"
-                data-entity-title={storeName}
-                title={storeName}
-                className="min-w-0 flex-1"
-              >
-                <span className="font-['Plus_Jakarta_Sans'] font-bold text-sm sm:text-base tracking-tight truncate block text-slate-900 dark:text-white">
-                  {isHubPrivacyActive ? '••••••••••' : storeName}
-                </span>
-              </div>
-            );
-          }
-
           return (
             <div
               id="navbar-brand-identity"
-              className="flex items-center gap-2.5 min-w-0 flex-1 max-w-[205px] sm:max-w-[255px] lg:max-w-[285px] xl:max-w-[315px]"
+              data-entity-title={storeName}
+              className="flex items-center gap-2.5 min-w-0 flex-1 max-w-[215px] sm:max-w-[265px] lg:max-w-[295px]"
               title={`${storeName} — ${subIdentityLabel}${currentUser?.name ? ` (${currentUser.name})` : ''}`}
             >
               <div
@@ -1136,15 +1131,20 @@ const MainLayout: React.FC = () => {
                     }}
                   />
                 ) : (
-                  <span className="font-bold text-xs uppercase tracking-tight">
-                    {storeName.slice(0, 2)}
-                  </span>
+                  <img
+                    src="/logo-jacs-enterprise.png"
+                    alt="Jacs Enterprise"
+                    className="w-6 h-6 object-contain"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLElement).style.display = 'none';
+                    }}
+                  />
                 )}
               </div>
 
               <div className="min-w-0 flex flex-col justify-center leading-tight">
                 <span className="font-['Plus_Jakarta_Sans'] font-bold text-[13px] sm:text-sm tracking-tight truncate text-slate-900 dark:text-white">
-                  {storeName}
+                  {isWorkspaceHubOpen && isFinancialMasked ? '••••••••••' : storeName}
                 </span>
                 <span className="text-[10.5px] font-medium tracking-wide truncate text-slate-500 dark:text-slate-400">
                   {subIdentityLabel}
@@ -1154,63 +1154,31 @@ const MainLayout: React.FC = () => {
           );
         })()}
 
-        {/* ZONA TENGAH: Navigasi & Status Inti (Disembunyikan saat Hub B2B_NO_POS aktif agar tanpa navbar/dropdown ganda) */}
-        {!(isWorkspaceHubOpen && isB2bNoPosPreset) && (
+        {/* ZONA TENGAH: Navigasi & Status Inti (1 Navbar Global Seragam untuk seluruh 6 Divisi + /b2b/dashboard) */}
         <div className="flex items-center justify-center gap-1.5 sm:gap-2 shrink-0">
-          {isPureB2bMode && (
-            <div className="flex items-center gap-1.5 shrink-0">
-              <div
-                className={`h-[34px] px-2.5 sm:px-3 rounded-full border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-not-allowed ${
-                  isLight
-                    ? 'bg-cyan-50 border-cyan-300 text-cyan-800'
-                    : 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
-                }`}
-                title="Unit Bisnis terkunci pada Pure B2B Distribution (POS Hard-Locked)"
-              >
-                <Truck className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">{t('nav.title')}</span>
-                <Lock className="w-3 h-3 shrink-0 opacity-80" />
-              </div>
-              {isOwnerGovernanceSession && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleWorkspaceSwitch(currentModule === 'admin' ? 'pure_distribution' : 'admin')
-                  }
-                  className={`h-[34px] px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                    currentModule === 'admin'
-                      ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-700 dark:text-amber-300'
-                  }`}
-                  title={
-                    currentModule === 'admin'
-                      ? 'Buka Laporan Keuangan & Audit GL (Read-Only OWNER)'
-                      : 'Buka Konsol SuperAdmin / Tata Kelola (Khusus OWNER)'
-                  }
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">
-                    {currentModule === 'admin' ? 'Audit Keuangan (Read-Only)' : 'Konsol SuperAdmin'}
-                  </span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsHubAuditLogOpen(false);
-                  openWorkspaceHub();
-                }}
-                className={`h-[34px] px-2.5 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                  isLight
-                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
-                    : 'bg-slate-800/90 hover:bg-slate-700 border-slate-700 text-slate-200'
-                }`}
-                title="Kembali ke Portal 6 Divisi & Pemilihan Unit Bisnis"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden xl:inline">Portal 6 Divisi</span>
-              </button>
-            </div>
+          {isPureB2bMode && isOwnerGovernanceSession && (
+            <button
+              type="button"
+              onClick={() => {
+                closeWorkspaceHub();
+                handleWorkspaceSwitch(currentModule === 'admin' ? 'pure_distribution' : 'admin');
+              }}
+              className={`h-[34px] px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                currentModule === 'admin'
+                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-700 dark:text-amber-300'
+              }`}
+              title={
+                currentModule === 'admin'
+                  ? 'Buka Laporan Keuangan & Audit GL (Read-Only OWNER)'
+                  : 'Buka Konsol SuperAdmin / Tata Kelola (Khusus OWNER)'
+              }
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden lg:inline">
+                {currentModule === 'admin' ? 'Audit Keuangan' : 'SuperAdmin'}
+              </span>
+            </button>
           )}
 
           {/* 1. Dropdown Ringkas Status Kasir (1/2 Online) — Executive & Owner (Disembunyikan saat Pure B2B POS Hard-Lock) */}
@@ -1220,7 +1188,6 @@ const MainLayout: React.FC = () => {
                 type="button"
                 id="navbar-cashier-status-trigger"
                 onClick={() => {
-                  setIsWorkspaceMenuOpen(false);
                   setIsCashierStatusMenuOpen((prev) => !prev);
                 }}
                 className={`h-[34px] px-2 sm:px-2.5 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
@@ -1341,351 +1308,66 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          {/* 2. Navigasi Modul Sesuai Peran RBAC (Hanya tampil jika peran memiliki >1 modul) */}
-          {isHybridWorkspaceSwitcherVisible && (
-            <div
-              id="workspace-switcher-bar"
-              ref={workspaceMenuRef}
-              className={`relative h-[34px] p-0.5 rounded-full border flex items-center gap-0.5 shrink-0 ${
-                isLight
-                  ? 'bg-slate-100 border-slate-200/90'
-                  : 'bg-slate-900/90 border-slate-800'
+          {/* 2. Tombol Kasir POS (non-Pure-B2B bila diizinkan) — Dropdown divisi & penugasan MANAGER dihapus dari navbar global */}
+          {!isPureB2bMode && allowedModules.includes('pos') && (isHybridControlledPreset || allowedModules.length > 1) && (
+            <button
+              type="button"
+              id="btn-workspace-switcher-pos"
+              onClick={() => handleWorkspaceSwitch('pos')}
+              title={language === 'en' ? 'POS Cashier' : 'Kasir POS'}
+              aria-label={language === 'en' ? 'POS Cashier' : 'Kasir POS'}
+              className={`h-[34px] px-2.5 sm:px-3 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                currentModule === 'pos'
+                  ? 'bg-cyan-500 border-cyan-400 text-slate-950 shadow-sm'
+                  : isLight
+                  ? 'bg-slate-100 border-slate-200/90 text-slate-600 hover:text-slate-900 hover:bg-white'
+                  : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800'
               }`}
             >
-              {allowedModules.includes('pos') && !isPureB2bMode && (
-                <button
-                  type="button"
-                  id="btn-workspace-switcher-pos"
-                  onClick={() => handleWorkspaceSwitch('pos')}
-                  title={language === 'en' ? 'POS Cashier' : 'Kasir POS'}
-                  aria-label={language === 'en' ? 'POS Cashier' : 'Kasir POS'}
-                  className={`h-[28px] px-2 sm:px-2.5 md:px-3 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
-                    currentModule === 'pos'
-                      ? 'bg-cyan-500 text-slate-950 shadow-sm'
-                      : isLight
-                      ? 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                  }`}
-                >
-                  <Store className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden md:inline">{language === 'en' ? 'POS Cashier' : 'Kasir POS'}</span>
-                </button>
-              )}
-
-              <div className="relative shrink-0">
-                <button
-                  type="button"
-                  id="btn-workspace-switcher-pillars"
-                  onClick={() => {
-                    setIsCashierStatusMenuOpen(false);
-                    setIsRoleSwitcherOpen(false);
-                    setIsWorkspaceMenuOpen((prev) => !prev);
-                  }}
-                  title={
-                    isPureB2bMode
-                      ? `Divisi: ${activeB2bDivision.label} — Klik untuk pindah antar 5 Divisi Operasional Pure B2B`
-                      : currentModule === 'admin'
-                      ? language === 'en'
-                        ? 'SuperAdmin — Click to switch module'
-                        : 'SuperAdmin — Klik untuk pindah modul'
-                      : activePillarMeta && currentModule !== 'pos'
-                      ? `${language === 'en' ? activePillarMeta.labelEn : activePillarMeta.label} — ${
-                          language === 'en' ? 'Click to switch module' : 'Klik untuk pindah modul'
-                        }`
-                      : language === 'en'
-                      ? 'Module Navigation by Access Role'
-                      : 'Navigasi Modul Sesuai Hak Akses'
-                  }
-                  aria-label={isPureB2bMode ? `Divisi aktif: ${activeB2bDivision.label}` : language === 'en' ? 'Module Navigation' : 'Navigasi Modul'}
-                  className={`h-[28px] px-2.5 sm:px-3 rounded-full text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
-                    currentModule !== 'pos' || isPureB2bMode
-                      ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm'
-                      : isLight
-                      ? 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                  }`}
-                >
-                  {isPureB2bMode ? (
-                    <Truck className="w-3.5 h-3.5 shrink-0" />
-                  ) : currentModule !== 'pos' && currentModule !== 'admin' ? (
-                    <Layers className="w-3.5 h-3.5 shrink-0" />
-                  ) : (
-                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span className={isPureB2bMode ? 'inline max-w-[205px] truncate' : 'hidden md:inline'}>
-                    {isPureB2bMode
-                      ? `Divisi: ${activeB2bDivision.label}`
-                      : currentModule === 'admin'
-                      ? 'SuperAdmin'
-                      : activePillarMeta && currentModule !== 'pos'
-                      ? language === 'en'
-                        ? activePillarMeta.shortLabelEn
-                        : activePillarMeta.shortLabel
-                      : activeRbacRole === 'OWNER'
-                      ? 'SuperAdmin'
-                      : language === 'en'
-                      ? 'Modules'
-                      : 'Modul'}
-                  </span>
-                  <ChevronDown
-                    className={`w-3 h-3 shrink-0 opacity-80 transition-transform ${
-                      isWorkspaceMenuOpen ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                {isWorkspaceMenuOpen && (
-                  <div
-                    className={`absolute right-0 mt-2.5 w-80 max-w-[92vw] rounded-xl border shadow-2xl p-1.5 z-50 space-y-1 ${
-                      isLight
-                        ? 'bg-white border-slate-200 text-slate-900'
-                        : 'bg-slate-900 border-slate-700 text-slate-100'
-                    }`}
-                  >
-                    <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 text-[10px] font-mono uppercase tracking-wider text-amber-700 dark:text-amber-500 flex items-center justify-between">
-                      <span>
-                        {isPureB2bMode
-                          ? '5 Divisi Operasional B2B (MANAGER)'
-                          : `${language === 'en' ? 'Active Modules' : 'Modul Aktif'} • ${activeRbacRole}`}
-                      </span>
-                      <span
-                        className={
-                          isLight
-                            ? 'bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded text-[9px] font-bold text-amber-900'
-                            : 'px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[9px] font-bold'
-                        }
-                      >
-                        {isPureB2bMode ? 'PURE B2B' : 'RBAC'}
-                      </span>
-                    </div>
-                    {isPureB2bMode ? (
-                      B2B_DIVISIONS_META.map((div, idx) => {
-                        const isActiveDiv = activeB2bDivision.id === div.id;
-                        return (
-                          <button
-                            key={div.id}
-                            type="button"
-                            onClick={() => handleSelectB2bDivision(div.id)}
-                            className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-2 transition ${
-                              isActiveDiv
-                                ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/40 font-semibold cursor-pointer'
-                                : isLight
-                                ? 'hover:bg-slate-100 text-slate-800 cursor-pointer border border-transparent'
-                                : 'hover:bg-slate-800 text-slate-200 cursor-pointer border border-transparent'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span
-                                className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-mono font-bold shrink-0 ${
-                                  isActiveDiv
-                                    ? 'bg-cyan-500 text-slate-950'
-                                    : isLight
-                                    ? 'bg-slate-200/80 text-slate-600'
-                                    : 'bg-slate-800 text-slate-400'
-                                }`}
-                              >
-                                {idx + 1}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="truncate font-semibold leading-tight">
-                                  {div.label}
-                                </div>
-                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                                  {div.subtitle}
-                                </div>
-                              </div>
-                            </div>
-                            {isActiveDiv && (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
-                            )}
-                          </button>
-                        );
-                      })
-                    ) : (
-                      <>
-                        {HYBRID_MANAGEMENT_PILLARS.filter((p) => allowedModules.includes(p.id)).map((pillar) => {
-                          const PIcon = pillar.icon;
-                          const isActivePillar = currentModule === pillar.id;
-                          return (
-                            <button
-                              key={pillar.id}
-                              type="button"
-                              onClick={() => handleWorkspaceSwitch(pillar.id)}
-                              className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition ${
-                                isActivePillar
-                                  ? 'bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 border border-cyan-500/40 font-semibold'
-                                  : isLight
-                                  ? 'hover:bg-slate-100 text-slate-800'
-                                  : 'hover:bg-slate-800 text-slate-200'
-                              }`}
-                            >
-                              <span className="flex items-center gap-2 min-w-0">
-                                <PIcon className="w-3.5 h-3.5 shrink-0" />
-                                <span className="truncate">
-                                  {language === 'en' ? pillar.labelEn : pillar.label}
-                                </span>
-                              </span>
-                            </button>
-                          );
-                        })}
-                        {allowedModules.includes('admin') && (
-                          <button
-                            type="button"
-                            onClick={() => handleWorkspaceSwitch('admin')}
-                            className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition border-t mt-1 pt-2 ${
-                              currentModule === 'admin'
-                                ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/40'
-                                : isLight
-                                ? 'border-slate-200 hover:bg-slate-100 text-slate-800'
-                                : 'border-slate-800 hover:bg-slate-800 text-amber-300'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                              <span>
-                                {language === 'en' ? 'SuperAdmin Console (Owner)' : 'Konsol SuperAdmin (Owner)'}
-                              </span>
-                            </span>
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
+              <Store className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">{language === 'en' ? 'POS Cashier' : 'Kasir POS'}</span>
+            </button>
           )}
 
-          {/* 3. Lencana Peran Aktif & Quick Role Switcher (OWNER / MANAGER) */}
-          {canUseRoleSwitcher(activeRbacRole) ? (
-            <div className="relative shrink-0" ref={roleSwitcherMenuRef}>
-              <button
-                type="button"
-                id="btn-rbac-role-switcher"
-                onClick={() => {
-                  setIsWorkspaceMenuOpen(false);
-                  setIsCashierStatusMenuOpen(false);
-                  setIsRoleSwitcherOpen((prev) => !prev);
-                }}
-                className={`h-[34px] px-2 sm:px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                  isLight ? activeRoleMeta.badgeLight : activeRoleMeta.badgeDark
-                }`}
-                title={`Peran Aktif: ${activeRoleMeta.label} (${activeRbacRole}) — Klik untuk Ganti Akun / Switch Role`}
-                aria-label={`Peran aktif ${activeRbacRole}, klik untuk ganti peran`}
-              >
-                <UserCog className="w-3.5 h-3.5 shrink-0" />
-                <span className="font-mono tracking-wider">{activeRbacRole}</span>
-                <ChevronDown
-                  className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
-                    isRoleSwitcherOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              {isRoleSwitcherOpen && (
-                <div
-                  id="rbac-role-switcher-menu"
-                  className={`absolute right-0 mt-2.5 w-80 max-w-[92vw] rounded-xl border shadow-2xl p-2 z-50 space-y-1.5 ${
-                    isLight
-                      ? 'bg-white border-slate-200 text-slate-900'
-                      : 'bg-slate-900 border-slate-700 text-slate-100'
-                  }`}
-                >
-                  <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                    <div>
-                      <div className="text-xs font-bold">
-                        {language === 'en' ? 'Switch Account / Role (RBAC)' : 'Ganti Akun / Switch Role (RBAC)'}
-                      </div>
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                        {language === 'en'
-                          ? 'Escalating to Manager / Owner requires Supervisor PIN'
-                          : 'Naik ke Manager / Owner wajib PIN Supervisor'}
-                      </div>
-                    </div>
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-500/15 font-bold">
-                      RBAC
-                    </span>
-                  </div>
-                  {RBAC_ROLE_LIST.map((roleKey) => {
-                    const meta = RBAC_ROLE_META[roleKey];
-                    const isCurrent = roleKey === activeRbacRole;
-                    const needsPin = requiresRoleEscalationPin(activeRbacRole, roleKey);
-                    return (
-                      <button
-                        key={roleKey}
-                        type="button"
-                        onClick={() => handleRequestRoleSwitch(roleKey)}
-                        className={`w-full text-left p-2.5 rounded-xl border transition cursor-pointer flex items-start justify-between gap-2 ${
-                          isCurrent
-                            ? isLight
-                              ? 'bg-cyan-50 border-cyan-300'
-                              : 'bg-cyan-500/15 border-cyan-500/40'
-                            : isLight
-                            ? 'bg-slate-50/60 hover:bg-slate-100 border-slate-200'
-                            : 'bg-slate-950/60 hover:bg-slate-800 border-slate-800'
-                        }`}
-                      >
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
-                                isLight ? meta.badgeLight : meta.badgeDark
-                              }`}
-                            >
-                              {meta.shortLabel}
-                            </span>
-                            <span className="text-xs font-bold truncate">{meta.label}</span>
-                          </div>
-                          <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
-                            {meta.description}
-                          </p>
-                        </div>
-                        <div className="shrink-0 pt-0.5">
-                          {isCurrent ? (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                          ) : needsPin ? (
-                            <span
-                              title={
-                                language === 'en'
-                                  ? 'Requires Supervisor / Owner PIN'
-                                  : 'Wajib PIN Supervisor / Owner'
-                              }
-                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-500 text-[9px] font-bold"
-                            >
-                              <Lock className="w-2.5 h-2.5" />
-                              PIN
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-slate-400 font-medium">
-                              {language === 'en' ? 'Select' : 'Pilih'}
-                            </span>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div
-              className={`h-[34px] px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                isLight ? activeRoleMeta.badgeLight : activeRoleMeta.badgeDark
-              }`}
-              title={`Peran Aktif: ${activeRoleMeta.label} (${activeRbacRole})`}
-            >
-              <UserCog className="w-3.5 h-3.5 shrink-0" />
-              <span className="font-mono tracking-wider">{activeRbacRole}</span>
-            </div>
-          )}
-
-          {/* 4. Lencana Status Cloud Ringkas / Mode PURE B2B Terkunci */}
+          {/* 4. Lencana Status Cloud Ringkas / Mode PURE B2B Terkunci (Tunggal) */}
           <DualBackendStatusWidget isPureB2bMode={isPureB2bMode} />
         </div>
-        )}
 
-        {/* ZONA KANAN: Utilitas & Profil (Panduan SOP · Tanya AI · Bahasa ID · Tema · Keluar) */}
+        {/* ZONA KANAN: Utilitas Global Terstandar (Privacy Mask · SOP · Portal 6 Divisi · Bahasa · Tema · Keluar) */}
         <div className="flex items-center justify-end gap-1.5 shrink-0">
+          <button
+            type="button"
+            id="btn-app-topbar-privacy-mask"
+            data-privacy-masked={String(isFinancialMasked)}
+            onClick={handleToggleGlobalPrivacyMask}
+            className={`h-[34px] w-[34px] xl:w-auto xl:px-2.5 rounded-lg border text-[11px] font-semibold font-mono flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              isFinancialMasked
+                ? isLight
+                  ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-800'
+                  : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300'
+                : isLight
+                ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+                : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
+            }`}
+            title={
+              isFinancialMasked
+                ? language === 'en'
+                  ? 'Privacy Mask ON — Click & verify 6-digit PIN to reveal financial balances'
+                  : 'Privacy Mask ON — Klik & verifikasi PIN 6 digit untuk menampilkan saldo/nominal'
+                : language === 'en'
+                ? 'Privacy Mask OFF — Click to re-mask financial balances'
+                : 'Privacy Mask OFF — Klik untuk menyamarkan kembali saldo/nominal'
+            }
+            aria-label={isFinancialMasked ? 'Privacy Mask ON' : 'Privacy Mask OFF'}
+          >
+            {isFinancialMasked ? (
+              <EyeOff className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Eye className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className="hidden xl:inline">{isFinancialMasked ? 'Mask: ON' : 'Mask: OFF'}</span>
+          </button>
+
           <button
             type="button"
             id="btn-app-topbar-sop-center"
@@ -2721,6 +2403,14 @@ const MainLayout: React.FC = () => {
           </div>
         );
       })()}
+
+      <PrivacyMaskPinModal
+        isOpen={isPrivacyPinModalOpen}
+        isLight={isLight}
+        language={language}
+        onClose={() => setIsPrivacyPinModalOpen(false)}
+        onVerifyPin={handleVerifyPrivacyMaskPin}
+      />
 
       {/* Developer / System Credit Footer (Geser kiri dengan ruang kanan untuk widget Team Chat) */}
       <footer
