@@ -300,7 +300,7 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
         </button>
       </header>
 
-      {/* CLEAN CENTER HERO — Frameless Logo, Direct Entry Surface & Balanced Hierarchy */}
+      {/* CLEAN CENTER HERO — Ambient Bento Float */}
       <main
         id="public-gateway-direct-entry-surface"
         role="button"
@@ -317,70 +317,83 @@ export const PublicGateway: React.FC<PublicGatewayProps> = ({ onLoginSuccess }) 
         }}
         className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-6 py-8 flex flex-col items-center justify-center cursor-pointer"
       >
-        <div className="flex flex-col items-center text-center max-w-2xl mx-auto">
-          {/* Frameless Logo with Soft Radial Glow */}
-          <div className="relative flex items-center justify-center mb-6 sm:mb-7">
+        <div className="flex flex-col items-center text-center max-w-xl mx-auto w-full">
+          {/* Ambient Bento Float Card with 3D Neon Bevel & Floating Motion */}
+          <div
+            className={`relative w-full rounded-3xl p-8 sm:p-10 flex flex-col items-center text-center transition-all duration-300 group ${
+              isLight
+                ? 'bg-white/90 border-2 border-sky-400/50 shadow-[0_16px_40px_rgba(14,165,233,0.18),0_0_0_1px_rgba(56,189,248,0.25),inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-3px_0_rgba(2,132,199,0.22)]'
+                : 'bg-slate-900/85 border-2 border-cyan-400/60 shadow-[0_20px_50px_rgba(6,182,212,0.25),0_0_0_1px_rgba(34,211,238,0.3),inset_0_1px_0_rgba(255,255,255,0.22),inset_0_-3px_0_rgba(15,23,42,0.6)]'
+            } animate-[jacsFloat_7s_ease-in-out_infinite] motion-reduce:animate-none`}
+          >
+            {/* Ambient Radial Spotlight */}
             <div
               aria-hidden="true"
-              className={`pointer-events-none absolute -inset-8 rounded-full blur-2xl transition-opacity duration-300 ${
+              className={`pointer-events-none absolute -inset-10 rounded-full blur-3xl transition-opacity duration-300 ${
                 isLight
-                  ? 'bg-[radial-gradient(circle,rgba(56,189,248,0.16)_0%,rgba(59,130,246,0.09)_38%,rgba(251,146,60,0.05)_62%,transparent_76%)]'
-                  : 'bg-[radial-gradient(circle,rgba(56,189,248,0.22)_0%,rgba(37,99,235,0.12)_45%,transparent_75%)]'
+                  ? 'bg-[radial-gradient(circle,rgba(56,189,248,0.22)_0%,rgba(59,130,246,0.12)_45%,transparent_75%)]'
+                  : 'bg-[radial-gradient(circle,rgba(6,182,212,0.28)_0%,rgba(37,99,235,0.15)_45%,transparent_75%)]'
               }`}
             />
-            <img
-              src="/logo-jacs-enterprise.png"
-              alt="Jacs Enterprise Logo"
-              className={`relative w-32 h-32 sm:w-36 sm:h-36 md:w-40 md:h-40 object-contain select-none transition-transform duration-300 ease-out hover:scale-[1.03] ${
-                isLight
-                  ? 'drop-shadow-[0_16px_30px_rgba(15,23,42,0.11)] drop-shadow-[0_4px_12px_rgba(37,99,235,0.08)]'
-                  : 'drop-shadow-[0_18px_36px_rgba(0,0,0,0.45)] drop-shadow-[0_4px_18px_rgba(56,189,248,0.14)]'
+
+            {/* Frameless Logo with Hover Scale */}
+            <div className="relative flex items-center justify-center mb-5 sm:mb-6">
+              <img
+                src="/logo-jacs-enterprise.png"
+                alt="Jacs Enterprise Logo"
+                className={`relative w-28 h-28 sm:w-32 sm:h-32 object-contain select-none transition-transform duration-300 ease-out group-hover:scale-105 ${
+                  isLight
+                    ? 'drop-shadow-[0_12px_28px_rgba(15,23,42,0.12)]'
+                    : 'drop-shadow-[0_14px_32px_rgba(0,0,0,0.5)]'
+                }`}
+                onError={(e) => {
+                  (e.currentTarget as HTMLElement).style.display = 'none';
+                }}
+              />
+            </div>
+
+            <p
+              className={`text-[11px] font-mono uppercase tracking-[0.28em] font-bold mb-2.5 ${
+                isLight ? 'text-sky-700' : 'text-cyan-300'
               }`}
-              onError={(e) => {
-                (e.currentTarget as HTMLElement).style.display = 'none';
-              }}
-            />
+            >
+              Jacs Enterprise
+            </p>
+
+            <h1
+              className={`font-['Plus_Jakarta_Sans'] font-black text-3xl sm:text-4xl md:text-[2.8rem] tracking-[-0.03em] leading-[1.1] text-balance ${
+                isLight ? 'text-slate-900' : 'text-white'
+              }`}
+            >
+              Selamat Datang
+            </h1>
+
+            <p
+              className={`font-['Plus_Jakarta_Sans'] font-bold text-base sm:text-lg tracking-[-0.01em] mt-2 ${
+                isLight ? 'text-sky-700' : 'text-cyan-400'
+              }`}
+            >
+              RetailOS ERP
+            </p>
+
+            <p
+              className={`text-[13px] sm:text-[14px] leading-[1.65] max-w-md mx-auto mt-3 text-balance font-medium ${
+                isLight ? 'text-slate-600' : 'text-slate-300'
+              }`}
+            >
+              Menyatukan transaksi kasir, stok multi-unit, rantai pasok, dan rekonsiliasi keuangan real-time dalam satu sistem terpusat.
+            </p>
+
+            <div
+              className={`mt-5 inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-[11px] font-mono font-bold tracking-wide ${
+                isLight
+                  ? 'bg-sky-50 border-sky-300 text-sky-800 shadow-sm'
+                  : 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200'
+              }`}
+            >
+              <span>Tekan Enter / Spasi atau Klik untuk Masuk</span>
+            </div>
           </div>
-
-          <p
-            className={`text-[11px] font-mono uppercase tracking-[0.26em] font-semibold mb-3 ${
-              isLight ? 'text-sky-700' : 'text-cyan-400'
-            }`}
-          >
-            Jacs Enterprise
-          </p>
-
-          <h1
-            className={`font-['Plus_Jakarta_Sans'] font-bold text-4xl sm:text-5xl md:text-[3.35rem] tracking-[-0.03em] leading-[1.08] text-balance ${
-              isLight ? 'text-slate-900' : 'text-white'
-            }`}
-          >
-            Selamat Datang
-          </h1>
-
-          <p
-            className={`font-['Plus_Jakarta_Sans'] font-bold text-lg sm:text-[1.3rem] tracking-[-0.01em] mt-2.5 ${
-              isLight ? 'text-sky-700' : 'text-cyan-400'
-            }`}
-          >
-            RetailOS ERP
-          </p>
-
-          <p
-            className={`text-[14px] sm:text-[15px] leading-[1.68] max-w-[36rem] mx-auto mt-4 text-balance font-normal ${
-              isLight ? 'text-slate-600' : 'text-slate-400'
-            }`}
-          >
-            Menyatukan transaksi kasir, stok multi-unit, rantai pasok, dan rekonsiliasi keuangan real-time dalam satu sistem terpusat.
-          </p>
-
-          <p
-            className={`mt-5 text-[11px] font-mono tracking-wide ${
-              isLight ? 'text-sky-700/80' : 'text-cyan-400/80'
-            }`}
-          >
-            Klik area ini atau tekan Enter untuk masuk ke dashboard unit bisnis aktif
-          </p>
         </div>
       </main>
 
